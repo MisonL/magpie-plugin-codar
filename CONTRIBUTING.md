@@ -134,7 +134,11 @@ discovered from the tree (`.github` included; dot-directories such as `.git` are
 so a new one of those is covered the moment it lands.
 
 CI runs the suite on Node 20–24, on Bun across Linux / macOS / Windows, and on
-Node on Windows and macOS. A `tarball` job packs the artifact and runs the
+Node on Windows and macOS. The install path is proven on linux-x64 (the
+`tarball` job) and win32-x64 (the Windows job); darwin-arm64 has no runner in
+this repository's plan (`macos-14` arm64 is not scheduled for a private repo on
+it), so that build is verified locally with
+`node scripts/check-packed-install.mjs` before a release. A `tarball` job packs the artifact and runs the
 suite inside it on both runtimes
 (`node scripts/tarball.mjs --require-bun`): `files` decides what ships, and a
 test that references a file outside it passes in a checkout and fails for
