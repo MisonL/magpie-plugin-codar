@@ -1486,6 +1486,24 @@ test("a staged package that is not the build it claims is refused", async () => 
   }
 })
 
+test("a half-published version is finished, not refused, and a foreign tarball stops the run", async () => {
+  // A run that stopped after the second package left three behind it, and
+  // re-running the same version used to refuse everything ("already
+  // published") with no way forward: the version was dead (2026-11-28 review).
+  // The packages the registry holds with THESE bytes are done; a package it
+  // holds with another digest under this version is one npm cannot replace.
+  const { publishPlan } = await import("../scripts/native-packages.mjs")
+  const wrote = [{ name: "a", dir: "a" }, { name: "b", dir: "b" }, { name: "c", dir: "c" }]
+  const want = { a: "sha-a", b: "sha-b", c: "sha-c" }
+  const integrityOf = (n) => want[n]
+  assert.deepEqual(publishPlan(wrote, [], {}, integrityOf), { skip: [], conflicts: [], pending: ["a", "b", "c"] }, "an untouched version must publish all five")
+  assert.deepEqual(publishPlan(wrote, ["a"], { a: "sha-a" }, integrityOf), { skip: ["a"], conflicts: [], pending: ["b", "c"] }, "a package with this digest must be skipped, not refused")
+  assert.deepEqual(publishPlan(wrote, ["a", "b"], { a: "sha-a", b: "sha-b" }, integrityOf), { skip: ["a", "b"], conflicts: [], pending: ["c"] }, "a run that stopped after two must finish the third")
+  const clash = publishPlan(wrote, ["a"], { a: "sha-other" }, integrityOf)
+  assert.deepEqual(clash.conflicts, [{ name: "a", got: "sha-other", want: "sha-a" }], "another tarball under the version was not a conflict")
+  assert.deepEqual(publishPlan(wrote, ["a"], {}, integrityOf).pending, ["b", "c"], "a registry that states no digest must be answered on the version, as landed() is")
+})
+
 test("a publish that failed is asked about, and only a version the registry has counts", async () => {
   // npm can report an error while the registry took the version, and the
   // packument lags the write. The release loop used to stop on the exit code

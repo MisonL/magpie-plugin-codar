@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A username claim is returned cleaned: a NUL, a zero-width space or a bidi override passed the cleaned test and came back raw, so two names could share one cache key.
 - `landed()` reads the digest the registry states (the array it was reading carried only names), prints why a mismatch refused, and `native-packages` warns when no local digest could be taken instead of comparing nothing silently.
 - The platform-package check requires the LICENSE the manifest states, wherever staging sits: a temporary staging tree resolved `../../LICENSE` to `/tmp` and skipped the check.
+- A version published half way can be finished by re-running `--publish`: a package the registry already holds with this build's digest is skipped, one it holds with another digest stops the run before anything is uploaded (npm cannot replace it), and the run ends by confirming all five are there with these bytes. The preflight used to refuse the whole version on the first package it found.
 - `native-packages --stage` writes the five packages and stops, so a CI job that checks the staged set builds it first: the tarball job's new `--check` step ran on a checkout with no staging tree and called every package "broken: no package.json".
 - The main-package check refuses every `files` spelling npm packs the builds from — `native/packages`, `native/bin-win`, a glob inside them, the whole `native` tree — and reads the object form of `bundleDependencies`.
 

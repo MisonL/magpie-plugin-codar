@@ -27,7 +27,10 @@ reason written down so the next review does not have to rediscover it:
   states no integrity is answered on the version alone — npm has no way to
   correct it then. Two publishers racing at the same name and version is a
   serial-release procedure's problem: publish the platform packages first,
-  then the main package, in one run.
+  then the main package, in one run. A run that stopped half way is finished
+  by running `--publish` again: a package the registry holds with this build's
+  digest is skipped, another digest stops the run before it uploads, and the
+  end of the run confirms all five are there.
 
 ## The rules the suite defends
 

@@ -324,12 +324,23 @@ function main(argv) {
   // Before the first upload: a version any of these already has cannot be
   // replaced, and a run that stops half way leaves the rest of the version
   // behind it. Asking first turns that into one message with nothing published.
-  const already = took(wrote, manifest.version)
-  if (already.length) {
-    console.error(`native-packages: ${already.join(", ")} already published at ${manifest.version}; nothing was published. Bump the version instead of reusing it.`)
+  const digests = {}
+  const already = took(wrote, manifest.version, { integrities: digests })
+  const plan = publishPlan(wrote, already, digests, (name) => packIntegrity(join(staged, name)))
+  if (plan.conflicts.length) {
+    console.error(
+      `native-packages: ${plan.conflicts
+        .map((c) => `${c.name} already has another tarball under ${manifest.version} (registry ${String(c.got).slice(0, 20)}…, this build ${String(c.want).slice(0, 20)}…)`)
+        .join("; ")}; npm cannot replace it — bump the version`,
+    )
     return 1
   }
-  for (const p of wrote) {
+  // A run that stopped half way left the packages it had published behind it,
+  // and re-running the same version used to refuse everything. The packages
+  // the registry holds with these bytes are done; the rest are published now
+  // (2026-11-28 review).
+  if (plan.skip.length) console.log(`already published with this build's digest: ${plan.skip.join(", ")}`)
+  for (const p of wrote.filter((p) => plan.pending.includes(p.name))) {
     // --access public: a scoped name defaults to private, and these are
     // unscoped, but the flag is what npm documents for a first publish.
     // npm is npm.cmd on Windows, and a bare spawn does not look for .cmd
@@ -358,6 +369,27 @@ function main(argv) {
       return 1
     }
   }
+  // What the registry holds at this version when the loop is done: every
+  // package must be there, with these bytes. A version that is half published
+  // is one nobody can install, and the run says so instead of leaving it to
+  // the first user.
+  const after = {}
+  const listed = took(wrote, manifest.version, { integrities: after })
+  const missing = wrote.map((p) => p.name).filter((n) => !listed.includes(n))
+  if (missing.length) {
+    console.error(`native-packages: the registry does not list ${missing.join(", ")} at ${manifest.version}; the version is half published — bump it`)
+    return 1
+  }
+  const differ = wrote.filter((p) => {
+    const want = packIntegrity(p.dir)
+    const got = after[p.name] ?? ""
+    return want && got && want !== got
+  })
+  if (differ.length) {
+    console.error(`native-packages: the registry holds another tarball for ${differ.map((p) => p.name).join(", ")} at ${manifest.version}`)
+    return 1
+  }
+  console.log(`published ${wrote.length} package(s) at ${manifest.version}`)
   return 0
 }
 
@@ -381,6 +413,29 @@ export const packIntegrity = (dir) => {
     return typeof one?.integrity === "string" ? one.integrity : ""
   } catch {
     return ""
+  }
+}
+
+// publishPlan says what a --publish run still has to do, given what the
+// registry already has at this version. A package the registry holds with THIS
+// build's digest is done (a previous run published it and stopped, and the
+// version cannot be published again); one it holds with another digest is a
+// conflict nothing can repair (npm refuses to overwrite a version), and the run
+// stops before uploading anything. A registry that states no digest is answered
+// on the version alone, as landed() is (2026-11-28 review).
+export const publishPlan = (wrote, taken, digests, integrityOf = () => "") => {
+  const skip = []
+  const conflicts = []
+  for (const name of taken) {
+    const want = integrityOf(name) || ""
+    const got = (digests ?? {})[name] ?? ""
+    if (want && got && want !== got) conflicts.push({ name, got, want })
+    else skip.push(name)
+  }
+  return {
+    skip,
+    conflicts,
+    pending: wrote.map((p) => p.name).filter((name) => !skip.includes(name)),
   }
 }
 
