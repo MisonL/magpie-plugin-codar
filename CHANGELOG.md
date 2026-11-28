@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A username claim is returned cleaned: a NUL, a zero-width space or a bidi override passed the cleaned test and came back raw, so two names could share one cache key.
 - `landed()` reads the digest the registry states (the array it was reading carried only names), prints why a mismatch refused, and `native-packages` warns when no local digest could be taken instead of comparing nothing silently.
 - The platform-package check requires the LICENSE the manifest states, wherever staging sits: a temporary staging tree resolved `../../LICENSE` to `/tmp` and skipped the check.
+- `native-packages --stage` writes the five packages and stops, so a CI job that checks the staged set builds it first: the tarball job's new `--check` step ran on a checkout with no staging tree and called every package "broken: no package.json".
 - The main-package check refuses every `files` spelling npm packs the builds from — `native/packages`, `native/bin-win`, a glob inside them, the whole `native` tree — and reads the object form of `bundleDependencies`.
 
 - A sign-in page open on one side no longer has its state overwritten by the other side's poll: each side writes its own slot and only the current side is shown, so a QR poll answering behind the SMS tab cannot replace the sentence under a code being typed, and a QR failure that arrives while the SMS form is open waits for the QR tab instead of ending the sign-in.

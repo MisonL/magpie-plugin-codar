@@ -251,9 +251,9 @@ export function stageFromTree({ out = staged } = {}) {
 // dependency it cannot find.
 function main(argv) {
   const args = new Set(argv)
-  const unknown = [...args].filter((a) => a !== "--check" && a !== "--publish")
+  const unknown = [...args].filter((a) => a !== "--check" && a !== "--publish" && a !== "--stage")
   if (unknown.length) {
-    console.error(`native-packages: unrecognized argument ${unknown.join(" ")} (try --check or --publish)`)
+    console.error(`native-packages: unrecognized argument ${unknown.join(" ")} (try --check, --stage or --publish)`)
     return 2
   }
   const manifest = JSON.parse(readFileSync(join(pkgRoot, "package.json"), "utf8"))
@@ -271,6 +271,20 @@ function main(argv) {
   // anything irreversible.
   const builds = checkTargets(buildDir(pkgRoot), newestSourceMtime())
   const brokenBuilds = builds.filter((r) => r.state !== "present")
+  // --stage writes the five packages and stops: a CI job that checks the
+  // staged set has to build it first, and a bare `--check` on a checkout with
+  // no staging tree reported every package "broken: no package.json"
+  // (2026-11-28 review).
+  if (args.has("--stage")) {
+    if (problems.length) return 1
+    if (brokenBuilds.length) {
+      console.error(`native-packages: ${brokenBuilds.map((r) => `${r.name} ${r.reason ?? "no build"}`).join("; ")}; run \`npm run native:all\` first`)
+      return 1
+    }
+    const wrote = stagePackages({ bin: buildDir(pkgRoot), out: staged, version: manifest.version })
+    for (const p of wrote) console.log(`staged ${p.name}@${manifest.version}`)
+    return 0
+  }
   if (args.has("--check")) {
     for (const r of brokenBuilds) console.error(`native-packages: ${r.name} ${r.reason ?? "no build"}`)
     if (brokenBuilds.length) console.error("native-packages: run `npm run native:all` first")
