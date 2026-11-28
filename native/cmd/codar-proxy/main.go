@@ -498,6 +498,14 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 // the host's sweep into "keep everything", which is safe but never cleans.
 func readyInfo(network, addr string, pid int, token string) map[string]string {
 	info := map[string]string{"transport": network, "address": addr, "pid": strconv.Itoa(pid)}
+	// nonce echoes the handle the parent made for this spawn. A ready file
+	// written by another process — a same-user one that watched the directory
+	// appear — cannot know it, so the parent can tell its own child's answer
+	// from a planted one (2026-11-28 review). Empty when a re-run of this
+	// program was started by hand.
+	if nonce := os.Getenv("CODAR_PROXY_NONCE"); nonce != "" {
+		info["nonce"] = nonce
+	}
 	// nsid marks the PID namespace the pid is numbered in. kill(pid, 0)
 	// answers ESRCH only for the caller's own namespace, so a temp root
 	// shared across containers (one uid) would let one host's sweep call

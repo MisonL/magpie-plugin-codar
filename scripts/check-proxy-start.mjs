@@ -42,7 +42,7 @@ const server = createServer((socket) => {
 const done = () => {
   const bound = server.address()
   const where = transport === "tcp" ? "127.0.0.1:" + bound.port : address
-  writeFileSync(ready, JSON.stringify({ transport, address: where, pid: String(process.pid) }))
+  writeFileSync(ready, JSON.stringify({ transport, address: where, pid: String(process.pid), ...(process.env.CODAR_PROXY_NONCE ? { nonce: process.env.CODAR_PROXY_NONCE } : {}) }))
 }
 transport === "tcp" ? server.listen(port, host, done) : server.listen(target, done)
 `

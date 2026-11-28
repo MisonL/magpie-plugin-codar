@@ -109,6 +109,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- A Windows start whose private directory would be the shared `%windir%\temp` (a service with neither `TEMP` nor `LOCALAPPDATA`) is refused: the ready file there names the live tcp token, `0600` is not an ACL on Windows, and another user could borrow the proxy for the vendor's TLS shape while it runs. The request falls back to the plain fetch, as it already did when no private directory could be made.
+- A ready file must echo the nonce this start handed its child. The pid was the only tie between a ready and its spawn, and on Windows the port is the OS's choice: a same-user process could write a ready carrying the real child's pid and a loopback port of its own, which `sendVia` would then send the account's Authorization to.
+- Builds pin their environment: `GOFLAGS` is cleared (it can carry `-overlay`, compiling a file other than the one the fingerprint names), the amd64 baseline is `GOAMD64=v1` and arm64 is `v8.0`, and `--buildinfo` refuses an amd64 binary built for a newer baseline.
+
 - A refreshed QR code no longer lets the old code's late answer finish the sign-in: the listener remembers the scene it is showing, and a poll for a replaced one answers "waiting" without spending the vendor's budget or settling the page. The page's own generation counter only ever protected its rendering, not the token the host saves — a late "done" for the account the person left behind would have been stored under the new sign-in's slot (2026-11-28 review).
 - A renewal must answer with this account's token: the old token's name is read before the call and compared with the renewed one's, so a vendor (or a proxy) answering with another account's token is refused instead of merged back into the slot that asked.
 - Plain `http` is refused for any host but this machine's loopback: the guard's comment always said "a local gateway on a loopback port", the code did not check, and a chat base typed as `http://<somewhere else>` sent the account's token or the user's API key in the clear. Loopback keeps the origin rule it had.

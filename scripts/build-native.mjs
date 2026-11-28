@@ -306,6 +306,8 @@ export const buildInfoOf = (file, run = spawnSync) => {
     goos: field("GOOS"),
     goarch: field("GOARCH"),
     godebug: field("DefaultGODEBUG"),
+    // `go version -m` writes this line only when it is not the default v1
+    goamd64: field("GOAMD64"),
     toolchain: lines[0]?.trim() ?? "",
   }
 }
@@ -326,6 +328,12 @@ export const artifactProblems = (got, t) => {
   // the prefix.
   const built = (got.toolchain.match(/go\d+(?:\.\d+)*/) ?? [""])[0]
   if (built && built !== `go${t.go}`) problems.push(`built by ${built}, not go${t.go}`)
+  // A build made with a raised CPU baseline needs a newer machine than the
+  // package claims: GOAMD64=v3 is not v1 with a stamp, it is another binary
+  // (2026-11-28 review). Absent means the default.
+  if (t.arch === "amd64" && got.goamd64 && got.goamd64 !== "v1") {
+    problems.push(`built for GOAMD64=${got.goamd64}, not the v1 baseline the packages claim`)
+  }
   if ((got.godebug ?? "") !== (t.godebug ?? "")) {
     problems.push(`DefaultGODEBUG=${got.godebug || "(none)"}, want ${t.godebug || "(none)"}`)
   }
@@ -531,7 +539,23 @@ function build(argv) {
       // sidecar's own experiment list is not readable from the binary here,
       // so this is the neutral choice rather than a measured one.
       const experiment = process.env.CODAR_GOEXPERIMENT ?? "none"
-      const env = { ...process.env, CGO_ENABLED: "0", GOOS: t.goos, GOARCH: t.arch, GOTOOLCHAIN: toolchain(t.go), GOEXPERIMENT: experiment }
+      // GOFLAGS is cleared: it can carry `-overlay`, which compiles a file
+      // other than the one on disk while the fingerprint still names the tree's
+      // sources (2026-11-28 review). The CPU baseline is pinned too — GOAMD64
+      // v2/v3 raises the machine the build needs without changing the source,
+      // and an inherited value would ship a binary that SIGILLs on the older
+      // machines the package claims to support.
+      const env = {
+        ...process.env,
+        CGO_ENABLED: "0",
+        GOOS: t.goos,
+        GOARCH: t.arch,
+        GOTOOLCHAIN: toolchain(t.go),
+        GOEXPERIMENT: experiment,
+        GOFLAGS: "",
+        ...(t.arch === "amd64" ? { GOAMD64: "v1" } : {}),
+        ...(t.arch === "arm64" ? { GOARM64: "v8.0" } : {}),
+      }
       // -buildvcs=false: VCS stamping is on by default and reads the
       // checkout the build runs in, not the source the binary is built from.
       // The 0.2.x builds carried vcs.revision=c90d4d9 (v0.1.2) because they
@@ -542,6 +566,7 @@ function build(argv) {
       if (result.status !== 0) throw new Error(`${go} build failed for ${t.os}/${t.arch} (exit ${result.status ?? result.signal})`)
       const info = execFileSync(go, ["version", "-m", join(out, name)], { env, encoding: "utf8" })
       const got = info.match(/DefaultGODEBUG=(\S+)/)?.[1] ?? ""
+      const cpu = info.match(/(?:^|\s)GOAMD64=(v\d)(?:\s|$)/)?.[1] || (t.arch === "amd64" ? "v1" : "")
       const toolchainUsed = info.split("\n")[0].trim()
       console.log(`${name}: ${toolchainUsed}${got ? ` DefaultGODEBUG=${got}` : " (no DefaultGODEBUG)"}`)
       if (got !== t.godebug) {
@@ -553,7 +578,7 @@ function build(argv) {
       // What was built, as bytes: the manifest is what a gate downstream can
       // compare against without a Go toolchain, and what an appended
       // fingerprint cannot satisfy (see BUILD_MANIFEST).
-      recordBuild(out, name, { sha256: sha256Of(join(out, name)), goos: t.goos, goarch: t.arch, go: (toolchainUsed.match(/go\d+(?:\.\d+)*/) ?? [""])[0], godebug: got })
+      recordBuild(out, name, { sha256: sha256Of(join(out, name)), goos: t.goos, goarch: t.arch, go: (toolchainUsed.match(/go\d+(?:\.\d+)*/) ?? [""])[0], godebug: got, ...(cpu ? { goamd64: cpu } : {}) })
     } finally {
       if (patched) writeFileSync(original, originalText)
     }

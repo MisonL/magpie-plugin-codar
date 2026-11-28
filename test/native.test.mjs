@@ -165,7 +165,7 @@ const server = createServer((socket) => {
     socket.end("HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\n\\r\\n{}")
   })
 })
-server.listen(address, () => writeFileSync(ready, JSON.stringify({ transport, address, pid: String(process.pid) })))
+server.listen(address, () => writeFileSync(ready, JSON.stringify({ transport, address, pid: String(process.pid), ...(process.env.CODAR_PROXY_NONCE ? { nonce: process.env.CODAR_PROXY_NONCE } : {}) })))
 `
 
 test("a byte body is snapshotted at the call, though the proxy starts first", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1" }, async () => {
@@ -1076,7 +1076,7 @@ const server = createServer((socket) => {
     socket.end("HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: " + Buffer.byteLength(body) + "\\r\\n\\r\\n" + body)
   })
 })
-server.listen(address, () => writeFileSync(ready, JSON.stringify({ transport, address, pid: String(process.pid) })))
+server.listen(address, () => writeFileSync(ready, JSON.stringify({ transport, address, pid: String(process.pid), ...(process.env.CODAR_PROXY_NONCE ? { nonce: process.env.CODAR_PROXY_NONCE } : {}) })))
 `
 
 // Windows is left out: npm's `.cmd` shims launch through a shell whose setup
@@ -1274,7 +1274,7 @@ const server = createServer((socket) => {
     socket.end("HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: " + Buffer.byteLength(body) + "\\r\\n\\r\\n" + body)
   })
 })
-server.listen(address, () => writeFileSync(ready, JSON.stringify({ transport, address, pid: String(process.pid) })))
+server.listen(address, () => writeFileSync(ready, JSON.stringify({ transport, address, pid: String(process.pid), ...(process.env.CODAR_PROXY_NONCE ? { nonce: process.env.CODAR_PROXY_NONCE } : {}) })))
 `
 
 // fakeProxyDeafTwice publishes a ready naming the socket this start asked for
@@ -1297,7 +1297,7 @@ const transport = arg("-listen")
 const address = arg("-address")
 const ready = arg("-ready")
 if (n < 2) {
-  writeFileSync(ready, JSON.stringify({ transport, address, pid: String(process.pid) }))
+  writeFileSync(ready, JSON.stringify({ transport, address, pid: String(process.pid), ...(process.env.CODAR_PROXY_NONCE ? { nonce: process.env.CODAR_PROXY_NONCE } : {}) }))
   setTimeout(() => {}, 60000)
 } else {
   if (transport === "unix") rmSync(address, { force: true })
@@ -1311,7 +1311,7 @@ if (n < 2) {
       socket.end("HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: " + Buffer.byteLength(body) + "\\r\\n\\r\\n" + body)
     })
   })
-  server.listen(address, () => writeFileSync(ready, JSON.stringify({ transport, address, pid: String(process.pid) })))
+  server.listen(address, () => writeFileSync(ready, JSON.stringify({ transport, address, pid: String(process.pid), ...(process.env.CODAR_PROXY_NONCE ? { nonce: process.env.CODAR_PROXY_NONCE } : {}) })))
 }
 `
 
@@ -1413,6 +1413,41 @@ test("staging refuses an empty build directory before it writes anything", { tim
   } finally {
     rmSync(empty, { recursive: true, force: true })
   }
+})
+
+test("a shared temp directory is not one a tcp token may travel in", async () => {
+  // The Windows service case: TEMP unset, the runtime falls back to
+  // %windir%\temp, and LOCALAPPDATA is gone too. The ready there names the
+  // live tcp token, and 0600 is not an ACL on Windows, so another user could
+  // borrow the proxy while it runs (2026-11-28 review). Such a start is
+  // refused; the request falls back to the plain fetch.
+  const { tempIsShared } = await import("../lib/native.mjs")
+  const env = { SystemRoot: "C:\\Windows" }
+  const shared = "C:\\Windows\\temp"
+  assert.equal(tempIsShared(env, "win32", shared), true, "the shared root was accepted")
+  const own = mkdtempSync(join(tmpdir(), "codar-localappdata-"))
+  try {
+    assert.equal(tempIsShared({ ...env, LOCALAPPDATA: own }, "win32", shared), false, "a per-user tree beside the shared temp was refused")
+  } finally {
+    rmSync(own, { recursive: true, force: true })
+  }
+  assert.equal(tempIsShared(env, "darwin", "/tmp"), false, "POSIX temp was read as shared")
+  assert.equal(tempIsShared({ ...env, LOCALAPPDATA: "C:\\nowhere" }, "win32", shared), true, "a per-user tree that is not there was trusted")
+})
+
+test("a ready without this start's nonce is not this start's", async () => {
+  // The pid was the only thing tying a ready to its spawn, and on Windows the
+  // port is the OS's choice: a same-user process could write a ready with the
+  // real child's pid and its own loopback port, and sendVia would have sent
+  // the account's Authorization there (2026-11-28 review). The nonce is made
+  // by the parent and reaches only its own child.
+  const { readyIsOurs } = await import("../lib/native.mjs")
+  const nonce = "a".repeat(32)
+  assert.equal(readyIsOurs({ nonce }, nonce), true, "the child's own echo was refused")
+  assert.equal(readyIsOurs({ nonce: "b".repeat(32) }, nonce), false, "another nonce was accepted")
+  assert.equal(readyIsOurs({}, nonce), false, "a ready with no nonce was accepted")
+  assert.equal(readyIsOurs({ nonce }, ""), false, "an empty expectation was accepted")
+  assert.equal(readyIsOurs(null, nonce), false, "a missing ready was accepted")
 })
 
 test("a staged package that is not the build it claims is refused", async () => {
@@ -1730,7 +1765,7 @@ const address = arg("-address")
 const ready = arg("-ready")
 rmSync(address, { force: true })
 const server = createServer((socket) => { socket.on("error", () => {}) })
-server.listen(address, () => writeFileSync(ready, JSON.stringify({ transport: "unix", address, pid: "1" })))
+server.listen(address, () => writeFileSync(ready, JSON.stringify({ transport: "unix", address, pid: "1", ...(process.env.CODAR_PROXY_NONCE ? { nonce: process.env.CODAR_PROXY_NONCE } : {}) })))
 `
   await withProxyEnv(wrongPid, async () => {
     const got = await proxyFetch("https://api.claw.speedai.com/v1/codar/models").catch((e) => e)
