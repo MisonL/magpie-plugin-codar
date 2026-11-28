@@ -145,6 +145,36 @@ jobs:
           node-version: "24"
       - run: node --test
 
+  # darwin-arm64 is the build most users here run, and nothing started it: the
+  # tarball job installs linux-x64 and the Windows job installs win32-x64, so a
+  # start-time fault in the arm64 binary (the ready nonce, the socket path, the
+  # sweep) would only show up on a user's machine (2026-11-28 review).
+  # macos-14 and later are arm64.
+  macos-arm64:
+    needs: native
+    runs-on: macos-14
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "24"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.24.3"
+          cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: native-bin
+          path: native/bin
+      - run: chmod +x native/bin/*
+      - run: node scripts/build-native.mjs --check --strict
+      - run: node scripts/build-native.mjs --buildinfo
+      - run: node scripts/native-packages.mjs --stage
+      - run: node scripts/native-packages.mjs --check
+      # the real darwin-arm64 bytes, installed the way a user installs them
+      - run: node scripts/check-packed-install.mjs
+
   # the plugin's own requests can go out through a small Go proxy that rebuilds
   # the Codar desktop sidecar's transport (native/cmd/codar-proxy). Its tests
   # pin what leaves the proxy — the sidecar's headers, its proxy decision, its
