@@ -3110,6 +3110,30 @@ test("a request that never answers is aborted and says so in words", async () =>
   )
 })
 
+test("the transport's own refusals reach the card as words, not as its error codes", async () => {
+  // The native transport bounds a stream and a silence on its own, and answers
+  // a 502 with plain text. Read as a bare Error and as "not JSON", all three
+  // reached the card as "codar-proxy: no answer in time" or "HTTP 502"
+  // (2026-11-29 review).
+  const { request } = testables
+  const answer = (status, body, type = "text/plain") => async () => new Response(body, { status, headers: { "Content-Type": type } })
+  await assert.rejects(
+    () => request("https://api.kuaipaper.com/v1/codar/models", { fetchImpl: async () => { throw Object.assign(new Error("codar: no answer in time"), { code: "no_answer" }) } }),
+    (e) => e.message === "请求超时" && Number(e.status) === 0,
+    "a transport deadline was not said as a timeout",
+  )
+  await assert.rejects(
+    () => request("https://api.kuaipaper.com/v1/codar/models", { fetchImpl: async () => { throw Object.assign(new Error("厂商应答超过 64 MB，已放弃"), { code: "answer_too_large" }) } }),
+    (e) => /64 MB/.test(e.message) && e.code === "answer_too_large",
+    "the transport's byte ceiling lost its own sentence",
+  )
+  await assert.rejects(
+    () => request("https://api.kuaipaper.com/v1/codar/models", { fetchImpl: answer(502, "codar-proxy: host not allowed") }),
+    (e) => /host not allowed/.test(e.message),
+    "a proxy's plain-text refusal was thrown away for a bare HTTP code",
+  )
+})
+
 test("the plugin's timeouts land before magpie's own deadlines", () => {
   // magpie's Go side gives a usage read 20s and a check-in 2 minutes. When
   // the host cuts first the card shows the host's timeout, not the plugin's
@@ -7372,6 +7396,12 @@ test("a missing Bun is a skip, and --require-bun makes it exit 2", { skip: proce
   // is not this test's subject, so the gate is shown a packed run
   // (CODAR_TARBALL_GATE), which is also how the suite inside a tarball avoids
   // running this gate again.
+  //
+  // Run from bun it proves nothing: the child it starts is bun itself, and bun
+  // puts its own directory back on the PATH it hands that child, so the gate
+  // always finds a bun and runs the whole suite instead of answering 2
+  // (2026-11-29 review). The gate is a node entry point; this file's node run
+  // is where the rule is pinned.
   const { existsSync } = await import("node:fs")
   const { spawnSync } = await import("node:child_process")
   const { fileURLToPath } = await import("node:url")

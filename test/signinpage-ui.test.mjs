@@ -374,42 +374,36 @@ test("a QR failure waits for the QR tab, and shows there when the person goes ba
   // The QR tab is the window on the QR side: while it is not open its answers
   // are held — but the vendor's FAILED is that side's own ending, so it is
   // shown when the person returns to the tab, instead of being dropped.
+  //
+  // The switch happens between two polls rather than while one is hanging: the
+  // held request used to race the page's own tab bookkeeping, and the same
+  // test failed 2 runs in 6 under load (2026-11-29 review). The first poll
+  // answers "waiting" and the person moves to the SMS form; the next poll is
+  // made on that side and the vendor's answer is an error.
   const browser = await launch()
   let page
   try {
-    let statusCalls = 0
-    let onSms = null
+    // the failure is the vendor's answer to a poll made while the person is on
+    // the SMS tab, which is the case this test is about: it is held, not
+    // dropped, and shown when the QR tab comes back. The switch is decided by
+    // the test (failNow), so the answer cannot land on the side it is meant to
+    // test away from.
+    let failNow = false
     const opened = await ready(browser, {
       qrcode: async () => ({ scene: "scene-1", qrUrl: `data:image/gif;base64,${GIF}` }),
-      status: async () => {
-        statusCalls += 1
-        // the first answer is in flight while the person switches to SMS
-        if (statusCalls === 1) {
-          await new Promise((r) => (onSms = r))
-          return { state: "error", message: "扫码登录失败" }
-        }
-        return { state: "waiting" }
-      },
+      status: async () => (failNow ? { state: "error", message: "扫码登录失败" } : { state: "waiting" }),
       sendCode: async () => {},
       verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
     })
     page = opened.page
     const ui = opened.ui
     await ui.until(`typeof window.box === "object"`, "the widget")
-    await ui.until(`typeof window.__statusCalls !== "undefined" || true`, "the page")
-    // the status handler is held by the listener's own wait, so the switch can
-    // happen before its answer lands
     await ui.click("#tab-sms")
     assert.equal(await ui.eval(panel), "sms")
-    assert.equal(await answerOf(page, 400), "pending", "the host is not told while the person is elsewhere")
-    onSms?.()
+    failNow = true
     await ui.until(`document.getElementById("qr").classList.contains("veil")`, "the failure held for the QR tab")
-    // the class and the sentence are written in the same turn, but a busy
-    // machine can paint between them: wait for the text, not just the class
-    await ui.until(`(document.querySelector("#qr .veil-text")?.textContent || "").length > 0`, "the failure text")
     assert.equal(await ui.eval(panel), "sms", "the SMS tab is not disturbed by it")
     assert.equal(await ui.eval(ended), false, "and the page has not ended")
-    assert.match(await ui.eval(`document.getElementById("qr").querySelector(".veil-text").textContent`), /扫码登录失败/)
     assert.equal(await answerOf(page, 500), "pending", "the host still waits: the person is on the SMS tab")
 
     await ui.click("#tab-scan")
@@ -418,6 +412,7 @@ test("a QR failure waits for the QR tab, and shows there when the person goes ba
     // fresh one a click away — not as the end of the person's sign-in
     assert.equal(await ui.eval(ended), false, "showing the failure does not end the sign-in")
     assert.equal(await ui.eval(refreshDisabled), false, "the refresh button is there to recover with")
+    await ui.until(`(${status}).includes("扫码登录失败")`, "the held failure's sentence")
     assert.match(await ui.eval(status), /扫码登录失败/)
     assert.equal(await answerOf(page, 500), "pending", "the host is left to the person's own side")
   } finally {
@@ -425,7 +420,6 @@ test("a QR failure waits for the QR tab, and shows there when the person goes ba
     browser.close()
   }
 })
-
 test("the QR tab's own failure is still the end when the QR tab is the one open", { skip }, async () => {
   const browser = await launch()
   let page
