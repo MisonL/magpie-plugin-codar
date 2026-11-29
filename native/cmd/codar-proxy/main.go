@@ -270,12 +270,14 @@ func main() {
 		// empty directory is all that is safe here: a directory holding
 		// anything else is not this proxy's to delete.
 		_ = os.Remove(*ready)
-		// os.Remove refuses a non-empty directory and never recurses, so the
-		// worst case here is an empty directory of someone else's — and the
-		// directory this process is started in is the one the host made for it
-		// and cannot remove after a SIGKILL. Leaving it behind was one such
-		// directory per death for as long as the machine ran.
-		_ = os.Remove(filepath.Dir(*ready))
+		// Only the directory the plugin makes for this process: mkdtemp names it
+		// `codar-plugin-*`, and os.Remove refuses a non-empty one. A directory
+		// someone else named (a hand-run, a test) is theirs — removing "whatever
+		// holds the ready file" once deleted a caller's own directory
+		// (2026-11-29 review).
+		if dir := filepath.Dir(*ready); strings.HasPrefix(filepath.Base(dir), "codar-plugin-") {
+			_ = os.Remove(dir)
+		}
 	}
 	if err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
 		log.Printf("serve: %v", err)

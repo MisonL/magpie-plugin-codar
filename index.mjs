@@ -222,6 +222,13 @@ export async function CodarPlugin(input) {
   // has a config hook run first.
   let loaderBase = `${API}/v1`
 
+  // SUCCESS_WORD is built once, not per call: the check-in's word branch used
+  // to compile it on every answer (2026-11-29 review). It carries no `g`: this
+  // one only reads the first match's index, and a global regex remembers
+  // lastIndex between calls, which made the same answer read differently the
+  // second time.
+  const SUCCESS_WORD = new RegExp("成功(?!率)|\\bsucce(?:ss(?:ful(?:ly)?)?|ed(?:ed|ing|s)?)\\b(?!\\s+(?:rate|ratio)\\b)", "i")
+
   const plugin = {
     auth: {
       provider: ID,
@@ -811,7 +818,7 @@ export async function CodarPlugin(input) {
           const flat = head(words)
           const a = ALREADY_CLAIMED.exec(flat)
           if (!a) return false
-          const s = new RegExp("成功(?!率)|\\bsucce(?:ss(?:ful(?:ly)?)?|ed(?:ed|ing|s)?)\\b(?!\\s+(?:rate|ratio)\\b)", "gi").exec(flat)
+          const s = SUCCESS_WORD.exec(flat)
           return !s || a.index < s.index
         }
         // successSaidIn is the vendor saying this attempt landed: a success

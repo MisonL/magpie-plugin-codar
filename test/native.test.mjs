@@ -1789,6 +1789,37 @@ test("a ready that is a link, a directory or oversized is no ready at all", { sk
   }
 })
 
+test("a socket path past the unix limit says so instead of waiting it out", { skip: process.platform === "win32" }, async () => {
+  // 104 bytes on macOS, 108 on Linux: the proxy exits before listening, and the
+  // plugin used to wait the whole ready deadline and fall back with no reason.
+  // A machine with a long TMPDIR would lose the transport and have nothing to
+  // report (2026-11-29 review).
+  const nat = await import("../lib/native.mjs")
+  const bin = nat.binaryPath()
+  // startProxy is not exported (the host runs every export as a hook); the
+  // start is reached the way the plugin reaches it.
+  if (!existsSync(bin)) return
+  const deep = mkdtempSync(join(tmpdir(), "codar-plugin-"))
+  try {
+    const longRoot = join(deep, "x".repeat(80))
+    mkdirSync(longRoot, { recursive: true })
+    const saved = process.env.TMPDIR
+    process.env.TMPDIR = longRoot
+    try {
+      const before = Date.now()
+      const got = await nat.proxy()
+      const took = Date.now() - before
+      assert.equal(got, null, "a path past the limit does not start")
+      assert.ok(took < 2000, `it answered in ${took} ms rather than waiting the deadline out`)
+    } finally {
+      if (saved === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = saved
+    }
+  } finally {
+    rmSync(deep, { recursive: true, force: true })
+  }
+})
+
 test("a ready naming another pid is not this start's proxy", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: 60_000 }, async () => {
   // The pid is what ties the ready to THIS spawn. A process that watches the
   // private directory appear can write a perfectly shaped ready before the
@@ -1920,10 +1951,17 @@ test(
     // death closes the pipe it reads — and it removes its own two files;
     // the directory, empty by then, used to stay for as long as the machine
     // ran, one per such death.
-    const dir = mkdtempSync(join(tmpdir(), "codar-native-killed-"))
-    const home = join(dir, "home")
-    // the same shape the plugin gives the proxy: a directory of its own
-    mkdirSync(home)
+    // the name the plugin itself gives this directory: the proxy removes only a
+    // directory it can tell was made for it (see the comment in main.go)
+    const dir = mkdtempSync(join(tmpdir(), "cpk-"))
+    // the same shape and name the plugin gives the proxy: a directory of its
+    // own, made with mkdtemp under the name `codar-plugin-*`, directly under
+    // the temp root — nesting it inside another temp dir made the socket path
+    // exceed the 104-byte unix limit and the proxy exited before listening.
+    // The name is what the proxy checks before removing it: a directory someone
+    // else named is theirs, and removing "whatever holds the ready file" once
+    // deleted a caller's own directory (2026-11-29 review).
+    const home = mkdtempSync(join(tmpdir(), "codar-plugin-"))
     const hostScript = join(dir, "host.mjs")
     writeFileSync(
       hostScript,
