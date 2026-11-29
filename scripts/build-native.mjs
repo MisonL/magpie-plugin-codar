@@ -173,7 +173,11 @@ export const sourceHash = (root = join(here, "..")) => {
     for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const path = join(dir, entry.name)
       if (entry.isDirectory()) walk(path)
-      else if (entry.name.endsWith(".go") && !entry.name.endsWith("_test.go")) files.push(path)
+      // every file the compiler can read, not only .go: an assembly file, a
+      // .syso, a //go:embed target all change the binary without changing a
+      // line of Go. The test file is the one thing left out — it is not
+      // compiled in — and a README beside the source is not an input either.
+      else if (!entry.name.endsWith("_test.go") && !/\.(?:md|txt)$/i.test(entry.name)) files.push(path)
     }
   }
   walk(join(root, "native", "cmd"))
@@ -404,6 +408,12 @@ export const manifestProblems = (dir, t, hash = sourceHash()) => {
   if (entry.go && entry.go !== `go${t.go}`) return [`${name} is recorded as built by ${entry.go}, not go${t.go}`]
   if (entry.godebug !== undefined && entry.godebug !== (t.godebug ?? "")) return [`${name} is recorded as DefaultGODEBUG=${entry.godebug || "(none)"}, not ${t.godebug || "(none)"}`]
   if (t.arch === "amd64" && entry.goamd64 && entry.goamd64 !== "v1") return [`${name} is recorded as GOAMD64=${entry.goamd64}, not the v1 baseline`]
+  // The toolchain's source is part of what "this build" means: two machines
+  // with different proxies built with the same version string and possibly
+  // different bytes.
+  if (entry.goproxy && entry.goproxy !== (process.env.CODAR_GOPROXY || "https://proxy.golang.org,direct")) {
+    return [`${name} was built through ${entry.goproxy}, not this environment's`]
+  }
   return []
 }
 
@@ -580,6 +590,20 @@ function build(argv) {
         GOENV: "off",
         GOWORK: "off",
         GOFLAGS: "",
+        // The toolchain is downloaded through GOPROXY and checked against
+        // GOSUMDB, and both used to be whatever the releaser's environment
+        // said: a private proxy could serve a different toolchain under
+        // go1.24.3's name and nothing recorded where it came from
+        // (2026-11-29 review). The public defaults are pinned; an air-gapped
+        // or mirrored machine names its own through CODAR_GOPROXY, and the
+        // value is written into builds.json so a release says which source it
+        // used. GOPRIVATE/GONOSUMDB/GOINSECURE are cleared: each of them is a
+        // way to skip the checksum database for a module that is not private.
+        GOPROXY: process.env.CODAR_GOPROXY || "https://proxy.golang.org,direct",
+        GOSUMDB: process.env.CODAR_GOSUMDB || "sum.golang.org",
+        GOPRIVATE: "",
+        GONOSUMDB: "",
+        GOINSECURE: "",
         ...(t.arch === "amd64" ? { GOAMD64: "v1" } : {}),
         ...(t.arch === "arm64" ? { GOARM64: "v8.0" } : {}),
       }
@@ -605,7 +629,17 @@ function build(argv) {
       // What was built, as bytes: the manifest is what a gate downstream can
       // compare against without a Go toolchain, and what an appended
       // fingerprint cannot satisfy (see BUILD_MANIFEST).
-      recordBuild(out, name, { sha256: sha256Of(join(out, name)), goos: t.goos, goarch: t.arch, go: (toolchainUsed.match(/go\d+(?:\.\d+)*/) ?? [""])[0], godebug: got, ...(cpu ? { goamd64: cpu } : {}) })
+      recordBuild(out, name, {
+        sha256: sha256Of(join(out, name)),
+        goos: t.goos,
+        goarch: t.arch,
+        go: (toolchainUsed.match(/go\d+(?:\.\d+)*/) ?? [""])[0],
+        godebug: got,
+        ...(cpu ? { goamd64: cpu } : {}),
+        // where the toolchain came from, so a release can be asked later
+        goproxy: env.GOPROXY,
+        gosumdb: env.GOSUMDB,
+      })
     } finally {
       if (patched) writeFileSync(original, originalText)
     }

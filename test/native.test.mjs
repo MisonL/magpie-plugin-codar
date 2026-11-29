@@ -1390,6 +1390,26 @@ test("a dead proxy whose replacement also refuses is retried after a pause, not 
   })
 })
 
+test("the release digest says the same thing the build manifest does", { skip: !existsSync(join(new URL("..", import.meta.url).pathname, "native", "bin", "builds.json")) }, async () => {
+  // The tag-triggered CI job and the releasing machine run this one script, so
+  // its output is what a release is compared against. If it drifted from the
+  // manifest the comparison would be between two different questions
+  // (2026-11-29 review).
+  const { execFileSync } = await import("node:child_process")
+  const root = new URL("..", import.meta.url).pathname
+  const out = execFileSync(process.execPath, [join(root, "scripts", "release-digest.mjs")], { encoding: "utf8" })
+  const lines = out.trim().split("\n")
+  const manifest = JSON.parse(readFileSync(join(root, "native", "bin", "builds.json"), "utf8"))
+  assert.equal(lines[0], `source ${manifest.sourceHash}`, "the first line is the tree's fingerprint")
+  const names = Object.keys(manifest.builds).sort()
+  assert.equal(lines.length - 1, names.length, "one line per build the manifest records")
+  for (const line of lines.slice(1)) {
+    const [digest, name] = line.split(/\s+/)
+    assert.ok(manifest.builds[name], `${name} is not in the manifest`)
+    assert.equal(digest, manifest.builds[name].sha256, `${name}'s digest is the manifest's`)
+  }
+})
+
 test("staging refuses an empty build directory before it writes anything", { timeout: 60_000 }, async () => {
   // The five platform packages cannot be overwritten once published, so a
   // release that stages (or publishes) stale or missing builds is not

@@ -3,6 +3,10 @@ name: test
 on:
   push:
     branches: [main, master]
+    # A tag is what the release publishes; before this, pushing one ran
+    # nothing at all, so the commit a release names was never the commit CI
+    # had seen (2026-11-29 review).
+    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -46,6 +50,35 @@ jobs:
         with:
           node-version: "24"
       - run: bun test
+
+  # On a tag only: the five builds this run made, as digests, in one file a
+  # release can be compared against. The binaries that ship are built on the
+  # releasing machine, so this is not the same bytes — it is the same SOURCE
+  # under the same pinned toolchains, and a release whose `native/bin` digests
+  # differ from these is a release built from something else
+  # (2026-11-29 review).
+  release-digest:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [native]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: native-bin
+          path: native/bin
+      - name: sums
+        run: |
+          set -e
+          # the same script the releasing machine runs before it publishes, so
+          # the two outputs are comparable line for line
+          node scripts/release-digest.mjs | tee SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-digest
+          path: SHA256SUMS
+          if-no-files-found: error
 
   # the suite must pass from the published artifact, not only from a checkout:
   # `files` is what decides what ships, and a test that references a file
@@ -135,15 +168,35 @@ jobs:
       # suite is what this job checks.
       - run: node scripts/tarball.mjs
 
+  # The suite here proves the source; the checks below prove the darwin build
+  # this runner can actually execute. Which arch that is depends on the
+  # runner image (macos-latest is arm64 on the public images and x64 on some
+  # private ones), and both are covered: the platform package for this machine
+  # is the one installed and started (2026-11-29 review).
   macos:
+    needs: native
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "24"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.24.3"
+          cache: false
       - run: node --test
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: native-bin
+          path: native/bin
+      - run: chmod +x native/bin/*
+      - run: node scripts/build-native.mjs --check --strict
+      - run: node scripts/build-native.mjs --buildinfo
+      - run: node scripts/native-packages.mjs --stage
+      - run: node scripts/native-packages.mjs --check
+      - run: node scripts/check-packed-install.mjs
 
 
   # the plugin's own requests can go out through a small Go proxy that rebuilds

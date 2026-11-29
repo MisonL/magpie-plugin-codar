@@ -212,9 +212,18 @@ node scripts/tarball.mjs --require-bun --require-builds  # every gate first: the
 # Tag only once every gate has passed: a tag made before them names a commit
 # nothing verified, and an interrupted release leaves it behind.
 git tag -a v<version> -m "v<version>"               # annotated: --follow-tags pushes annotated tags only
+node scripts/release-digest.mjs > SHA256SUMS        # the source fingerprint and the five digests, before anything is uploaded
 node scripts/native-packages.mjs --publish          # the five platform packages, first
 npm publish                                         # prepublishOnly re-runs the same gates: --strict builds and the fingerprint, --buildinfo, the packed suite and install check (--require-bun --require-builds), the staged set (--check)
 git push origin main && git push origin v<version>   # after the packages are up: a tag pushed before a failed publish would be public alone
+# The tag push runs CI (`release-digest` job), which makes the same SHA256SUMS
+# from the same source and the pinned toolchains. Compare it with the local
+# file: equal digests mean the published binaries came from the commit the tag
+# names. They cannot be the same bytes in general — the published ones are
+# built on the releasing machine — so this is the check that replaces "trust
+# the laptop". A private repository on a free plan cannot use
+# `npm publish --provenance` (it needs a public repo or paid OIDC), so this
+# comparison is the provenance this project has.
 gh release create v<version> --target <the release commit> --title v<version> --notes "<the CHANGELOG section>"
 ```
 

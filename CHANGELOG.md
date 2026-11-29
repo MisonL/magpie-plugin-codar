@@ -110,8 +110,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The source fingerprint covers every file the compiler can read under `native/cmd` (assembly, `.syso`, an embedded asset), not only `.go`: any of those changes the binary without changing a line of Go.
+- The toolchain's source is pinned and recorded: `GOPROXY` and `GOSUMDB` are the public defaults unless `CODAR_GOPROXY`/`CODAR_GOSUMDB` name others, `GOPRIVATE`/`GONOSUMDB`/`GOINSECURE` are cleared (each is a way to skip the checksum database), and `builds.json` now records which proxy served the toolchain — a private proxy could otherwise serve another toolchain under the pinned version's name, and nothing said so.
+
 - Builds no longer inherit the releaser's go env file: `GOFLAGS: ""` was treated by `cmd/go` as *unset*, so a `go env -w GOFLAGS=-overlay=…` still applied and a program compiled from other sources kept this tree's marker, its valid build record and a matching `builds.json` (reproduced end to end with Go 1.24.3). `GOENV=off` and `GOWORK=off` are what actually take the environment out of the build.
 - The source fingerprint includes `native/go.mod` (and `go.sum` when present): the module line is embedded in the binary's own build record, so two trees that differed only there shared a fingerprint and produced different binaries.
+- `node scripts/release-digest.mjs` prints the source fingerprint and the five binary digests. The tag-triggered CI job and the releasing machine run the same script, so a release can compare its local `SHA256SUMS` with the one CI made from the same source and toolchains — the check that stands in for `npm publish --provenance`, which a private repository on a free plan cannot use.
+- Pushing a `v*` tag now runs CI at all: before this, the commit a release names was never a commit CI had seen.
+- The `macos` job installs and starts the darwin platform package for the runner's own architecture, so a darwin build is executed somewhere other than the releasing laptop.
 - The manifest now compares the toolchain and GODEBUG defaults it records, not only each file's digest and platform: a manifest moved from another target's build named this file with the right platform and the wrong toolchain and nothing said so.
 - `native-packages --check` reads each staged binary's own header: without the build directory in hand, existence, size and mode accepted a linux ELF under a darwin package.
 
