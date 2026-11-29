@@ -400,6 +400,11 @@ test("a QR failure waits for the QR tab, and shows there when the person goes ba
     await ui.until(`typeof window.box === "object"`, "the widget")
     await ui.click("#tab-sms")
     assert.equal(await ui.eval(panel), "sms")
+    // one full poll period: a request sent before the click (and carrying the
+    // QR side) must be answered before the next one is allowed to fail, or the
+    // vendor's failure can land on the side the person already left and the
+    // listener settles the host — which is what this test is about
+    await new Promise((r) => setTimeout(r, 3000))
     failNow = true
     await ui.until(`document.getElementById("qr").classList.contains("veil")`, "the failure held for the QR tab")
     assert.equal(await ui.eval(panel), "sms", "the SMS tab is not disturbed by it")
@@ -620,6 +625,29 @@ test("a failed captcha load puts the flag back and frees the button", async () =
   assert.match(html, /请重试/, "and that the person can retry")
 })
 
+test("the page's own script compiles, whatever the template did to it", async () => {
+  // The page is one template literal, so a backslash written for the page is
+  // evaluated on the way there: a `\/` in a regex reached the browser as `/`,
+  // and the whole script failed to parse — tabs, keyboard and every handler
+  // with it, while the Node-side checks stayed green (2026-11-29 review).
+  const html = await pageScript()
+  const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? ""
+  assert.ok(script.length > 100, "the page carries its script")
+  assert.doesNotThrow(() => new Function(script), "the page's script parses")
+})
+
+test("only an image is ever put in the code's <img>, whatever the answer calls it", async () => {
+  // The vendor's answer names the picture, and `img.src = url` took it as
+  // given: a `javascript:` or `file:` answer named something the page would
+  // then ask its own origin to load (2026-11-29 review). The page's rule is
+  // an image data url or an http(s) url, and a scene without one is a failure
+  // with a way back, not a blank box.
+  const html = await pageScript()
+  assert.ok(html.includes("const safeQr = (u) =>"), "the page has a rule for the code's address")
+  assert.ok(html.includes("data:image"), "an image data url is one it draws")
+  assert.ok(html.includes("const picture = safeQr(got.qr_url)"), "the answer goes through it before it is drawn")
+  assert.ok(html.includes("二维码地址不可用"), "an address it will not draw is said, not shown blank")
+})
 test("a QR image that fails to load says how to recover", async () => {
   const html = await pageScript()
   const handler = /img\.onerror = \(\) => \{\s*qrBroken = true\s*guarded\("scan", "二维码加载失败[^"]*", "err"\)/.exec(html)

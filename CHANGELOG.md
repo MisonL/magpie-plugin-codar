@@ -110,6 +110,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Builds no longer inherit the releaser's go env file: `GOFLAGS: ""` was treated by `cmd/go` as *unset*, so a `go env -w GOFLAGS=-overlay=…` still applied and a program compiled from other sources kept this tree's marker, its valid build record and a matching `builds.json` (reproduced end to end with Go 1.24.3). `GOENV=off` and `GOWORK=off` are what actually take the environment out of the build.
+- The source fingerprint includes `native/go.mod` (and `go.sum` when present): the module line is embedded in the binary's own build record, so two trees that differed only there shared a fingerprint and produced different binaries.
+- The manifest now compares the toolchain and GODEBUG defaults it records, not only each file's digest and platform: a manifest moved from another target's build named this file with the right platform and the wrong toolchain and nothing said so.
+- `native-packages --check` reads each staged binary's own header: without the build directory in hand, existence, size and mode accepted a linux ELF under a darwin package.
+
 - A vendor's failure about the QR code replaces a held "请使用微信扫码" instead of being dropped: a poll that landed after the person switched to the SMS form parked that sentence in the QR tab's slot, so the real answer had nowhere to go and the tab came back showing a scan prompt for a code that had failed.
 - The native transport's own refusals reach the card as words: its no-answer deadline is «请求超时» (it used to arrive as "codar-proxy: no answer in time"), its byte ceiling keeps its own sentence and code, and a proxy's plain-text answer (a 502 saying `codar-proxy: host not allowed`) is no longer thrown away for a bare «HTTP 502».
 - A platform package that installed without its binary says which path is missing; a name `CODAR_PROXY_BIN` points at that is not there keeps the "no platform package for this machine" answer, which is the one a person can act on.

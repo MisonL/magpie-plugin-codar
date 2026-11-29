@@ -30,7 +30,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { binaryFile } from "../native/binary-name.mjs"
-import { artifactProblems, binaryName, buildDir, buildInfoOf, buildTargets, checkTargets, manifestProblems, newestSourceMtime } from "./build-native.mjs"
+import { artifactProblems, binaryName, buildDir, buildInfoOf, buildTargets, checkTargets, executableMagic, manifestProblems, newestSourceMtime } from "./build-native.mjs"
 
 // npm spells a platform with the Node platform name and an architecture of
 // x64/arm64 — never Go's amd64. npm refuses a cpu it does not recognize
@@ -159,6 +159,22 @@ export function checkPackages({ dir, version, targets = buildTargets, bin = null
     // check never saw (a stale file left in the staging tree from an earlier
     // version, or a hand edit). Size and mode alone passed all of those
     // (2026-11-27 review).
+    // Even without the build directory, the file must start like a build for
+    // this platform: existence, size and mode accepted a linux ELF under a
+    // darwin package, and the only thing that noticed was a comparison with a
+    // tree the caller may not have (2026-11-29 review).
+    if (!bin) {
+      let head
+      try {
+        head = readFileSync(join(where, "bin", p.file)).subarray(0, 4)
+      } catch (e) {
+        return { name: p.name, state: "broken", reason: `bin/${p.file} could not be read: ${e.message}` }
+      }
+      const want = executableMagic[p.os] ?? []
+      if (want.length && !want.some((m) => head.subarray(0, m.length).equals(m))) {
+        return { name: p.name, state: "broken", reason: `bin/${p.file} does not start like a ${p.os} executable` }
+      }
+    }
     if (bin) {
       try {
         const want = readFileSync(join(bin, p.file))
@@ -459,7 +475,10 @@ export const landed = (name, version, { tookFn = took, attempts = 4, pauseMs = 1
         // it is what a person installs: a registry that answered with another
         // digest published something else under this version, which npm
         // cannot take back (2026-11-27 review).
-        const got = digests[name] ?? found.integrity?.[name] ?? ""
+        // only the digests `took` was handed: `found` is an array of names and
+        // never carried an `.integrity`, so reading one there was a fallback
+        // that always answered undefined (2026-11-29 review)
+        const got = digests[name] ?? ""
         if (got && got === expect) return true
         if (got && got !== expect) {
           landed.why = `the registry has ${got.slice(0, 24)}… under ${version}, not this build's ${String(expect).slice(0, 24)}…`

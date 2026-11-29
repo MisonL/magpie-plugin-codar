@@ -108,7 +108,7 @@ const minBinaryBytes = 4096
 // executableMagic is what a build for each GOOS starts with: a PE image on
 // Windows, ELF on Linux, and a little-endian 64-bit Mach-O on macOS (a fat
 // archive is accepted too, though these builds are single-arch).
-const executableMagic = {
+export const executableMagic = {
   windows: [Buffer.from([0x4d, 0x5a])],
   linux: [Buffer.from([0x7f, 0x45, 0x4c, 0x46])],
   darwin: [Buffer.from([0xcf, 0xfa, 0xed, 0xfe]), Buffer.from([0xca, 0xfe, 0xba, 0xbe])],
@@ -177,10 +177,19 @@ export const sourceHash = (root = join(here, "..")) => {
     }
   }
   walk(join(root, "native", "cmd"))
-  // go.mod and go.sum are left out: the build loop rewrites go.mod per target
-  // and restores it after the last one, so a hash taken during the build and
-  // one taken after it disagree on a byte nothing about the program changed.
-  // Which program this is at all is `--buildinfo`'s question, not this one's.
+  // go.mod and go.sum are part of what is compiled: the module line ends up in
+  // the binary's own build record (`go version -m` scores `path` and `mod` from
+  // it), and the go directive decides which toolchain `GOTOOLCHAIN` resolves
+  // to. Leaving them out let two trees with different go.mod files share one
+  // fingerprint and produce different binaries (2026-11-29 review).
+  //
+  // They are read once, before the build loop's per-target rewrite, and the
+  // hash is passed into every buildArgs: reading go.mod inside the loop would
+  // fingerprint the rewritten directive instead of the tree's.
+  for (const name of ["go.mod", "go.sum"]) {
+    const path = join(root, "native", name)
+    if (existsSync(path)) files.push(path)
+  }
   for (const path of files) {
     h.update(path.slice(root.length).split(sep).join("/"))
     h.update("\0")
@@ -387,6 +396,14 @@ export const manifestProblems = (dir, t, hash = sourceHash()) => {
   const now = sha256Of(join(dir, name))
   if (!now || now !== entry.sha256) return [`${name} is not the bytes this tree built (the manifest says ${String(entry.sha256).slice(0, 12)}…); run node scripts/build-native.mjs --all`]
   if (entry.goos !== t.goos || entry.goarch !== t.arch) return [`${name} is recorded as ${entry.goos ?? "?"}/${entry.goarch ?? "?"}, not ${t.goos}/${t.arch}`]
+  // The toolchain and defaults are recorded per file and were never read back:
+  // a manifest moved from another target's build (or edited) named this file
+  // with the right platform and the wrong toolchain, and nothing said so
+  // (2026-11-29 review). Absent fields are left alone — older manifests predate
+  // them.
+  if (entry.go && entry.go !== `go${t.go}`) return [`${name} is recorded as built by ${entry.go}, not go${t.go}`]
+  if (entry.godebug !== undefined && entry.godebug !== (t.godebug ?? "")) return [`${name} is recorded as DefaultGODEBUG=${entry.godebug || "(none)"}, not ${t.godebug || "(none)"}`]
+  if (t.arch === "amd64" && entry.goamd64 && entry.goamd64 !== "v1") return [`${name} is recorded as GOAMD64=${entry.goamd64}, not the v1 baseline`]
   return []
 }
 
@@ -520,6 +537,9 @@ function build(argv) {
   }
 
   mkdirSync(out, { recursive: true })
+  // once, before any go.mod rewrite: the marker every target carries is this
+  // tree's, not a copy with one target's directive in it
+  const hash = sourceHash(join(root, ".."))
   for (const t of chosen) {
     // The go directive is the module's, so a target that needs another one
     // gets its own copy of go.mod, put back afterwards.
@@ -539,12 +559,17 @@ function build(argv) {
       // sidecar's own experiment list is not readable from the binary here,
       // so this is the neutral choice rather than a measured one.
       const experiment = process.env.CODAR_GOEXPERIMENT ?? "none"
-      // GOFLAGS is cleared: it can carry `-overlay`, which compiles a file
-      // other than the one on disk while the fingerprint still names the tree's
-      // sources (2026-11-28 review). The CPU baseline is pinned too — GOAMD64
-      // v2/v3 raises the machine the build needs without changing the source,
-      // and an inherited value would ship a binary that SIGILLs on the older
-      // machines the package claims to support.
+      // GOFLAGS can carry `-overlay`, which compiles a file other than the one
+      // on disk while the fingerprint still names the tree's sources
+      // (2026-11-28 review). Setting it to "" does NOT clear it: cmd/go reads
+      // GOFLAGS through cfg.Getenv, which falls back to the user's go env file
+      // when the variable is empty — so `go env -w GOFLAGS=-overlay=…` still
+      // applied, and a program built from other sources kept this tree's
+      // marker, build record and manifest (2026-11-29 review, reproduced with
+      // Go 1.24.3). GOENV=off is what actually takes the env file out of the
+      // build; GOWORK=off keeps a go.work in some parent directory out of it.
+      // Explicit -ldflags wins over a GOFLAGS one, so the marker itself was
+      // never spoofable that way — the other flags were.
       const env = {
         ...process.env,
         CGO_ENABLED: "0",
@@ -552,6 +577,8 @@ function build(argv) {
         GOARCH: t.arch,
         GOTOOLCHAIN: toolchain(t.go),
         GOEXPERIMENT: experiment,
+        GOENV: "off",
+        GOWORK: "off",
         GOFLAGS: "",
         ...(t.arch === "amd64" ? { GOAMD64: "v1" } : {}),
         ...(t.arch === "arm64" ? { GOARM64: "v8.0" } : {}),
@@ -562,7 +589,7 @@ function build(argv) {
       // were made before the 0.2.0 tree, and the version they name is wrong
       // whenever the working tree is dirty; a stamp that disagrees with the
       // source is worse than none for a review.
-      const result = spawnSync(go, buildArgs(join(out, name)), { cwd: root, env, stdio: "inherit" })
+      const result = spawnSync(go, buildArgs(join(out, name), hash), { cwd: root, env, stdio: "inherit" })
       if (result.status !== 0) throw new Error(`${go} build failed for ${t.os}/${t.arch} (exit ${result.status ?? result.signal})`)
       const info = execFileSync(go, ["version", "-m", join(out, name)], { env, encoding: "utf8" })
       const got = info.match(/DefaultGODEBUG=(\S+)/)?.[1] ?? ""
