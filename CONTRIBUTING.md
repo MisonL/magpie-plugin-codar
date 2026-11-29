@@ -135,7 +135,8 @@ so a new one of those is covered the moment it lands.
 
 CI runs the suite on Node 20–24, on Bun across Linux / macOS / Windows, and on
 Node on Windows and macOS. The install path is proven on linux-x64 (the
-`tarball` job) and win32-x64 (the Windows job); darwin-arm64 has no runner in
+`tarball` job) and win32-x64 (the Windows job, where the check starts the real
+binary and asks it to refuse a missing token and a foreign host); darwin-arm64 has no runner in
 this repository's plan (`macos-14` arm64 is not scheduled for a private repo on
 it), so that build is verified locally with
 `node scripts/check-packed-install.mjs` before a release. A `tarball` job packs the artifact and runs the
