@@ -340,6 +340,8 @@ export const requiredFiles = [
   "test/style.test.mjs",
   "test/native.test.mjs",
   "test/guarded.test.mjs",
+  "test/token-rules.test.mjs",
+  "test/signinpage-ui.test.mjs",
   "README.md",
   "CHANGELOG.md",
 ]

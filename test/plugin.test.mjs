@@ -1833,6 +1833,39 @@ test("a second campaign in the same process is claimed, not skipped", async () =
   assert.equal(second.writes, 1, "a campaign the vendor opened later is its own campaign")
 })
 
+test("two check-ins at once post the day once, and both are told the same thing", async () => {
+  // POST /v1/daily-sign is not idempotent, and the host asks from more than one
+  // place (the card and the scheduler, or two host windows). Without a
+  // single-flight guard each caller posted, the vendor granted each, and both
+  // cards reported the whole balance delta as their own credit — two claims
+  // shown for one day, for a number neither attempt earned
+  // (2026-11-29 review).
+  const p = await CodarPlugin()
+  let posts = 0
+  let balance = 500
+  const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } })
+  const paths = {
+    "/v1/gettoken": { body: { code: 200, token: 5, agent_token: 0 } },
+    // the vendor grants the day, and the balance moves with the write: a
+    // second POST would move it twice, which is what this test watches
+    "/v1/daily-sign": () => {
+      posts += 1
+      balance += 100
+      return json({ code: 200, message: "签到成功", data: { retry_after: 86400 } })
+    },
+    "/v1/agent/balance": () => json({ code: 200, data: { points: balance } }),
+  }
+  const r = await withFetch(paths, async () => {
+    const auth = async () => ({ type: "api", key: mkToken({ username: "user_one" }) })
+    const [a, b] = await Promise.all([p.auth.checkin(auth), p.auth.checkin(auth)])
+    return { a, b }
+  })
+  assert.equal(posts, 1, "the day was posted twice")
+  assert.equal(r.a.outcome, "claimed", `the first answer: ${JSON.stringify(r.a)}`)
+  assert.equal(r.b.outcome, r.a.outcome, `the second caller was told something else: ${JSON.stringify(r.b)}`)
+  assert.equal(r.b.credit, r.a.credit, "the two answers disagree about the credit")
+})
+
 test("two check-ins at once claim one campaign, not two", async () => {
   // The host can ask for the check-in twice at once. The record of what was
   // claimed is only written when the claim answers, so a guard that reads it

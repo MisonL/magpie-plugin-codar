@@ -10,8 +10,9 @@ Two things the reviews raised a second time and that stay as they are, with the
 reason written down so the next review does not have to rediscover it:
 
 - **The ready file is the handshake, not a socket probe.** A start reads the
-  address the proxy wrote into its own private directory, checks it names this
-  start's pid and (on Windows) a loopback port, and connects. It does not
+  address the proxy wrote into its own private directory, checks it carries the
+  nonce this start generated, names this start's pid, names the exact socket
+  path (on POSIX) or a loopback port (on Windows), and connects. It does not
   authenticate the peer on the connection. The alternative — reporting the
   address and token over a private stdout pipe — moves the same secret from a
   0600 file in a directory only this user can write into, to a pipe with the
@@ -125,21 +126,25 @@ node scripts/catalog.mjs --check   # is lib/catalog.mjs still what the vendor sa
 The tests stub `fetch`; nothing here talks to the vendor. One preflight
 (`scripts/tarball.mjs`, `scripts/check-packed-install.mjs`) reads a
 `127.0.0.1` registry, and a bare `node --test` run may ask
-`registry.npmjs.org` for one check — `CODAR_OFFLINE=1` skips both, and no test
-sends a request to a speedai host. Fixtures follow the
+`registry.npmjs.org` for one check — `CODAR_OFFLINE=1` skips the one ask to
+`registry.npmjs.org`; the local-registry preflights still run, since they need
+no outside network, and no test sends a request to a speedai host. Fixtures follow the
 clock, so they don't expire on a given day. `test/style.test.mjs` pins the
-formatting rules in `.editorconfig` (LF, one final newline, no trailing
-whitespace, two-space indent) for `.mjs`, `.md`, `.json`, `.yml` and `.yaml` files,
+formatting rules in `.editorconfig` (LF for every shipped text file, one final
+newline for `.mjs` and `.md`, no trailing whitespace and two-space indent for
+`.mjs`) across `.mjs`, `.md`, `.json`, `.yml` and `.yaml` files,
 discovered from the tree (`.github` included; dot-directories such as `.git` are skipped),
 so a new one of those is covered the moment it lands.
 
 CI runs the suite on Node 20–24, on Bun across Linux / macOS / Windows, and on
 Node on Windows and macOS. The install path is proven on linux-x64 (the
-`tarball` job) and win32-x64 (the Windows job, where the check starts the real
-binary and asks it to refuse a missing token and a foreign host); darwin-arm64 has no runner in
-this repository's plan (`macos-14` arm64 is not scheduled for a private repo on
-it), so that build is verified locally with
-`node scripts/check-packed-install.mjs` before a release. A `tarball` job packs the artifact and runs the
+`tarball` job), win32-x64 (the Windows job, where the check starts the real
+binary and asks it to refuse a missing token and a foreign host) and darwin for
+whatever architecture the `macos` runner is — arm64 on the current images, so
+`macos-latest` is what executes `magpie-plugin-codar-darwin-arm64`. The other
+two builds (darwin-x64, linux-arm64) have no runner in this repository's plan,
+so those are verified locally with `node scripts/check-packed-install.mjs`
+before a release. A `tarball` job packs the artifact and runs the
 suite inside it on both runtimes
 (`node scripts/tarball.mjs --require-bun`): `files` decides what ships, and a
 test that references a file outside it passes in a checkout and fails for
@@ -150,8 +155,9 @@ before every publish; a bare `npm pack` does not run it, so use
 `node scripts/tarball.mjs` when checking an artifact by hand (add
 `--require-builds` to make a tree without `native/bin` an error rather than a
 named skip). Every CI job has
-a 15-minute timeout, so a hung vendor or a stalled child process cannot hold a
-runner for hours.
+a 10–20 minute timeout (15 for most, 20 for the macOS job, 10 for the digest
+one), so a hung vendor or a stalled child process cannot hold a runner for
+hours.
 
 ## Against the real API
 
@@ -278,7 +284,7 @@ Node's architecture and the binary inside keeps Go's.
 
 `npm pack --dry-run` lists what ships: the plugin modules, the catalog and
 its generator, the tarball gate, the build script and the platform-package
-stager, the Go proxy with its own tests, the four test files, the README, the
+stager, the Go proxy with its own tests, the six test files, the README, the
 changelog and the licence — and no `native/bin`: the builds travel in the
 platform packages, and a main package carrying them again is five builds
 shipped twice. The tarball gate ships because `test:tarball` is in

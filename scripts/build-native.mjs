@@ -160,12 +160,15 @@ const archOf = (head, goos) => {
 // be read with the file alone — no Go, no execution, no platform of its own.
 export const SOURCE_MARKER = "codar-proxy-source:"
 
-// sourceHash is a fingerprint of the program's own sources: every .go file
-// under native/cmd that is compiled in (_test.go is not), in walking order,
-// path and bytes both. Two trees with the same hash produce the same binary; a
-// build made from anything else does not carry it. go.mod is deliberately not
-// one of them (the build loop rewrites it per target); what toolchain and CPU
-// baseline the build actually used is `--buildinfo`'s question.
+// sourceHash is a fingerprint of the program's own sources: every file the
+// compiler can read under native/cmd (_test.go is not compiled in, and a
+// README there is not an input), in walking order, path and bytes both, plus
+// native/go.mod and native/go.sum. The module line ends up in the binary's own
+// build record, so leaving go.mod out let two trees that differed only there
+// share a fingerprint and produce different binaries (2026-11-29 review). It
+// is read before the per-target rewrite, so every build carries the tree's own
+// directive. What toolchain and CPU baseline the build actually used is
+// `--buildinfo`'s question.
 export const sourceHash = (root = join(here, "..")) => {
   const h = createHash("sha256")
   const files = []

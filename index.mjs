@@ -6,8 +6,10 @@
 //     family goes through /v1/messages, Anthropic-compatible). The desktop
 //     app calls it the same way: the sidecar sets provider.api_base to this
 //     address, and the only headers are Authorization, Content-Type and one
-//     Go HTTP client User-Agent. The plugin sends the same headers (see the
-//     comments on chat.headers and the UA) and does nothing else.
+//     Go HTTP client User-Agent — plus X-Api-Key and Anthropic-Version on the
+//     Anthropic-compatible path, which is what that protocol asks for. The
+//     plugin sends the same headers (see the comments on chat.headers and the
+//     UA) and does nothing else.
 //   - Model catalog: GET /v1/codar/models, returns {object:"list", data:[…]}
 //     (there is also the {catalog:{data:[…]}} shape; both are accepted),
 //     fields in catalog.mjs (that file is the same data the desktop app
@@ -95,6 +97,10 @@ const chatTransport = async (url, init) => {
 // only — a restarted magpie asks the vendor again and follows its answer.
 const claimedCampaigns = new Set()
 const claimingCampaign = new Map()
+// checkinInFlight is the same idea for the day's own write: one POST per
+// account at a time in this process, shared rather than repeated
+// (2026-11-29 review).
+const checkinInFlight = new Map()
 
 // catalogCache holds the vendor's model list per account for a few minutes.
 // The host draws the provider list more often than the vendor adds a model,
@@ -210,7 +216,7 @@ export async function CodarPlugin(input) {
   // has a config hook run first.
   let loaderBase = `${API}/v1`
 
-  return {
+  const plugin = {
     auth: {
       provider: ID,
 
@@ -629,12 +635,45 @@ export async function CodarPlugin(input) {
       // checkinOf), and flagging an expired account is usage's job (usage's
       // signIn is what gets read).
       async checkin(...args) {
+        // One write per account at a time, across every surface in this
+        // process. `POST /v1/daily-sign` is not idempotent and the host asks
+        // from more than one place (the card and the scheduler, or two windows
+        // of it); without this, two callers each posted, the vendor granted
+        // each, and both cards reported the whole delta as their own credit —
+        // two claims shown for one day (2026-11-29 review). The second caller
+        // waits for the first's answer and is told the same thing. Memory
+        // only: another process has its own map, and the vendor's rolling
+        // window is what settles that case.
         const getAuth = args[0]
         const signal = signalOf(args.slice(1))
         if (signal?.aborted) return { outcome: "failed", message: "签到已取消" }
-        let auth, token
+        let auth
         try {
           auth = await getAuth()
+        } catch (e) {
+          return { outcome: "failed", message: scrub(whyOf(e), auth?.key) || "签到失败" }
+        }
+        const held = tokenOf(auth)
+        const owner = held && !expired(held) ? usernameOf(held) : ""
+        // No account name or an expired token: the body answers with its own
+        // sentence rather than this wrapper inventing one.
+        if (!owner) return plugin.auth.checkinBody(args, auth)
+        const running = checkinInFlight.get(owner)
+        if (running) return running
+        const run = plugin.auth.checkinBody(args, auth)
+        checkinInFlight.set(owner, run)
+        try {
+          return await run
+        } finally {
+          if (checkinInFlight.get(owner) === run) checkinInFlight.delete(owner)
+        }
+      },
+
+      async checkinBody(args, auth) {
+        const signal = signalOf(args.slice(1))
+        if (signal?.aborted) return { outcome: "failed", message: "签到已取消" }
+        let token
+        try {
           token = tokenOf(auth)
         } catch (e) {
           return { outcome: "failed", message: scrub(whyOf(e), auth?.key) || "签到失败" }
@@ -956,8 +995,14 @@ export async function CodarPlugin(input) {
           // write may already have landed: the day is spent either way, so the
           // card says the result is unknown instead of "failed" over a claim
           // that counted (2026-11-27 review).
-          if (e?.cancelled || (signal?.aborted && whyOf(e) === "请求已取消")) {
-            return { outcome: "failed", message: "签到请求已取消，结果未知，请稍后查看卡片" }
+          // A timeout is the same situation as a cancel here: the POST was
+          // sent and the answer never came, so the day may be spent. Only a
+          // cancel that arrived before the send said "not written"; this
+          // branch is past the send, and reading a timeout as "failed" told
+          // the card the claim did not land while the vendor had it
+          // (2026-11-29 review).
+          if (e?.cancelled || whyOf(e) === "请求超时" || (signal?.aborted && whyOf(e) === "请求已取消")) {
+            return { outcome: "failed", message: "签到请求已发出，结果未知，请稍后查看卡片" }
           }
           // Account restriction and an expired sign-in both answer 403, but
           // the fix is completely different: the former means contacting the
@@ -1738,6 +1783,10 @@ export async function CodarPlugin(input) {
         const we = { given: raw }
         const token = tokenOf(options && typeof options === "object" ? options.auth : undefined)
         if (!token || expired(token)) return given
+        // the held catalog's key: the credential's generation, not the account
+        // name (a replacement token for the same account may no longer be
+        // accepted), and outside the try so the catch can drop its entry
+        const who = `${usernameOf(token) ?? ""}\u0000${token}`
         try {
           // The app's main process reads the catalog too (its auth-request
           // allowlist includes /v1/codar/models), but in 0.3.17 that read
@@ -1760,7 +1809,6 @@ export async function CodarPlugin(input) {
           // by the vendor, and a five-minute hold keyed on the name alone
           // skipped that check entirely (2026-11-27 review). pasted tokens and
           // short keys are already cut from what reaches this point.
-          const who = `${usernameOf(token) ?? ""}\u0000${token}`
           const held = usernameOf(token) ? catalogCache.get(who) : null
           let list = held && Date.now() - held.at < CATALOG_TTL_MS ? held.list : null
           if (!list) {
@@ -1804,7 +1852,12 @@ export async function CodarPlugin(input) {
             for (const m of Object.values(merged)) if (m && typeof m === "object") m.name = m.id
           }
           return merged
-        } catch {
+        } catch (e) {
+          // A credential the vendor has refused must not keep a five-minute
+          // catalog alive: the next ask would list models for a sign-in that
+          // is already dead, and the re-login mark would be the only thing
+          // missing (2026-11-29 review).
+          if (signedOut(e)) catalogCache.delete(who)
           // The host asks the same question its own way: the table it handed
           // in is a JSON copy (`given !== we.given`), so a hook that gave it
           // back after a failed fetch would not read as a fallback. Hand back
@@ -1946,4 +1999,5 @@ export async function CodarPlugin(input) {
       }
     },
   }
+  return plugin
 }
