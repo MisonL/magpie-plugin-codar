@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A check-in writes once per account at a time: `POST /v1/daily-sign` is not idempotent and the host asks from more than one surface, so two callers each posted, the vendor granted each, and both cards reported the whole balance delta as their own credit — two claims shown for one day.
 - A cancelled or timed-out check-in whose POST was already sent says the result is unknown instead of "failed": the day is spent either way, and the card said it had not landed.
 - A points balance is read as a whole number: a float that reached the card was a different field read as a balance.
+- `config` hands the config object back as well as editing it: a host that reads the hook's answer instead of its own object was handed `undefined`. The write is skipped on a frozen or sealed config instead of throwing out of startup.
+- `chat.headers` survives a sealed (not frozen) output bag: the assignment threw inside another provider's request path, and the host only logs that.
+- A check-in whose answer the body could not parse throws into an answer ("签到失败") instead of out of the hook: the host logged it and the person saw nothing.
+- The catalog hold is bounded: it is keyed by the credential, and a long-lived process renewing its token kept one list per generation.
 - The pack ships all six test files: `test/token-rules.test.mjs` and `test/signinpage-ui.test.mjs` were left out of `files`, so 24 tests never ran from the packed artifact the gate calls "the suite".
 
 ## [0.3.5] - 2026-11-28

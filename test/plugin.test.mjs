@@ -1833,6 +1833,28 @@ test("a second campaign in the same process is claimed, not skipped", async () =
   assert.equal(second.writes, 1, "a campaign the vendor opened later is its own campaign")
 })
 
+test("a check-in the vendor answers in a shape nobody expected still answers", async () => {
+  // The body parses a few hundred lines of the vendor's answer. A shape it did
+  // not expect used to throw out of the hook, and the host only logs that: the
+  // person saw nothing at all, not even "签到失败" (2026-11-29 review). The
+  // broken answer here is a balance read that returns a string where the card
+  // reads a number.
+  const p = await CodarPlugin()
+  const r = await withFetch(
+    {
+      "/v1/agent/balance": () => {
+        throw new TypeError("a shape the body did not expect")
+      },
+      "/v1/daily-sign/status": () => {
+        throw new TypeError("and its neighbour too")
+      },
+    },
+    async () => p.auth.checkin(auth),
+  )
+  assert.equal(r?.outcome, "failed", `a broken answer became ${JSON.stringify(r)}`)
+  assert.ok(typeof r?.message === "string" && r.message.length > 0, "and the person is told something")
+})
+
 test("two check-ins at once post the day once, and both are told the same thing", async () => {
   // POST /v1/daily-sign is not idempotent, and the host asks from more than one
   // place (the card and the scheduler, or two host windows). Without a
@@ -2743,6 +2765,34 @@ test("the live list keeps models the user added, and follows the vendor for its 
   assert.equal(fresh[LISTED_ID], undefined, "a model the vendor dropped is gone")
 })
 
+test("each credential generation gets its own catalog read", async () => {
+  // The hold is keyed by the credential, not the account name: a replacement
+  // token may no longer be accepted by the vendor, and a hold keyed on the
+  // name alone would skip that check. The map that holds them is bounded (see
+  // MAX_HELD_CATALOGS), so forty generations must not mean forty retained
+  // lists — what this pins is that each generation really asks.
+  const p = await CodarPlugin()
+  const given = { id: "codar", models: { [LISTED_ID]: modelOf({ id: LISTED_ID }) } }
+  let reads = 0
+  await withFetch(
+    {
+      "/v1/codar/models": () => {
+        reads += 1
+        return new Response(JSON.stringify({ catalog: { data: [{ id: "new-model", display_name: "New", protocol: { type: "openai_chat_completions" } }] } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      },
+    },
+    async () => {
+      for (let i = 0; i < 40; i += 1) {
+        const key = mkToken({ username: `user_${i}`, exp: Math.floor(Date.now() / 1000) + 86400 })
+        await p.provider.models(given, { auth: { type: "api", key } })
+      }
+    },
+  )
+  assert.equal(reads, 40, "a new credential read the vendor instead of a held list")
+})
 test("the live hook keeps the base the user set, model by model", async () => {
   // magpie picks a model's base as firstOf(o.BaseURL, m.URL, pp.API, …) — a
   // URL written on the model wins over the provider's. The list used to carry
@@ -2777,6 +2827,35 @@ test("the live hook keeps the base the user set, model by model", async () => {
     async () => p.provider.models({ id: "codar", models: {} }, { auth: await auth() }),
   )
   assert.equal(bare["solo"].api.url, "https://api.claw.speedai.com", "with nothing set anywhere, the vendor's gateway")
+})
+
+test("a loader with an expired token answers no credential at all", async () => {
+  // `{}` is the documented "no credential" answer (the code comment and the
+  // README's fallback note), and the expired-token branch that returns it had
+  // no test: a change that handed back a token past its own exp would put a
+  // dead key on every chat request (2026-11-29 review).
+  const p = await CodarPlugin()
+  const dead = mkToken({ username: "user_1", exp: Math.floor(Date.now() / 1000) - 60 })
+  const got = await p.auth.loader(async () => ({ type: "api", key: dead }))
+  assert.deepEqual(got, {}, "an expired token is not a credential")
+  const none = await p.auth.loader(async () => ({ type: "api", key: "" }))
+  assert.deepEqual(none, {}, "and neither is an empty one")
+})
+
+test("the config hook hands the config back, and a frozen one is left alone", async () => {
+  // The host may read this hook's answer instead of its own object; returning
+  // nothing handed it `undefined` (2026-11-29 review). A frozen config is the
+  // host's to keep: the write is skipped, and the hook does not throw out of
+  // startup.
+  const p = await CodarPlugin()
+  const cfg = { provider: { other: { name: "别的" } } }
+  const back = await p.config(cfg)
+  assert.equal(back, cfg, "the config it edited is the one it hands back")
+  assert.ok(cfg.provider.codar, "and the entry is on it")
+
+  const frozen = Object.freeze({ provider: Object.freeze({ other: Object.freeze({ name: "别的" }) }) })
+  await assert.doesNotReject(async () => p.config(frozen), "a frozen config does not throw")
+  assert.equal(frozen.provider.codar, undefined, "and nothing was written onto it")
 })
 
 test("the models hook hands back the list, never the provider around it", async () => {

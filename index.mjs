@@ -107,6 +107,12 @@ const checkinInFlight = new Map()
 // and each read is a round trip the card waits for.
 const catalogCache = new Map()
 const CATALOG_TTL_MS = 5 * 60 * 1000
+// ...and at most this many credentials' lists at once. The map is keyed by the
+// credential, so a long-lived process that renews its token every so often
+// would otherwise keep one entry per generation for as long as it runs
+// (2026-11-29 review). Oldest out first: the list a person is looking at was
+// written last.
+const MAX_HELD_CATALOGS = 16
 
 // resetCatalogCache forgets the held lists. The suite's fixtures answer for
 // one account with one catalog, and a held answer from the fixture before it
@@ -660,7 +666,15 @@ export async function CodarPlugin(input) {
         if (!owner) return plugin.auth.checkinBody(args, auth)
         const running = checkinInFlight.get(owner)
         if (running) return running
-        const run = plugin.auth.checkinBody(args, auth)
+        // The body parses a few hundred lines of the vendor's answer, and a
+        // shape it did not expect used to throw out of this hook: the host
+        // logs it and the person sees nothing at all, not even "签到失败"
+        // (2026-11-29 review). Everything the body does is inside this one
+        // await, so one catch makes a throw an answer.
+        const run = plugin.auth.checkinBody(args, auth).catch((e) => ({
+          outcome: "failed",
+          message: scrub(whyOf(e), auth?.key) || "签到失败",
+        }))
         checkinInFlight.set(owner, run)
         try {
           return await run
@@ -1818,7 +1832,13 @@ export async function CodarPlugin(input) {
             // echoes the token is dropped there (an id that has to be renamed
             // is not an id a request can ask for), and a name is cut and kept.
             list = catalogOf(body, token)
-            if (list && who) catalogCache.set(who, { at: Date.now(), list })
+            if (list && who) {
+              if (catalogCache.size >= MAX_HELD_CATALOGS && !catalogCache.has(who)) {
+                const oldest = catalogCache.keys().next().value
+                if (oldest !== undefined) catalogCache.delete(oldest)
+              }
+              catalogCache.set(who, { at: Date.now(), list })
+            }
           }
           if (!list) throw new Error("the vendor's catalog was not a list")
           // The vendor's catalog has the final say on its own models; entries
@@ -1894,8 +1914,15 @@ export async function CodarPlugin(input) {
       // one instead of assuming it.
       if (!out || typeof out !== "object") return
       if (Object.isFrozen(out) || (out.headers && Object.isFrozen(out.headers))) return
-      if (!out.headers || typeof out.headers !== "object") out.headers = {}
-      out.headers["User-Agent"] = UA_SIDECAR
+      try {
+        if (!out.headers || typeof out.headers !== "object") out.headers = {}
+        out.headers["User-Agent"] = UA_SIDECAR
+      } catch {
+        // A sealed (not frozen) bag throws on assignment, and a throw inside
+        // this hook is inside another provider's request path: the host logs
+        // it and the request goes out without the UA, which is worse than a
+        // header the vendor never required (2026-11-29 review).
+      }
     },
 
     // Keep names the user changed: magpie stores the provider's name in
@@ -1990,13 +2017,24 @@ export async function CodarPlugin(input) {
         const entry = models[id] ? mergeModel(models[id], m) : m
         merged[id] = typeof entry?.id === "string" && entry.id.trim() ? entry : { ...entry, id }
       }
-      config.provider[ID] = {
-        ...was,
-        name: typeof was.name === "string" && was.name ? was.name : "科搭 Codar",
-        npm: typeof was.npm === "string" && was.npm ? was.npm : OPENAI,
-        api,
-        models: merged,
+      try {
+        config.provider[ID] = {
+          ...was,
+          name: typeof was.name === "string" && was.name ? was.name : "科搭 Codar",
+          npm: typeof was.npm === "string" && was.npm ? was.npm : OPENAI,
+          api,
+          models: merged,
+        }
+      } catch {
+        // A sealed or frozen config is the host's to keep: the write is the
+        // only thing that can fail here, and a throw would take the whole
+        // provider list down at startup (2026-11-29 review). Nothing is
+        // written, which is what a frozen object asked for.
       }
+      // The host may read this hook's answer instead of its own object, and
+      // one that returned nothing handed it `undefined` (2026-11-29 review).
+      // Both readings are satisfied by handing back what was edited.
+      return config
     },
   }
   return plugin
