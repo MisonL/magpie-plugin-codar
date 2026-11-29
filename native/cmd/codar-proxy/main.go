@@ -72,6 +72,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -208,7 +209,16 @@ func main() {
 
 	if *ready != "" {
 		data, _ := json.Marshal(readyInfo(network, addr, os.Getpid(), token))
-		if err := os.WriteFile(*ready, data, 0o600); err != nil {
+		// Written beside the target and renamed into place: a reader polling
+		// the path used to be able to open a half-written file, and the plugin's
+		// tolerance for that (size, retry, deadline) is a repair, not a
+		// guarantee (2026-11-29 review).
+		tmp := *ready + ".part"
+		if err := os.WriteFile(tmp, data, 0o600); err != nil {
+			failStartup("ready file %s: %v", tmp, err)
+		}
+		if err := os.Rename(tmp, *ready); err != nil {
+			_ = os.Remove(tmp)
 			failStartup("ready file %s: %v", *ready, err)
 		}
 	}
@@ -241,6 +251,12 @@ func main() {
 	}
 
 	err = server.Serve(ln)
+	// A stop mid-stream used to close the socket first: the plugin saw a cut
+	// body with none of the abort signal a handler's panic gives it. A bounded
+	// drain lets an answer already being written finish (2026-11-29 review).
+	drainCtx, cancelDrain := context.WithTimeout(context.Background(), 5*time.Second)
+	_ = server.Shutdown(drainCtx)
+	cancelDrain()
 	stop()
 	<-closed
 	if network == "unix" {
@@ -254,6 +270,11 @@ func main() {
 		// empty directory is all that is safe here: a directory holding
 		// anything else is not this proxy's to delete.
 		_ = os.Remove(*ready)
+		// os.Remove refuses a non-empty directory and never recurses, so the
+		// worst case here is an empty directory of someone else's — and the
+		// directory this process is started in is the one the host made for it
+		// and cannot remove after a SIGKILL. Leaving it behind was one such
+		// directory per death for as long as the machine ran.
 		_ = os.Remove(filepath.Dir(*ready))
 	}
 	if err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
@@ -332,12 +353,28 @@ var lastAddresses addressMap
 // newProviderTransport builds the sidecar's provider transport for base.
 func newProviderTransport(base string) *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
+	// net/http's default floor follows the toolchain; this pins it, so the floor
+	// the comment above describes is one this program chose rather than one a
+	// newer Go happened to pick (2026-11-29 review). DefaultTransport's
+	// TLSClientConfig is nil, so this is a new config, not a set field on a
+	// shared one.
+	if t.TLSClientConfig == nil {
+		t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	} else if t.TLSClientConfig.MinVersion == 0 {
+		t.TLSClientConfig = t.TLSClientConfig.Clone()
+		t.TLSClientConfig.MinVersion = tls.VersionTLS12
+	}
 
 	original := t.DialContext
 	if original == nil {
 		original = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	}
 	t.DialContext = wrapLastKnownAddress(original)
+	// A local client can open as many connections as it likes; without caps one
+	// process holds a goroutine and a TLS connection each, and the vendor sees
+	// the fan-out as this account's (2026-11-29 review).
+	t.MaxConnsPerHost = 32
+	t.MaxIdleConnsPerHost = 16
 	applyProxyPolicy(t, base)
 	return t
 }
@@ -572,6 +609,21 @@ func (f *forwarder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawQuery != "" {
 		target += "?" + r.URL.RawQuery
 	}
+	// Only the four verbs the plugin's own calls use. Everything else would be
+	// forwarded with the user's Authorization attached, and this proxy is not a
+	// general client for whoever reaches its socket (2026-11-29 review).
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodPost:
+	default:
+		http.Error(w, "codar-proxy: method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if r.Body != nil {
+		// A body larger than any vendor call this plugin makes is not forwarded
+		// in full: without a cap the relay runs until the watchdog or the client
+		// gives up. 32 MiB is far above the largest answer the plugin reads.
+		r.Body = http.MaxBytesReader(w, r.Body, 32<<20)
+	}
 	req, err := http.NewRequestWithContext(ctx, r.Method, target, r.Body)
 	if err != nil {
 		http.Error(w, "codar-proxy: bad request", http.StatusBadGateway)
@@ -614,6 +666,15 @@ func (f *forwarder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if ctx.Err() != nil {
 			http.Error(w, "codar-proxy: no answer in time", http.StatusGatewayTimeout)
+			return
+		}
+		// A rejected redirect comes back as (resp, err) with the body already
+		// closed: its URL would carry the redirect target — and its query — into
+		// the plugin's error text. The refusal is the answer, and the address
+		// inside this proxy is not the plugin's to read (2026-11-29 review).
+		if resp != nil {
+			resp.Body.Close()
+			http.Error(w, "codar-proxy: the vendor's redirect was refused", http.StatusBadGateway)
 			return
 		}
 		http.Error(w, "codar-proxy: "+err.Error(), http.StatusBadGateway)

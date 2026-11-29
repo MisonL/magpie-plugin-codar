@@ -2842,6 +2842,28 @@ test("a loader with an expired token answers no credential at all", async () => 
   assert.deepEqual(none, {}, "and neither is an empty one")
 })
 
+test("a home directory the OS cannot answer is a path, not a crash", async () => {
+  // os.homedir() throws on a very long HOME (ENAMETOOLONG) or, on some shells,
+  // with ENOBUFS. Both callers sit outside the sign-in's own try, so the raw
+  // SystemError escaped the hook as a rejection and the person saw nothing
+  // (2026-11-29 review).
+  const savedHome = process.env.HOME
+  const savedCodar = process.env.CODAR_HOME
+  delete process.env.CODAR_HOME
+  try {
+    // a value long enough that the OS refuses to answer
+    process.env.HOME = "x".repeat(20000)
+    assert.doesNotThrow(() => configPath(), "a home the OS refuses does not throw")
+    assert.equal(typeof configPath(), "string")
+    assert.equal(typeof shownPath("/tmp/anything"), "string")
+  } finally {
+    if (savedHome === undefined) delete process.env.HOME
+    else process.env.HOME = savedHome
+    if (savedCodar === undefined) delete process.env.CODAR_HOME
+    else process.env.CODAR_HOME = savedCodar
+  }
+})
+
 test("the config hook hands the config back, and a frozen one is left alone", async () => {
   // The host may read this hook's answer instead of its own object; returning
   // nothing handed it `undefined` (2026-11-29 review). A frozen config is the
