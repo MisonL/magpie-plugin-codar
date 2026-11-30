@@ -142,7 +142,7 @@ test("every indented JS line is a multiple of two spaces", () => {
   }
 })
 
-test("a dated CHANGELOG heading names a version that has a git tag", { timeout: 30_000 }, () => {
+test("a dated CHANGELOG heading names a version that has a git tag", { timeout: 30_000 }, (t) => {
   // 0.3.5 carried `## [0.3.5] - 2026-11-28` while no `v0.3.5` tag, release or
   // npm version existed: the file said a version shipped that nobody could
   // install. CONTRIBUTING states one direction of this rule ("a release that
@@ -200,7 +200,17 @@ test("a dated CHANGELOG heading names a version that has a git tag", { timeout: 
     for (const f of readdirSync(join(gitDir, "refs", "tags"))) named.push(f)
   } catch {}
   const tagged = new Set(named.map((t) => t.replace(/^v/, "")))
-  assert.ok(tagged.size > 0, "this checkout has no tags to check against")
+  // A shallow clone carries no tags: `actions/checkout` fetches depth 1 unless
+  // told otherwise, and this file cannot demand that of every checkout it runs
+  // in. With no tags there is nothing to compare, and inventing a failure from
+  // missing input would be the same mistake as passing on it — so the test
+  // reports itself skipped, by name, and the release machine (a full clone)
+  // still runs it. CI asks for tags explicitly (fetch-depth: 0 in the test and
+  // bun jobs), so it runs there too.
+  if (tagged.size === 0) {
+    t.skip("this clone has no tags (shallow checkout); the release machine is a full clone")
+    return
+  }
   for (const h of headings.filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.date))) {
     assert.ok(tagged.has(h.version), `CHANGELOG says [${h.version}] was released on ${h.date}, but there is no v${h.version} tag`)
   }
