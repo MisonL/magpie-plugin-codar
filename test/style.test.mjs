@@ -142,6 +142,66 @@ test("every indented JS line is a multiple of two spaces", () => {
   }
 })
 
+test("a dated CHANGELOG heading names a version that has a git tag", { timeout: 30_000 }, () => {
+  // 0.3.5 carried `## [0.3.5] - 2026-11-28` while no `v0.3.5` tag, release or
+  // npm version existed: the file said a version shipped that nobody could
+  // install. CONTRIBUTING states one direction of this rule ("a release that
+  // ships a package with no CHANGELOG entry for its own version is a mistake
+  // nobody catches later"); this is the mirror, and it is what would have
+  // caught the heading a day before anyone noticed.
+  //
+  // The check is against git tags rather than a date format, because a wrong
+  // date looks exactly like a right one. A shallow clone or a checkout without
+  // tags cannot answer, and says so rather than passing silently.
+  const text = read("CHANGELOG.md")
+  const headings = [...text.matchAll(/^## \[([^\]]+)\] - (.+)$/gm)].map((m) => ({ version: m[1], date: m[2].trim() }))
+  assert.ok(headings.length > 0, "the CHANGELOG has version headings")
+  for (const h of headings) {
+    assert.ok(
+      /^\d{4}-\d{2}-\d{2}$/.test(h.date) || h.date === "unreleased",
+      `[${h.version}] says "${h.date}", which is neither a date nor "unreleased"`,
+    )
+  }
+  // package.json's version is the only one that may be marked unreleased
+  const version = JSON.parse(read("package.json")).version
+  for (const h of headings.filter((x) => x.date === "unreleased")) {
+    assert.equal(h.version, version, `[${h.version}] is marked unreleased but package.json says ${version}`)
+  }
+  // Every dated heading has a tag. The tags are read from .git itself rather
+  // than through `git tag`: a subprocess per suite run is a second of wall
+  // clock, and Bun's own runner gave it a 5 s budget it blew through before the
+  // test could even see the answer. A repo stores tags in one of two places —
+  // packed-refs once they are packed, a file per tag until then — and both are
+  // read here. A checkout that is a worktree has `.git` as a pointer file, so
+  // the pointer is followed; a tarball has no `.git` at all and is skipped.
+  const gitDir = (() => {
+    const local = join(here, "..", ".git")
+    try {
+      const text = readFileSync(local, "utf8")
+      const pointer = /^gitdir:\s*(.+)$/m.exec(text)
+      return pointer ? join(here, "..", pointer[1].trim()) : local
+    } catch {
+      return null
+    }
+  })()
+  if (!gitDir || !existsSync(gitDir)) return
+  const named = []
+  try {
+    for (const line of readFileSync(join(gitDir, "packed-refs"), "utf8").split("\n")) {
+      const m = /^[0-9a-f]{40}\s+refs\/tags\/(.+)$/.exec(line.trim())
+      if (m) named.push(m[1])
+    }
+  } catch {}
+  try {
+    for (const f of readdirSync(join(gitDir, "refs", "tags"))) named.push(f)
+  } catch {}
+  const tagged = new Set(named.map((t) => t.replace(/^v/, "")))
+  assert.ok(tagged.size > 0, "this checkout has no tags to check against")
+  for (const h of headings.filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.date))) {
+    assert.ok(tagged.has(h.version), `CHANGELOG says [${h.version}] was released on ${h.date}, but there is no v${h.version} tag`)
+  }
+})
+
 test("the markdown files are LF and end with one newline", () => {
   for (const rel of sortedFiles(MD)) {
     const text = read(rel)

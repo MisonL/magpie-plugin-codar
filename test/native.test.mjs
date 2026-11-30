@@ -861,7 +861,7 @@ test("a method that is not a token is refused before anything is written", async
   )
 })
 
-test("the toolchain override variables are named for the release line", () => {
+test("the toolchain override variables are named for the release line", { timeout: 60_000 }, () => {
   const saved = process.env.GO_1_24
   process.env.GO_1_24 = "/opt/go1.24.3/bin/go"
   try {
@@ -1390,7 +1390,7 @@ test("a dead proxy whose replacement also refuses is retried after a pause, not 
   })
 })
 
-test("the release digest says the same thing the build manifest does", { skip: process.platform === "win32" || !existsSync(join(here, "..", "native", "bin", "builds.json")) }, async () => {
+test("the release digest says the same thing the build manifest does", { skip: process.platform === "win32" || !existsSync(join(here, "..", "native", "bin", "builds.json")), timeout: 120_000 }, async () => {
   // The tag-triggered CI job and the releasing machine run this one script, so
   // its output is what a release is compared against. If it drifted from the
   // manifest the comparison would be between two different questions
@@ -2077,7 +2077,7 @@ test("only the vendor's official hosts and only the proxy's binary are used", { 
   }
 })
 
-test("importing the build script builds nothing", async () => {
+test("importing the build script builds nothing", { timeout: 60_000 }, async () => {
   // The suite imports binaryName from scripts/build-native.mjs. Without a
   // main-module guard, that import ran the whole build: a Go toolchain
   // download and process.exit inside a test process. A child that only
@@ -2302,7 +2302,7 @@ test("the packaging CLI answers a broken start with one line, not a stack", { ti
   }
 })
 
-test("the start's own fresh directory is never the sweep's victim, whatever its mtime", { ...NO_UNIX }, async () => {
+test("the start's own fresh directory is never the sweep's victim, whatever its mtime", { ...NO_UNIX, timeout: 60_000 }, async () => {
   // The grace is the only other thing standing between a just-made directory
   // and the sweep: a suspended start or a clock jump past it would make the
   // start's own directory look dead. Its name is named to the sweep instead.
@@ -2467,7 +2467,7 @@ test("a live pid keeps the shell even when its socket answers nothing", { ...NO_
   }
 })
 
-test("a pid that is gone is death, whatever its socket says", async () => {
+test("a pid that is gone is death, whatever its socket says", { timeout: 60_000 }, async () => {
   // The other side: the proxy wrote its pid and exited. Its socket may even
   // still answer for a moment (a leftover path) — nobody is behind it.
   const { proxyDead } = await import("../lib/native.mjs")
@@ -2485,7 +2485,7 @@ test("a pid that is gone is death, whatever its socket says", async () => {
   }
 })
 
-test("a ready.json that is a symlink is never read, so it cannot prove death", async () => {
+test("a ready.json that is a symlink is never read, so it cannot prove death", { timeout: 60_000 }, async () => {
   // Codex, 2026-11-24: the shape check ran on the path and the read on the
   // path again, so a same-user plant could swap in a symlink to a dead-pid
   // JSON between them and have a live proxy's directory swept. POSIX has
@@ -2516,7 +2516,7 @@ test("a ready.json that is a symlink is never read, so it cannot prove death", a
   }
 })
 
-test("a ready that marks another PID namespace is kept, not swept", async () => {
+test("a ready that marks another PID namespace is kept, not swept", { timeout: 60_000 }, async () => {
   // ESRCH is a question about THIS namespace: process.kill(pid, 0) answers it
   // only inside the caller's own PID namespace, and a shared temp root across
   // containers (one uid, different namespaces — the adversarial review's
@@ -2598,7 +2598,7 @@ test("only ESRCH is death: another answer to a pid question keeps the shell", as
   }
 })
 
-test("a sweep drops only dead, aged directories under our prefix", NO_UNIX, async () => {
+test("a sweep drops only dead, aged directories under our prefix", { ...NO_UNIX, timeout: 60_000 }, async () => {
   // The rule sweepStaleDirs follows, pinned against a root of its own so no
   // real proxy can be caught in it: under the prefix, past the grace, and
   // proven dead by its own ready — a recorded pid that is gone. Every other

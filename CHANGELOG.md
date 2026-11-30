@@ -24,9 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `chat.headers` survives a sealed (not frozen) output bag: the assignment threw inside another provider's request path, and the host only logs that.
 - A check-in whose answer the body could not parse throws into an answer ("签到失败") instead of out of the hook: the host logged it and the person saw nothing.
 - The catalog hold is bounded: it is keyed by the credential, and a long-lived process renewing its token kept one list per generation.
+- The suite's own portability: Bun's runner gives a test 5 seconds unless it is told otherwise, and eleven tests that spawn a process blew through it. They carry an explicit timeout now, the way the rest of the file already did.
 - The pack ships all six test files: `test/token-rules.test.mjs` and `test/signinpage-ui.test.mjs` were left out of `files`, so 24 tests never ran from the packed artifact the gate calls "the suite".
 
-## [0.3.5] - 2026-11-28
+## [0.3.5] - unreleased
+
+The date this heading carried (`2026-11-28`) was never a release: no `v0.3.5`
+tag exists, `gh release list` stops at v0.3.4, and npm's `latest` is 0.3.4. The
+entry carried a date while more fixes kept landing under `[Unreleased]`, so the
+file said a version shipped that nobody can install. A heading gets its date
+from the release commit, not from the day its text was written; CONTRIBUTING's
+release step is what fills it in.
 
 ### Changed
 
@@ -1318,7 +1326,7 @@ Initial release.
 - A test suite (187 tests) on Node 18–24 and Bun across Linux, macOS and
   Windows, including a formatting test that pins `.editorconfig`.
 
-[Unreleased]: https://github.com/MisonL/magpie-plugin-codar/compare/v0.3.5...HEAD
+[Unreleased]: https://github.com/MisonL/magpie-plugin-codar/compare/v0.3.4...HEAD
 [0.3.5]: https://github.com/MisonL/magpie-plugin-codar/releases/tag/v0.3.5
 [0.3.4]: https://github.com/MisonL/magpie-plugin-codar/releases/tag/v0.3.4
 [0.3.3]: https://github.com/MisonL/magpie-plugin-codar/releases/tag/v0.3.3
