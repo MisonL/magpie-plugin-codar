@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A cancelled or timed-out check-in whose POST was already sent says the result is unknown instead of "failed": the day is spent either way, and the card said it had not landed.
 - A points balance is read as a whole number: a float that reached the card was a different field read as a balance.
 - The stale-directory sweep no longer runs before the spawn. It is a synchronous `readdir` of the whole temp root — measured 81,375 entries and 383-560 ms on an ordinary machine — and it ran *inside* the five-second ready deadline, so on a machine with a busy temp directory the proxy never came up and every request silently used the plain fetch. Measured start: 6,351 ms (failed) before, 48-52 ms after.
+- A start that times out on a ready file naming some other start says so, instead of "did not start in time": after an upgrade the previous version's platform package can still be what resolves, and the only symptom was a five-second pause before the fallback.
 - A unix socket path past the 104/108-byte limit is now reported as such. The proxy exited before listening and the plugin waited out the whole deadline, so a long `TMPDIR` cost the transport with nothing to report.
 - `scrubShapes` gives `cutKey` the same 8 KiB window the shape rules use, plus room for the key's own encoded forms: an 8 MiB answer was walked in full for a line the card cuts to 400 characters.
 - The check-in's success-word regex is compiled once instead of on every answer.

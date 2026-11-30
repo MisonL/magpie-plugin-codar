@@ -159,6 +159,20 @@ a 10–20 minute timeout (15 for most, 20 for the macOS job, 10 for the digest
 one), so a hung vendor or a stalled child process cannot hold a runner for
 hours.
 
+## After a release
+Two things a user can meet that the suite cannot see, because both are about a
+tree they already have:
+
+- **A custom `api` gains `/v1`** on the first start after 0.3.1 (see README's
+  Upgrading). If an issue says the provider stopped answering right after an
+  upgrade, ask for the address they set and whether it already ended in `/v1`
+  before reading anything else.
+- **A leftover platform package from the previous version** resolves by name
+  (`lib/native.mjs`'s `installedBinary`), starts, fails the ready handshake and
+  costs one five-second timeout before the fallback. It is not reused and not
+  picked up: every start makes its own directory. A report of "it is slow for
+  the first card after an upgrade" is this, and the second start is normal.
+
 ## Against the real API
 
 The vendor's endpoints are unversioned, and its own desktop client is the
