@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `chat.headers` survives a sealed (not frozen) output bag: the assignment threw inside another provider's request path, and the host only logs that.
 - A check-in whose answer the body could not parse throws into an answer ("签到失败") instead of out of the hook: the host logged it and the person saw nothing.
 - The catalog hold is bounded: it is keyed by the credential, and a long-lived process renewing its token kept one list per generation.
+- Two documentation facts that had drifted from the code and the registry, found by checking every claim the docs make rather than only the ones a test can reach: the proxy's TLS floor is TLS 1.2 now, not "left to net/http"; and the v0.2.2 note said its tag was withdrawn when the tag is still on `origin` and names a commit (`58e6ce8`) other than the published tarball's `gitHead` (`6b22cc7`).
+- The CHANGELOG check found one thing itself when it was first written: it read `.git` with `readFileSync`, which throws on a directory, so "not a repository" was returned for every normal checkout and the whole check was a no-op. Reading tags is now gated on `.git` being a directory or a worktree pointer file, and both directions are mutation-checked — a wrong date, and a tag with no section.
 - The suite's own portability: Bun's runner gives a test 5 seconds unless it is told otherwise, and eleven tests that spawn a process blew through it. They carry an explicit timeout now, the way the rest of the file already did.
 - The pack ships all six test files: `test/token-rules.test.mjs` and `test/signinpage-ui.test.mjs` were left out of `files`, so 24 tests never ran from the packed artifact the gate calls "the suite".
 
@@ -301,8 +303,13 @@ release step is what fills it in.
 ### Changed
 
 > v0.2.2 was published to npm before the README commit that this section describes
-> landed, so its tarball lacks both sections; its tag was withdrawn, the release
-> marked superseded, and the same change ships in v0.2.3.
+> landed, so its tarball lacks both sections; its GitHub release was deleted and the
+> same change ships in v0.2.3. Two things this note used to get wrong, checked
+> against the registry and the remote on 2026-11-30: the `v0.2.2` tag was **not**
+> withdrawn — it is still on `origin` — and it names commit `58e6ce8`, while the
+> published tarball's `gitHead` is `6b22cc7`. So the tag is not the commit that
+> version was built from, which is the real reason to read the source from
+> `v0.2.3`. npm cannot withdraw a version, so 0.2.2 stays installable.
 
 - The README now says where the two things a review of 0.2.x asks about live: how
   the shipped proxy binaries are made (built locally by `npm run native:all`, not in a
@@ -445,8 +452,8 @@ release step is what fills it in.
 - The catalog, check-in, account and activity requests now leave through a
   small Go proxy (`native/cmd/codar-proxy`) that rebuilds the Codar desktop
   sidecar's provider client from the 0.3.13 binaries — the sidecar's transport
-  defaults, its last-known-address `DialContext` and its direct connection to
-  the gateway (TLS left to net/http, as on the sidecar), built with the Go
+  shape, its last-known-address `DialContext` and its direct connection to
+  the gateway (with this proxy's TLS floor pinned to TLS 1.2), built with the Go
   toolchain each platform's sidecar uses — so those requests carry the
   desktop's TLS and HTTP shape instead of Bun's. The plugin reaches it over a
   private temp-directory socket (loopback with a token on Windows); it

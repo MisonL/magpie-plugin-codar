@@ -26,7 +26,7 @@
 
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -176,10 +176,14 @@ test("a dated CHANGELOG heading names a version that has a git tag", { timeout: 
   // the pointer is followed; a tarball has no `.git` at all and is skipped.
   const gitDir = (() => {
     const local = join(here, "..", ".git")
+    // .git is a directory in a normal checkout and a pointer FILE in a
+    // worktree. Reading a directory throws EISDIR, and treating that as "not a
+    // repo" made this whole check a no-op the first time it was written — the
+    // mutation that should have failed passed.
     try {
-      const text = readFileSync(local, "utf8")
-      const pointer = /^gitdir:\s*(.+)$/m.exec(text)
-      return pointer ? join(here, "..", pointer[1].trim()) : local
+      if (statSync(local).isDirectory()) return local
+      const pointer = /^gitdir:\s*(.+)$/m.exec(readFileSync(local, "utf8"))
+      return pointer ? join(here, "..", pointer[1].trim()) : null
     } catch {
       return null
     }
@@ -199,6 +203,23 @@ test("a dated CHANGELOG heading names a version that has a git tag", { timeout: 
   assert.ok(tagged.size > 0, "this checkout has no tags to check against")
   for (const h of headings.filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.date))) {
     assert.ok(tagged.has(h.version), `CHANGELOG says [${h.version}] was released on ${h.date}, but there is no v${h.version} tag`)
+  }
+  // ...and the other way: a version with a tag has a section of its own. One
+  // exception is allowed and must be stated where the tag is: 0.2.2 shipped
+  // before a README change landed, its release was deleted, and its section is
+  // 0.2.3's (with a blockquote saying so). A tag nobody can find a section for
+  // is the version CONTRIBUTING calls out as unrecoverable.
+  const titled = new Set(headings.map((h) => h.version))
+  // A blockquote is where this file records a version that shipped and then had
+  // to be replaced: 0.2.2's tarball went out before a README change landed, its
+  // GitHub release was deleted, and 0.2.3 carries the change. That version gets
+  // no section of its own, which is only acceptable while the note saying so is
+  // still there — the exemption is the note, not a list in this file.
+  const quotes = text.split("\n").filter((line) => line.startsWith(">")).join(" ")
+  const excused = (v) => new RegExp(`v?${v.replace(/\./g, "\\.")}\\b`).test(quotes) && /deleted|supersed|pulled/i.test(quotes)
+  for (const v of tagged) {
+    if (titled.has(v) || excused(v)) continue
+    assert.fail(`v${v} has a tag but no CHANGELOG section; a version that shipped needs one, and a replaced one needs a blockquote saying so`)
   }
 })
 
