@@ -1875,6 +1875,15 @@ export async function CodarPlugin(input) {
           // takes three of its runs from different parts to say so (see
           // splitAcross). Dropping every name (they fall back to their ids)
           // is the cost of finding one.
+          //
+          // It is asked of the merged set on every call, and that is not
+          // wasteful: echoesIn's last question (splitAcross) reads the names
+          // *across* entries, so a token split between one of the vendor's
+          // names and one of the user's own is only visible to a scan of both
+          // together. Answering it once per catalog fetch and caching the
+          // boolean would miss exactly that case (2026-11-29 review). It is
+          // ~2 ms on a card refresh; the check is what keeps a credential out
+          // of a model name.
           if (echoesIn(Object.values(merged).map((m) => String(m?.name ?? "")), token)) {
             for (const m of Object.values(merged)) if (m && typeof m === "object") m.name = m.id
           }
