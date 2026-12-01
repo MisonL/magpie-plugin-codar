@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -1049,5 +1050,81 @@ func TestReadyInfoPublishesTheAddressItsPidAndTheTCPToken(t *testing.T) {
 	}
 	if !reflect.DeepEqual(tcp, wantTCP) {
 		t.Fatalf("tcp ready = %v, want %v", tcp, wantTCP)
+	}
+}
+
+// TestRemoveReadyAndOwnDirKeepsADirectoryThatIsNotOurs pins the prefix rule on
+// the one cleanup path that deletes a directory. "Whatever holds the ready
+// file" is wider than "this process's own directory": removing it once took a
+// caller's directory with it, and nothing in the suite noticed when the rule
+// was deleted (found by mutation, 2026-12-01).
+func TestRemoveReadyAndOwnDirKeepsADirectoryThatIsNotOurs(t *testing.T) {
+	root := t.TempDir()
+
+	// a directory the plugin made: file and directory both go
+	own := filepath.Join(root, "codar-plugin-abc123")
+	if err := os.Mkdir(own, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ownReady := filepath.Join(own, "ready.json")
+	if err := os.WriteFile(ownReady, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	removeReadyAndOwnDir(ownReady)
+	if _, err := os.Stat(ownReady); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the ready file was kept: %v", err)
+	}
+	if _, err := os.Stat(own); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the proxy's own directory was kept: %v", err)
+	}
+
+	// a directory named by someone else: the file goes, the directory stays
+	theirs := filepath.Join(root, "ptest")
+	if err := os.Mkdir(theirs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	theirReady := filepath.Join(theirs, "ready.json")
+	if err := os.WriteFile(theirReady, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	removeReadyAndOwnDir(theirReady)
+	if _, err := os.Stat(theirReady); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the ready file was kept: %v", err)
+	}
+	if _, err := os.Stat(theirs); err != nil {
+		t.Fatalf("a caller's own directory was removed: %v", err)
+	}
+
+	// a name that merely starts the same way is not the prefix: the rule is
+	// `codar-plugin-` followed by anything, not "contains"
+	nearly := filepath.Join(root, "my-codar-plugin-x")
+	if err := os.Mkdir(nearly, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	nearlyReady := filepath.Join(nearly, "ready.json")
+	if err := os.WriteFile(nearlyReady, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	removeReadyAndOwnDir(nearlyReady)
+	if _, err := os.Stat(nearly); err != nil {
+		t.Fatalf("a directory that only contains the prefix was removed: %v", err)
+	}
+
+	// a plugin directory that still holds something is left alone: os.Remove
+	// refuses a non-empty one, and that refusal is the second guard
+	busy := filepath.Join(root, "codar-plugin-busy")
+	if err := os.Mkdir(busy, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	busyReady := filepath.Join(busy, "ready.json")
+	if err := os.WriteFile(busyReady, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(busy, "keep.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	removeReadyAndOwnDir(busyReady)
+	if _, err := os.Stat(busy); err != nil {
+		t.Fatalf("a non-empty directory was removed: %v", err)
 	}
 }

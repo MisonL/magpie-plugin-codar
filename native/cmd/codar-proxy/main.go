@@ -263,25 +263,31 @@ func main() {
 		_ = os.Remove(*address)
 	}
 	if *ready != "" {
-		// The directory is the plugin's (it made it with mkdtemp and removes
-		// it when this process exits). A plugin that was killed outright
-		// never runs that exit handler, so its directory stayed behind —
-		// empty once these two files go — for every such death. Removing an
-		// empty directory is all that is safe here: a directory holding
-		// anything else is not this proxy's to delete.
-		_ = os.Remove(*ready)
-		// Only the directory the plugin makes for this process: mkdtemp names it
-		// `codar-plugin-*`, and os.Remove refuses a non-empty one. A directory
-		// someone else named (a hand-run, a test) is theirs — removing "whatever
-		// holds the ready file" once deleted a caller's own directory
-		// (2026-11-29 review).
-		if dir := filepath.Dir(*ready); strings.HasPrefix(filepath.Base(dir), "codar-plugin-") {
-			_ = os.Remove(dir)
-		}
+		removeReadyAndOwnDir(*ready)
 	}
 	if err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
 		log.Printf("serve: %v", err)
 		os.Exit(1)
+	}
+}
+
+// removeReadyAndOwnDir takes back the two things this process made: the ready
+// file it published, and the directory it was published in.
+//
+// The directory is the plugin's (it made it with mkdtemp and removes it when
+// this process exits). A plugin that was killed outright never runs that exit
+// handler, so its directory stayed behind — empty once the file goes — for
+// every such death.
+//
+// Only a directory named the way mkdtemp names it is removed. That prefix is
+// the whole rule: "whatever holds the ready file" is a wider set than "this
+// proxy's own directory", and deleting it once took a caller's directory with
+// it (a hand-run, a test). os.Remove refuses a non-empty one, so a plugin's
+// directory that still holds something is left alone too.
+func removeReadyAndOwnDir(ready string) {
+	_ = os.Remove(ready)
+	if dir := filepath.Dir(ready); strings.HasPrefix(filepath.Base(dir), "codar-plugin-") {
+		_ = os.Remove(dir)
 	}
 }
 
