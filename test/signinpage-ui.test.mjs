@@ -64,7 +64,14 @@ const CHROME =
   ].find((p) => existsSync(p)) ||
   null)
 
-const skip = CHROME ? false : "no Chrome or Chromium to drive; set MAGPIE_CHROME"
+// A global WebSocket, or nothing to test with: it is a global from Node 21,
+// and `engines` says >=20, so on Node 20 every browser test threw
+// `WebSocket is not defined` from inside launch() — after Chrome had been
+// spawned and before it could be killed. Six orphaned browsers then held the
+// test process open until CI's 15-minute limit cancelled the job, which is why
+// the Node 20 job never once finished (2026-12-01).
+const HAS_WS = typeof WebSocket === "function"
+const skip = !CHROME ? "no Chrome or Chromium to drive; set MAGPIE_CHROME" : !HAS_WS ? "this Node has no global WebSocket (Node 21+); the page is driven over DevTools" : false
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -94,7 +101,17 @@ async function launch() {
     { stdio: ["ignore", "ignore", "pipe"] },
   )
   let stderr = ""
-  const wsUrl = await new Promise((resolve, reject) => {
+  // Anything that throws between the spawn above and the object returned below
+  // used to leave Chrome running with no handle to kill it: `close` was the
+  // only killer, and it lives inside the object that was never built. Six of
+  // those held the process open until CI cancelled the job (2026-12-01).
+  const abandon = () => {
+    try { chrome.kill("SIGKILL") } catch {}
+    try { rmSync(profile, { recursive: true, force: true }) } catch {}
+  }
+  let wsUrl
+  try {
+    wsUrl = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`chrome did not start: ${stderr.slice(-500)}`)), Number(process.env.DBG_TIMEOUT || 20000))
     const onExit = (code) => {
       clearTimeout(timer)
@@ -111,7 +128,11 @@ async function launch() {
       chrome.removeListener("exit", onExit)
       resolve(m[1])
     })
-  })
+    })
+  } catch (e) {
+    abandon()
+    throw e
+  }
   // One long-lived DevTools socket carries the browser target and every page
   // session the tests open, flattened into one stream. Answers are matched by
   // id; everything else is an event, handed to the pages that asked for them.
@@ -132,10 +153,16 @@ async function launch() {
     }
     for (const fn of listeners) fn(msg)
   })
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve
-    ws.onerror = reject
-  })
+  try {
+    await new Promise((resolve, reject) => {
+      ws.onopen = resolve
+      ws.onerror = reject
+    })
+  } catch (e) {
+    try { ws.close() } catch {}
+    abandon()
+    throw e
+  }
   const send = (method, params = {}, sessionId) =>
     new Promise((resolve, reject) => {
       const id = ++next
