@@ -639,14 +639,38 @@ test("the page's own script compiles, whatever the template did to it", async ()
 test("only an image is ever put in the code's <img>, whatever the answer calls it", async () => {
   // The vendor's answer names the picture, and `img.src = url` took it as
   // given: a `javascript:` or `file:` answer named something the page would
-  // then ask its own origin to load (2026-11-29 review). The page's rule is
-  // an image data url or an http(s) url, and a scene without one is a failure
-  // with a way back, not a blank box.
+  // then ask its own origin to load (2026-11-29 review). The rule is an image
+  // data url or an https url.
+  //
+  // This used to assert that the source *contains* `safeQr` and `data:image`,
+  // which passed with the function body replaced by `return String(u)` — the
+  // check named the guard instead of asking it. The function is lifted out of
+  // the page's own script and called here, so what is tested is the rule.
   const html = await pageScript()
-  assert.ok(html.includes("const safeQr = (u) =>"), "the page has a rule for the code's address")
-  assert.ok(html.includes("data:image"), "an image data url is one it draws")
   assert.ok(html.includes("const picture = safeQr(got.qr_url)"), "the answer goes through it before it is drawn")
   assert.ok(html.includes("二维码地址不可用"), "an address it will not draw is said, not shown blank")
+  const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? ""
+  const at = script.indexOf("const safeQr = ")
+  assert.ok(at >= 0, "the page carries the rule")
+  // up to the line that closes it: the function is four lines in the page
+  const body = script.slice(at, script.indexOf("\n}", at) + 2)
+  const safeQr = new Function(`${body}\nreturn safeQr`)()
+  for (const good of ["data:image/png;base64,AAAA", "data:image/svg+xml;charset=utf-8,x", "https://mp.weixin.qq.com/qrcode?ticket=a"]) {
+    assert.equal(safeQr(good), good, `${good.slice(0, 24)} is an address the page draws`)
+  }
+  for (const bad of [
+    "javascript:alert(1)",
+    "JavaScript:alert(1)",
+    "file:///etc/passwd",
+    "blob:https://x/y",
+    " data:image/png;base64,AAAA",
+    "http://mp.weixin.qq.com/qrcode?ticket=a",
+    "data:text/html,<script>alert(1)</script>",
+    "",
+    null,
+  ]) {
+    assert.equal(safeQr(bad), "", `the page does not draw ${JSON.stringify(bad)}`)
+  }
 })
 test("a QR image that fails to load says how to recover", async () => {
   const html = await pageScript()
