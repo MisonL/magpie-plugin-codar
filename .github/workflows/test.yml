@@ -47,7 +47,13 @@ jobs:
           fetch-depth: 0 # the CHANGELOG's tag check needs the tags
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: "1.4.4"
+          # The Bun magpie itself downloads and runs plugins on
+          # (~/.cache/magpie/bun/<version>, measured 2026-12-01: 1.4.5). It is
+          # pinned rather than floating so a Bun release cannot turn a green
+          # branch red an hour later, but it is a version someone actually
+          # runs: this job tested 1.4.4 while magpie had moved to 1.4.5, which
+          # is the same drift that let the Node 20 job fail unnoticed.
+          bun-version: "1.4.5"
       # the tarball-gate tests run here too, and the gate packs with npm and
       # runs the packed suite with node (scripts/tarball.mjs), so the Bun job
       # needs a Node and an npm it can find rather than whatever the image
@@ -103,7 +109,13 @@ jobs:
           node-version: "24"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: "1.4.4"
+          # The Bun magpie itself downloads and runs plugins on
+          # (~/.cache/magpie/bun/<version>, measured 2026-12-01: 1.4.5). It is
+          # pinned rather than floating so a Bun release cannot turn a green
+          # branch red an hour later, but it is a version someone actually
+          # runs: this job tested 1.4.4 while magpie had moved to 1.4.5, which
+          # is the same drift that let the Node 20 job fail unnoticed.
+          bun-version: "1.4.5"
       # --buildinfo reads each build's own Go record with `go version -m`. The
       # job used to rely on whatever Go the runner image carried; the native
       # job pins its own, and this one asked the image (2026-11-27 review).
