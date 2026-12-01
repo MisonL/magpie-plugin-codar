@@ -613,6 +613,36 @@ test("the sign-in page refuses to be framed, re-based or navigated, and leaks no
   }
 })
 
+test("the page escapes what it is handed, so a copy or a phone cannot become markup", async () => {
+  // Every string on this page reaches it from outside this module: the sign-in
+  // copy (a caller's, and the vendor's own sentences land here too), the phone
+  // the vendor echoed back, and the messages the page shows. `esc` is the one
+  // function between them and the markup, and deleting it entirely left the
+  // suite green (found by mutation, 2026-12-01).
+  const { startSignIn } = await import("../lib/signinpage.mjs")
+  const hostile = '<script>alert(1)</script>'
+  const sms = await startSignIn({
+    verify: {
+      sendCode: async () => {},
+      verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
+      hint: `hint${hostile}`,
+      phone: `"><img src=x onerror=alert(1)>`,
+    },
+    copy: { title: `title${hostile}`, button: `button${hostile}` },
+  })
+  try {
+    const html = await (await fetch(sms.url)).text()
+    // the raw markup must not appear anywhere the page draws a string
+    assert.equal(html.includes(hostile), false, "a <script> from the caller reached the page unescaped")
+    assert.equal(html.includes("<img src=x onerror=alert(1)>"), false, "the phone's markup reached an attribute unescaped")
+    // and the escaped form is what is there, so the text still shows
+    assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"), "the title is shown, escaped")
+    assert.ok(html.includes("&quot;&gt;&lt;img src=x onerror=alert(1)&gt;"), "the phone is shown, escaped")
+  } finally {
+    sms.close()
+  }
+})
+
 test("the listener holds its own resend cooldown, so a script on the path cannot spend SMS", async () => {
   // The page's 60-second countdown is client-side: anything that knows the
   // path can POST /send. The listener refuses a second send inside the
