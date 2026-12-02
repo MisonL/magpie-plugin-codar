@@ -31,7 +31,7 @@
 
 import { CATALOG } from "./lib/catalog.mjs"
 import { guardedFetch } from "./lib/guarded.mjs"
-import { ACCOUNT, ACTIVITIES_PATH, ALREADY_CLAIMED, API, CATALOG_PATH, CHECKIN_BUDGET_MS, CLIENT_GATED, HOST_CHECKIN_DEADLINE_MS, HOST_USAGE_DEADLINE_MS, ID, MAGIC_KEYS, MAX_ACTIVITY_WINDOWS, MAX_ANSWER_BYTES, MAX_MODELS, MAX_SCRUB_CHARS, OPENAI, SIGN_PATH, SIGN_STATUS_PATH, TIMEOUT_MS, UA_SIDECAR, USAGE_BUDGET_MS, agentPointsOf, apiBase, appToken, balanceOf, baseURL, catalogOf, checkinWaitSecs, claimFreeModel, cleanText, chatFetchOf, clientGated, codeOf, wechatQrOf, wechatStatusOf, WECHAT_QR_PATH, WECHAT_STATUS_PATH, configPath, cut, cutKey, decodedCarriesKey, echoesIn, echoesKey, errorCodeOf, expired, expiresAt, gateWithin, restrictedWord, headerWaitOf, humanSecs, login, mergeModel, modelOf, modelsOf, noMagicKeys, numOf, payloadOf, pickOf, pointsOf, protocolOf, readAnswer, refusalWithin, refusedCode, refreshToken, request, restricted, restrictedWithin, runningActivities, safeTime, saidBy, saidNo, scrub, scrubLine, scrubShapes, splitAcross, splitFields, secsOf, shownPath, signMessage, signStateOf, signedOut, testables, tokenOf, unusableKey, unwrapped, usernameOf, whyOf } from "./lib/internal.mjs"
+import { ACCOUNT, ACTIVITIES_PATH, ALREADY_CLAIMED, API, CATALOG_PATH, CHECKIN_BUDGET_MS, CLIENT_GATED, HOST_CHECKIN_DEADLINE_MS, HOST_USAGE_DEADLINE_MS, ID, MAGIC_KEYS, MAX_ACTIVITY_WINDOWS, MAX_ANSWER_BYTES, MAX_MODELS, MAX_SCRUB_CHARS, OPENAI, SIGN_PATH, SIGN_STATUS_PATH, TIMEOUT_MS, UA_SIDECAR, USAGE_BUDGET_MS, agentPointsOf, apiBase, appToken, balanceOf, baseURL, catalogOf, checkinWaitSecs, claimFreeModel, cleanText, chatFetchOf, clientGated, codeOf, wechatQrOf, wechatStatusOf, WECHAT_QR_PATH, WECHAT_STATUS_PATH, configPath, cut, cutKey, decodedCarriesKey, echoesIn, echoesKey, errorCodeOf, expired, expiresAt, foldedText, gateWithin, hidesSecret, restrictedWord, headerWaitOf, humanSecs, login, mergeModel, modelOf, modelsOf, noMagicKeys, numOf, payloadOf, pickOf, pointsOf, protocolOf, readAnswer, refusalWithin, refusedCode, refreshToken, request, restricted, restrictedWithin, runningActivities, safeTime, saidBy, saidNo, scrub, scrubLine, scrubShapes, splitAcross, splitFields, secsOf, shownPath, signMessage, signStateOf, signedOut, testables, tokenOf, unusableKey, unwrapped, usernameOf, whyOf } from "./lib/internal.mjs"
 
 // signInResult is a token handed to the host in the shape whose expiry it
 // renews: a result that carries `refresh` is kept as an oauth sign-in
@@ -554,7 +554,17 @@ export async function CodarPlugin(input) {
               // the temp token it carries is not kept anywhere, because the
               // host does not say which account slot is asking and a handover
               // could be spent by another account's page.
-              return { type: "failed", error: scrubLine(scrubLine(signInFailure(e), username), password) }
+              // A sentence that spells either of them, however it spells it,
+              // is replaced rather than shown: the literal scrub catches the
+              // vendor quoting them, and an encoded spelling (&#115;…, %73…)
+              // is caught before that, because a refusal that went through
+              // something rewriting text would otherwise hand the password to
+              // the card and to whatever the host keeps (2026-12-02 review).
+              const why = signInFailure(e)
+              if (hidesSecret(why, username) || hidesSecret(why, password)) {
+                return { type: "failed", error: "登录失败：请检查账号和密码后重试" }
+              }
+              return { type: "failed", error: scrubLine(scrubLine(why, username), password) }
             }
           },
         },
@@ -692,22 +702,70 @@ export async function CodarPlugin(input) {
         // No account name or an expired token: the body answers with its own
         // sentence rather than this wrapper inventing one.
         if (!owner) return plugin.auth.checkinBody(args, auth)
-        const running = checkinInFlight.get(owner)
-        if (running) return running
+        // One write, but not one caller's write. The entry carries how many
+        // callers are waiting and a controller of its own: a cancel is the
+        // caller's, so the POST stops only when the last waiter has left. A
+        // lone caller's cancel still cancels (the test below says so), and a
+        // caller leaving a pair no longer aborts the write the other one is
+        // waiting for (2026-12-02 review).
+        const join = (entry) => {
+          entry.waiters++
+          let left = false
+          const leave = () => {
+            if (left) return
+            left = true
+            entry.waiters--
+            if (entry.waiters <= 0 && !entry.ctl.signal.aborted) {
+              entry.ctl.abort(Object.assign(new Error("codar: the check-in was cancelled"), { name: "AbortError" }))
+            }
+          }
+          if (signal?.aborted) leave()
+          else signal?.addEventListener?.("abort", leave, { once: true })
+          return () => {
+            left = true
+            signal?.removeEventListener?.("abort", leave)
+          }
+        }
+        const held0 = checkinInFlight.get(owner)
+        if (held0) {
+          const detach = join(held0)
+          try {
+            return await held0.promise
+          } finally {
+            detach()
+          }
+        }
         // The body parses a few hundred lines of the vendor's answer, and a
         // shape it did not expect used to throw out of this hook: the host
         // logs it and the person sees nothing at all, not even "签到失败"
         // (2026-11-29 review). Everything the body does is inside this one
         // await, so one catch makes a throw an answer.
-        const run = plugin.auth.checkinBody(args, auth).catch((e) => ({
+        const entry = { waiters: 0, ctl: new AbortController(), promise: null }
+        // The body reads its cancellation from whichever argument carries it,
+        // so the shared run is handed this entry's controller instead of the
+        // first caller's signal: the callers' own cancellations are counted
+        // by `join` and stop the write only when the last one has left.
+        let placed = false
+        const shared = args.map((a) => {
+          if (a && typeof a === "object" && "signal" in a) {
+            placed = true
+            return { ...a, signal: entry.ctl.signal }
+          }
+          return a
+        })
+        if (!placed) shared.push({ signal: entry.ctl.signal })
+        const run = plugin.auth.checkinBody(shared, auth).catch((e) => ({
           outcome: "failed",
           message: scrub(whyOf(e), auth?.key) || "签到失败",
         }))
-        checkinInFlight.set(owner, run)
+        entry.promise = run
+        checkinInFlight.set(owner, entry)
+        const detach = join(entry)
         try {
           return await run
         } finally {
-          if (checkinInFlight.get(owner) === run) checkinInFlight.delete(owner)
+          detach()
+          if (checkinInFlight.get(owner) === entry) checkinInFlight.delete(owner)
         }
       },
 

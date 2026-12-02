@@ -2723,3 +2723,107 @@ test("every shipped build is made without a VCS stamp", async () => {
   assert.deepEqual(args.slice(0, 2), ["build", "-trimpath"], "and keeps the build path out")
   assert.equal(args.at(-1), "./cmd/codar-proxy")
 })
+
+test("a fallback answer that stalls after its head still ends", async () => {
+  // The fallback used to release both bounds with the head: its deadline was
+  // cleared and the caller's relay detached as soon as the headers arrived,
+  // so a body that went silent was read with no deadline at all — the exact
+  // unbounded state the bound exists to remove (2026-12-02 review). The
+  // deadline is an idle one now, and this is the case it exists for.
+  const server = createServer2((req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    res.write("data: first\n\n")
+    // and then nothing, for longer than the deadline below
+  })
+  await new Promise((r) => server.listen(0, "127.0.0.1", r))
+  // close() waits for every connection, and the stalled one is the point of
+  // this test: without dropping it first a missing bound shows up as a hung
+  // file instead of a failed test.
+  const done = async () => {
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
+  }
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`
+    const ans = await chatFetch(url, { method: "POST", body: '{"stream":true}', stream: true, timeoutMs: 300 })
+    const reader = ans.body.getReader()
+    await reader.read()
+    const rest = (async () => {
+      for (;;) {
+        const { done } = await reader.read()
+        if (done) return "done"
+      }
+    })().then(() => "done", (e) => `threw:${e?.code ?? e?.name}`)
+    const settled = await Promise.race([rest, new Promise((r) => setTimeout(() => r("hung"), 3000))])
+    assert.equal(settled, "threw:no_answer", `the stalled body ended as ${settled}, not on its deadline`)
+  } finally {
+    await done()
+  }
+})
+
+test("a slow fallback stream is not cut for being long", async () => {
+  // The bound is silence, not duration: an idle deadline re-armed on every
+  // chunk lets a stream that keeps sending outlive it, which is the whole
+  // difference between this and a plain timeout.
+  let sent = 0
+  const server = createServer2(async (req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    for (let i = 0; i < 8; i++) {
+      res.write(`data: ${i}\n\n`)
+      sent++
+      await new Promise((r) => setTimeout(r, 120))
+    }
+    res.end()
+  })
+  await new Promise((r) => server.listen(0, "127.0.0.1", r))
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`
+    const ans = await chatFetch(url, { method: "POST", body: '{"stream":true}', stream: true, timeoutMs: 300 })
+    let text = ""
+    for await (const chunk of ans.body) text += new TextDecoder().decode(chunk)
+    assert.equal(sent, 8, "the server finished sending")
+    assert.match(text, /data: 7/, "the last chunk arrived: the idle bound cut a stream that was not idle")
+  } finally {
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
+  }
+})
+
+test("a caller's cancel after the head reaches the fallback transport", async () => {
+  // The relay used to be detached with the head, so a cancel that arrived
+  // afterwards reached nothing: the read stayed pending and the connection
+  // was held. It stays attached until the body ends now.
+  let closed = false
+  const server = createServer2((req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    res.write("data: first\n\n")
+    req.on("close", () => {
+      closed = true
+    })
+  })
+  await new Promise((r) => server.listen(0, "127.0.0.1", r))
+  const done = async () => {
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
+  }
+  try {
+    const ctl = new AbortController()
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`
+    const ans = await chatFetch(url, { method: "POST", body: '{"stream":true}', stream: true, timeoutMs: 30_000, signal: ctl.signal })
+    const reader = ans.body.getReader()
+    await reader.read()
+    ctl.abort(new Error("the caller gave up"))
+    const rest = (async () => {
+      for (;;) {
+        const { done } = await reader.read()
+        if (done) return "done"
+      }
+    })().then(() => "done", (e) => `threw:${e?.name}`)
+    const settled = await Promise.race([rest, new Promise((r) => setTimeout(() => r("hung"), 3000))])
+    assert.notEqual(settled, "hung", "the read outlived the caller's cancel, so the cancel never reached the transport")
+    await new Promise((r) => setTimeout(r, 200))
+    assert.equal(closed, true, "the transport kept the connection after the cancel")
+  } finally {
+    await done()
+  }
+})

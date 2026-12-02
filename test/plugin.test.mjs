@@ -667,11 +667,16 @@ test("the page escapes what it is handed, so a copy or a phone cannot become mar
   // suite green (found by mutation, 2026-12-01).
   const { startSignIn } = await import("../lib/signinpage.mjs")
   const hostile = '<script>alert(1)</script>'
+  // Every character esc is responsible for has to appear in the payload: `&`
+  // was missing, so `/[&<>"']/` could drop it and this test stayed green
+  // (found by mutation, 2026-12-02). An unescaped ampersand is how `&lt;`
+  // written by a person becomes markup on the next round trip.
+  const ampersand = "A&B &amp; &#39;"
   const sms = await startSignIn({
     verify: {
       sendCode: async () => {},
       verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
-      hint: `hint${hostile}`,
+      hint: `hint${hostile}${ampersand}`,
       phone: `"><img src=x onerror=alert(1)>`,
     },
     copy: { title: `title${hostile}`, button: `button${hostile}` },
@@ -684,6 +689,7 @@ test("the page escapes what it is handed, so a copy or a phone cannot become mar
     // and the escaped form is what is there, so the text still shows
     assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"), "the title is shown, escaped")
     assert.ok(html.includes("&quot;&gt;&lt;img src=x onerror=alert(1)&gt;"), "the phone is shown, escaped")
+    assert.ok(html.includes("A&amp;B &amp;amp; &amp;#39;"), "an ampersand is escaped, not left to become markup")
   } finally {
     sms.close()
   }
@@ -10554,5 +10560,179 @@ test("a native transport that answers with an error does not fall back", async (
     assert.equal(fetched, 0, "a failed request was sent again through fetch")
   } finally {
     testables.nativeFetch = null
+  }
+})
+
+test("a refusal is the same refusal wherever the gateway put the code", () => {
+  // catalogOf and runningActivities read only the envelope's own `code`, so
+  // `{code:200, error:{code:500}, data:[…]}` — the wrapper this file pins as
+  // real for login and refresh — was served as a model list and as running
+  // campaigns, while freeModelOf answered null for the identical body
+  // (2026-12-02 review). One shared refusal walk now gates all three.
+  const rec = { id: "stale", name: "stale", protocol: { type: "openai_chat_completions" }, context_window: 1000 }
+  const act = { free_until: Math.floor(Date.now() / 1000) + 3600, remaining_quota: null, model_ids: ["m"] }
+  for (const wrapped of [
+    { code: 200, error: { code: 500 }, data: [rec] },
+    { code: 200, detail: { code: 500 }, data: [rec] },
+    { code: 200, error: { code: 401 }, data: [rec] },
+  ]) {
+    assert.equal(catalogOf(wrapped), null, `a refused catalog is no list: ${JSON.stringify(wrapped.error ?? wrapped.detail)}`)
+  }
+  for (const wrapped of [
+    { code: 200, error: { code: 500 }, data: [act] },
+    { code: 200, detail: { code: 500 }, data: [act] },
+  ]) {
+    assert.deepEqual(runningActivities(wrapped), [], "a refused activities read draws nothing")
+  }
+  // and the plain answers are untouched, which is what makes the gate cheap
+  assert.equal(catalogOf({ code: 200, data: [rec] }).length, 1, "a healthy catalog still reads")
+  assert.equal(runningActivities({ code: 200, data: [act] }).length, 1, "a healthy activities answer still reads")
+})
+
+test("a dead sign-in is marked expired wherever the gateway put the 401", async () => {
+  // pointsOf and agentPointsOf took the status from the node's own `code`,
+  // which for `{code:200, error:{code:401}}` is the envelope's 200: the
+  // usage hook's signedOut(e) never saw a 401, so magpie was never told the
+  // account had expired and the card showed the vendor's bare sentence
+  // instead of asking for a sign-in (2026-12-02 review).
+  for (const body of [
+    { code: 200, error: { code: 401 }, message: "Invalid token" },
+    { code: 200, detail: { code: 401 }, message: "Invalid token" },
+    { code: 200, data: { code: 401 }, message: "Invalid token" },
+  ]) {
+    await withFetch(
+      { "POST /v1/gettoken": { body }, "POST /v1/agent/balance": { body } },
+      async () => {
+        for (const [name, read] of [["pointsOf", testables.pointsOf], ["agentPointsOf", testables.agentPointsOf]]) {
+          await assert.rejects(
+            read(TOKEN, "user_1", {}),
+            (e) => {
+              assert.equal(e.status, 401, `${name} read the refusal's status as ${e.status}, so the host cannot mark the account expired`)
+              return true
+            },
+          )
+        }
+      },
+    )
+  }
+})
+
+test("a campaign is not claimed without an activity_id to claim it by", () => {
+  // The vendor app's rule is "status available AND an activity_id". Dropping
+  // `&& named` left the whole suite green, and on that path every check-in
+  // POSTs the claim and appends 已领取免费模型, because the per-campaign
+  // record is keyed on the id and an empty one is never recorded
+  // (found by mutation, 2026-12-02).
+  const got = freeModelOf({ code: 200, data: { status: "available" } })
+  assert.equal(got.available, false, "an available campaign with no activity_id is not one to claim")
+  assert.equal(got.activityId, "")
+  assert.equal(freeModelOf({ code: 200, data: { status: "available", activity_id: "a" } }).available, true, "and one that names an id still is")
+})
+
+test("one caller's cancel does not decide a shared check-in", async () => {
+  // The shared write was handed the first caller's args, so its AbortSignal
+  // aborted a POST every waiter was sharing: both callers were told the
+  // result was unknown, and a joiner's own cancel was ignored entirely
+  // (2026-12-02 review). claimFreeModelsOnce already states the rule.
+  const token = mkToken({ username: "user_shared", exp: Math.floor(Date.now() / 1000) + 86400 })
+  const p = await CodarPlugin()
+  const auth = async () => ({ type: "api", key: token })
+  await withFetch(
+    {
+      "POST /v1/gettoken": { body: { code: 200, token: 10 } },
+      // A vendor would not answer a request whose connection was cancelled,
+      // and the stub has to behave the same way or the cancel it is here to
+      // test reaches nothing: the signal is honoured, as fetch honours it.
+      "POST /v1/daily-sign": (_url, init) =>
+        new Promise((resolve, reject) => {
+          const t = setTimeout(() => resolve(new Response(JSON.stringify({ code: 200, message: "签到成功", data: {} }), { status: 200, headers: { "Content-Type": "application/json" } })), 600)
+          init?.signal?.addEventListener("abort", () => {
+            clearTimeout(t)
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
+          }, { once: true })
+        }),
+    },
+    async (calls) => {
+      const ctl = new AbortController()
+      setTimeout(() => ctl.abort(new Error("the first caller gave up")), 100)
+      const [a, b] = await Promise.all([
+        p.auth.checkin(auth, undefined, { signal: ctl.signal }),
+        p.auth.checkin(auth, undefined, {}),
+      ])
+      const posts = calls.filter((c) => c.url.endsWith("/v1/daily-sign"))
+      assert.equal(posts.length, 1, `the day was written ${posts.length} times`)
+      assert.equal(a.outcome, "claimed", `the cancelled caller was told: ${a.message}`)
+      assert.equal(b.outcome, "claimed", `the other caller was told: ${b.message}`)
+    },
+  )
+})
+
+test("a refusal that spells the password in character references does not reach the card", async () => {
+  // The card's line is scrubbed by value, so a vendor that quotes the password
+  // back is cut. A vendor (or anything rewriting the sentence on the way) can
+  // spell it as &#115;&#104;… instead: the line then contains no substring
+  // that matches, and the password was both displayed and kept by the host.
+  // Measured on the previous code: "Password rejected &#115;&#104;…" arrived
+  // intact (2026-12-02 review).
+  const p = await CodarPlugin()
+  const password = "shortpw"
+  const spell = (fn) => [...password].map(fn).join("")
+  const forms = {
+    "character references": spell((c) => `&#${c.codePointAt(0)};`),
+    "hex references": spell((c) => `&#x${c.codePointAt(0).toString(16)};`),
+    "percent escapes": encodeURIComponent(password),
+    plain: password,
+  }
+  for (const [name, spelled] of Object.entries(forms)) {
+    await withFetch(
+      { "POST /v1/login": { status: 400, body: { code: 400, message: `Password rejected ${spelled}` } } },
+      async () => {
+        const out = await p.auth.methods.find((x) => x.label === "科搭账号密码登录").authorize({ username: "user_1", password })
+        assert.equal(out.type, "failed", `${name}: a refusal was not a refusal`)
+        assert.equal(out.error.includes(password), false, `${name}: the password reached the card`)
+        assert.equal(out.error.includes(spelled), false, `${name}: the spelling reached the card`)
+      },
+    )
+  }
+})
+
+test("a poll for a code the page replaced does not finish the sign-in", async () => {
+  // The page refreshes its code, and a status call made for the old one is
+  // still in flight. Its success is another sign-in's token: finishing on it
+  // handed the host the previous account, and wait() returned that token
+  // (2026-12-02 review). The answer is dropped now.
+  const { startSignIn } = await import("../lib/signinpage.mjs")
+  let release
+  let count = 0
+  const page = await startSignIn({
+    qrcode: async () => {
+      count += 1
+      return { scene: `scene-${count}`, qrUrl: `https://api.kuaipaper.com/qr/${count}` }
+    },
+    status: async (scene) => {
+      if (scene === "scene-1") {
+        await new Promise((r) => {
+          release = r
+        })
+        return { state: "done", token: "TOKEN-FROM-THE-OLD-CODE", username: "user_old" }
+      }
+      return { state: "waiting" }
+    },
+  })
+  const post = (path, body) =>
+    fetch(`${page.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+  try {
+    await post("qr", {})
+    const stale = post("status", { scene: "scene-1" })
+    for (let i = 0; i < 100 && typeof release !== "function"; i++) await new Promise((r) => setTimeout(r, 20))
+    assert.equal(typeof release, "function", "the first poll never reached the vendor")
+    await post("qr", {})
+    release()
+    const answered = await stale
+    assert.equal((await answered.json()).state, "waiting", "the replaced code's answer was acted on")
+    const waited = await Promise.race([page.wait(), new Promise((r) => setTimeout(() => r({ state: "pending" }), 500))])
+    assert.equal(String(waited?.token ?? "").includes("OLD-CODE"), false, `the old code's token was handed over: ${JSON.stringify(waited)}`)
+  } finally {
+    page.close()
   }
 })
