@@ -240,3 +240,38 @@ test("the markdown files are LF and end with one newline", () => {
     assert.ok(text.endsWith("\n") && !text.endsWith("\n\n"), `${rel} must end with exactly one newline`)
   }
 })
+
+test("every script is wired into something that runs it", (t) => {
+  // A script nothing calls is a check nobody runs: `catalog.mjs --check` sat
+  // in this tree, correct and answering honestly, while the catalog it guards
+  // fell four records behind the vendor — including a context window at twice
+  // its real size (2026-12-02 review). This asks the question for every script
+  // at once: package.json, a workflow, or CONTRIBUTING has to name it.
+  //
+  // CONTRIBUTING counts because one check cannot be automated — the vendor
+  // token it needs is a person's — and the release sequence is where it lives.
+  // Naming it there is the wiring, so the entry must be in the release block,
+  // not only in prose about the file.
+  const root = join(here, "..")
+  // The repository, not the published package: `files` ships four of these
+  // scripts and no CONTRIBUTING or workflows, so the question cannot be asked
+  // of the tarball — and the tarball gate runs this same file.
+  if (!existsSync(join(root, "CONTRIBUTING.md")) || !existsSync(join(root, ".github", "workflows"))) {
+    t.skip("this is the packed package, not a checkout: the wiring lives in the repository")
+    return
+  }
+  const scripts = readdirSync(join(root, "scripts")).filter((f) => f.endsWith(".mjs"))
+  assert.ok(scripts.length > 0, "there are scripts to check")
+  const pkg = readFileSync(join(root, "package.json"), "utf8")
+  const workflows = readdirSync(join(root, ".github", "workflows"))
+    .map((f) => readFileSync(join(root, ".github", "workflows", f), "utf8"))
+    .join("\n")
+  const contributing = readFileSync(join(root, "CONTRIBUTING.md"), "utf8")
+  const unwired = scripts.filter((name) => {
+    // a path, so `catalog.mjs` in a sentence about the file does not count as
+    // running it: the call site is what has to name it
+    const call = `scripts/${name}`
+    return !pkg.includes(call) && !workflows.includes(call) && !contributing.includes(call)
+  })
+  assert.deepEqual(unwired, [], `these scripts are referenced nowhere: ${unwired.join(", ")}`)
+})

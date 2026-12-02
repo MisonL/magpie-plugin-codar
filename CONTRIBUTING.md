@@ -43,8 +43,16 @@ and `lib/guarded.mjs` (the ordinary fetch the plugin falls back on, held to the
 proxy's redirect rule). Everything else the plugin runs lives in `lib/`: the
 sign-in page (`lib/signinpage.mjs`) and the native transport
 (`lib/native.mjs`).
-`scripts/` holds the tools a developer or a release runs (`catalog.mjs` writes
-`lib/catalog.mjs`), `test/` the suite, and `native/` the Go proxy with its
+`scripts/` holds the tools a developer or a release runs, and each one is
+reachable from somewhere: `build-native.mjs` builds and verifies the proxy,
+`native-packages.mjs` stages and publishes its five packages, `tarball.mjs`
+gates the packed artifact, `check-packed-install.mjs` and
+`check-proxy-start.mjs` are the checks CI runs where the suite cannot (Windows
+and macOS), and `release-digest.mjs` makes the sums a release is compared
+against. `catalog.mjs` writes `lib/catalog.mjs`, and it is the only one neither
+CI nor `prepublishOnly` runs: its `--check` needs the vendor's own token, so it
+sits in the release sequence instead, as the first step. `test/` holds the
+suite, and `native/` the Go proxy with its
 per-platform builds. A new module belongs in `lib/` unless it is a tool or a
 test; keep the entry module's imports to one line each so the load path stays
 obvious.
@@ -266,6 +274,13 @@ nobody catches later — the file records why a version exists, and a missing
 one cannot be filled in faithfully after the fact. Then:
 
 ```bash
+node scripts/catalog.mjs --check # the fallback catalog still matches the vendor's answer
+# It needs the desktop's own token (~/.codar/config.json), so it is the one
+# check in this file that neither CI nor prepublishOnly can run — and the one
+# that therefore went four records stale unnoticed, with a context window at
+# twice its real size on the model the fallback serves (2026-12-02 review).
+# A failed fetch exits 2 and means "ask again"; a green run means the file the
+# next offline user gets is the one the vendor is serving today.
 npm run native:all # the five platform builds, freshly
 # `npm version` alone commits package.json's own version and leaves the five
 # optionalDependencies pins behind (the 0.3.1 release learned this the hard
