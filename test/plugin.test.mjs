@@ -10749,3 +10749,67 @@ test("a poll for a code the page replaced does not finish the sign-in", async ()
     page.close()
   }
 })
+
+test("a credential spelled in character references is cut too", async () => {
+  // The window rules read the text as it is, and `&#115;&#104;…` contains no
+  // window of the token: it states the credential without ever spelling it, so
+  // a vendor that quoted the token through something rewriting text to HTML
+  // put it on the card intact (2026-12-02 review). The password path already
+  // folds these; this is the same fold where a token is scrubbed.
+  const jwt = mkToken({ username: "user_1", exp: Math.floor(Date.now() / 1000) + 3600 })
+  const spellings = {
+    "decimal references": [...jwt].map((c) => `&#${c.codePointAt(0)};`).join(""),
+    "hex references": [...jwt].map((c) => `&#x${c.codePointAt(0).toString(16)};`).join(""),
+    "percent escapes": encodeURIComponent(jwt),
+    plain: jwt,
+  }
+  for (const [name, spelled] of Object.entries(spellings)) {
+    const p = await CodarPlugin()
+    const said = `the vendor refused ${spelled} today`
+    const r = await p.auth.checkin(async () => {
+      throw Object.assign(new Error(said), {})
+    })
+    assert.equal(r.message.includes(jwt), false, `${name}: the token reached the card`)
+    assert.equal(r.message.includes(spelled), false, `${name}: the spelling reached the card`)
+    assert.ok(r.message.includes("…"), `${name}: the sentence was not cut, it was left whole: ${r.message}`)
+  }
+  // and a sentence with no credential is still itself, not cut
+  const p = await CodarPlugin()
+  const r = await p.auth.checkin(async () => {
+    throw Object.assign(new Error("服务暂时不可用，请稍后再试"), {})
+  })
+  assert.equal(r.message, "服务暂时不可用，请稍后再试", `an ordinary refusal was rewritten: ${r.message}`)
+})
+
+test("a refusal with no code this reader counts still says why", async () => {
+  // 0 is a success word in much of the vendor's API, so the refusal walk does
+  // not read it as a refusal — but the answer still carries a sentence, and
+  // the card used to say "there was no token in it", which describes the
+  // symptom to someone who needs the reason. The vendor's own words are what
+  // the card shows everywhere else (2026-12-02 review).
+  const p = await CodarPlugin()
+  await withFetch({ "POST /v1/login": { body: { code: 200, data: { code: 0, message: "账号已被禁用" } } } }, async () => {
+    const out = await p.auth.methods.find((x) => x.label === "科搭账号密码登录").authorize({ username: "u1", password: "pw" })
+    assert.equal(out.type, "failed")
+    // The card reads `e.body`'s sentence (signInFailure), which was already
+    // right here; what was not is the error's own message, which is what the
+    // IP check and anything reading the refusal directly get.
+    assert.equal(out.error, "账号已被禁用", `the card said ${JSON.stringify(out.error)} instead of the vendor's reason`)
+  })
+  await withFetch({ "POST /v1/login": { body: { code: 200, data: { code: 0, message: "账号已被禁用" } } } }, async () => {
+    const e = await testables
+      .login("u1", "pw", {
+        fetchImpl: async () => new Response(JSON.stringify({ code: 200, data: { code: 0, message: "账号已被禁用" } }), { status: 200, headers: { "content-type": "application/json" } }),
+      })
+      .catch((x) => x)
+    assert.equal(e?.code, "no_token")
+    assert.equal(e?.message, "账号已被禁用", `the refusal's own message was ${JSON.stringify(e?.message)}`)
+  })
+  // and an answer that says nothing still gets this module's own sentence,
+  // rather than an empty line on the card
+  await withFetch({ "POST /v1/login": { body: { code: 200, data: { code: 0 } } } }, async () => {
+    const out = await p.auth.methods.find((x) => x.label === "科搭账号密码登录").authorize({ username: "u1", password: "pw" })
+    assert.equal(out.type, "failed")
+    assert.match(out.error, /没有令牌|登录/, `an answer with no sentence left ${JSON.stringify(out.error)}`)
+  })
+})
