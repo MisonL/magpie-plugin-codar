@@ -181,6 +181,61 @@ functions in `app.asar` each reader follows. When a shape changes, widen the
 reader and add a test that sends the new shape; run
 `node scripts/catalog.mjs --check` after a catalog change.
 
+## Re-reading the desktop
+
+The proxy imitates the Codar desktop's Go sidecar, and the imitation is only
+worth anything while the sidecar still looks the way the comments say. The
+desktop ships on its own schedule — 0.3.13 when the proxy was written, 0.3.21
+thirteen days later — and nothing here notices a new one. A Go toolchain change
+in the vendor's build would move the TLS ClientHello (`tlssecpmlkem` decides
+whether X25519MLKEM768 is offered) and every comment would still read true.
+
+Re-read it before a release that matters, or whenever someone reports a
+fingerprint problem. The whole procedure is four commands:
+
+```bash
+# 1. what is current
+curl -sL https://img.kuaipaper.com/codar/desktop/stable/latest-mac.yml | head -2
+curl -sL https://img.kuaipaper.com/codar/desktop/stable/latest.yml | head -2
+
+# 2. the macOS sidecar (the "universal" package still ships an amd64 sidecar)
+curl -sL -o /tmp/c.zip "https://img.kuaipaper.com/codar/desktop/stable/Codar科搭-<version>-universal-mac.zip"
+python3 -c 'import zipfile,shutil;z=zipfile.ZipFile("/tmp/c.zip")
+[shutil.copyfileobj(z.open(i),open("/tmp/sidecar","wb")) for i in z.infolist()
+ if i.filename.encode("cp437").decode("utf-8").endswith("Resources/bin/codar")]'
+chmod +x /tmp/sidecar && go version -m /tmp/sidecar | grep -E "go1|build\s"
+
+# 3. the Windows sidecar: extract app-64.7z from the installer, then
+#    resources/bin/codar.exe, and read it the same way
+#
+# 4. compare with what native/bin carries
+go version -m native/bin/codar-proxy-win32-amd64.exe | grep -E "go1|DefaultGODEBUG"
+```
+
+What has to match, and why:
+
+- **`go1.24.3` on macOS and Linux, `go1.26.7` on Windows.** The toolchain, not
+  this project, decides what the ClientHello carries.
+- **Windows' `DefaultGODEBUG`.** Byte for byte, including `tlssecpmlkem=0`. The
+  Windows sidecar is a go 1.24 module built by a newer toolchain, which is what
+  makes its defaults the go 1.24 set — a different toolchain bakes in a
+  different set and `--buildinfo` refuses the build.
+- **The provider client's shape.** Read from the binary (Clone, the `DialContext`
+  write, the Windows `DesktopTransport` wrap), not from a version string.
+
+`GOEXPERIMENT=none` does **not** have to match: it is this project's pin for
+reproducibility, and the experiments it disables are not on the TLS path —
+verified on 2026-12-02 by capturing the ClientHello from a go1.24.3 build with
+and without it and comparing every static structure (identical; only the client
+random and `key_share` differ).
+
+If a read shows a different toolchain, the fix is a new `native/bin` with the
+new `GOTOOLCHAIN` and a re-read of the provider client — plus a `CHANGELOG` line
+saying which version it was read from, so the next reader knows how old the
+claim is. Downloads are ~300 MB and ~140 MB; do not wire this into CI, whose
+runners have neither the bandwidth budget nor a reason to test the vendor's
+release schedule.
+
 ## Documentation
 
 Everything a reader sees is English: the README, this file, `CHANGELOG.md`,
