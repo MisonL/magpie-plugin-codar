@@ -1997,9 +1997,11 @@ setTimeout(() => {}, 60000)
 )
 
 test("every platform's build carries its own sidecar's GODEBUG defaults", () => {
-  // read off the 0.3.13 sidecars with `go version -m`: macOS and Linux carry
-  // none, Windows carries the go 1.24 set (its sidecar is a 1.24 module built
-  // by Go 1.26.7). tlssecpmlkem decides whether the ClientHello offers
+  // read off the sidecars with `go version -m`, and re-read on 2026-12-02 from
+  // the then-current stable desktop (0.3.21): macOS and Linux carry none,
+  // Windows carries the go 1.24 set (its sidecar is a 1.24 module built by Go
+  // 1.26.7) — identical in both versions. tlssecpmlkem decides whether the
+  // ClientHello offers
   // X25519MLKEM768, so getting this wrong changes the fingerprint.
   const win = buildTargets.filter((t) => t.os === "win32")
   assert.equal(win.length, 1)

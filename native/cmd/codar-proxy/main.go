@@ -3,7 +3,9 @@
 //
 // The desktop never calls the vendor from its Electron processes: gateway
 // requests leave through a Go sidecar binary (Resources/bin/codar in the
-// 0.3.13 package), and its provider client is
+// desktop package; read from 0.3.13 and re-read from 0.3.21 on 2026-12-02 —
+// same Go 1.24.3 on macOS, same go1.26.7 and DefaultGODEBUG on Windows), and
+// its provider client is
 // internal/provider.newProviderHTTPClient, recovered from those binaries:
 //
 //	t := http.DefaultTransport.(*http.Transport).Clone()
@@ -26,8 +28,11 @@
 // non-nil DialContext (its own net.Dialer with the same 30s values), so the
 // substitution is unreachable in practice; it is kept for the shape.
 //
-// On macOS 0.3.13 that is the whole function (Go 1.24.3, no DefaultGODEBUG,
-// CGO_ENABLED=0). On Windows 0.3.13 (Go 1.26.7, `-gcflags=all=-N -l`) the
+// On macOS that is the whole function (0.3.13 and 0.3.21 alike: Go 1.24.3, no
+// DefaultGODEBUG, CGO_ENABLED=0, and — worth knowing — GOARCH=amd64 even in the
+// universal package, so Apple Silicon runs it under Rosetta; this program ships
+// a native arm64 build instead, which changes no byte on the wire because Go's
+// TLS is pure Go). On Windows 0.3.13 (Go 1.26.7, `-gcflags=all=-N -l`) the
 // function is the same — Clone, 0xb8, 0xa8 — except that it ends by wrapping
 // the transport in internal/cloudnet.DesktopTransport, so this program follows
 // the macOS route, whose surface a plugin can replicate exactly.
