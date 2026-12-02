@@ -101,6 +101,10 @@ const claimingCampaign = new Map()
 // account at a time in this process, shared rather than repeated
 // (2026-11-29 review).
 const checkinInFlight = new Map()
+// renewing is the same idea for a token's renewal. Two requests that both find
+// the token due share one POST /v1/token/refresh; the entry goes when it
+// settles, so the next renewal is a new one (2026-12-02 review).
+const renewing = new Map()
 
 // catalogCache holds the vendor's model list per account for a few minutes.
 // The host draws the provider list more often than the vendor adds a model,
@@ -563,40 +567,57 @@ export async function CodarPlugin(input) {
       // "expired", so the host marks the account rather than retry it.
       async refresh(auth) {
         const token = tokenOf(auth)
+        // One renewal per token at a time. The host calls this hook from
+        // whatever request found the token due, and two of those can arrive
+        // together — a chat request and the card's own usage read. If the
+        // vendor retires a token as it renews it, the second call would then
+        // present one that is already dead, read 401, and the host would mark
+        // the account signed out while the first call's token sat in its hand
+        // (2026-12-02 review). Sharing the answer costs nothing when the
+        // vendor does not rotate, and is the difference between a renewal and
+        // a forced re-login when it does.
         if (!token) {
           const e = new Error("没有可续期的登录信息")
           e.signIn = "expired"
           throw e
         }
-        if (expired(token)) {
-          // Renewal is ahead of the expiry, never after it: the vendor refuses
-          // an expired token (code 401), and asking would only log a failure.
-          const e = new Error("登录已过期，请重新登录")
-          e.signIn = "expired"
-          throw e
-        }
-        let next
-        try {
-          next = await refreshToken(token)
-        } catch (e) {
-          // The host keeps a failed renewal's sentence in memory and shows or
-          // logs it (host.js's unrenewed, renewed:false), and the request it
-          // came from carried the token: cut it here as every card line is
-          // cut, so nothing that echoes it back is ever stored.
-          //
-          // A new error, not the one caught: an ApiError carries the vendor's
-          // parsed answer on an enumerable `body`, and a vendor that echoes
-          // the token into a refusal field would put the credential where the
-          // sentence's cutting cannot reach. What leaves here is a cut
-          // sentence and the two fields the host reads.
-          const said = scrub(typeof e?.message === "string" ? e.message : "", token) || "续期失败"
-          const out = new Error(said)
-          if (typeof e?.status === "number") out.status = e.status
-          if (typeof e?.code === "string" || typeof e?.code === "number") out.code = e.code
-          if (typeof e?.signIn === "string" && e.signIn) out.signIn = e.signIn
-          throw out
-        }
-        return renewResult(next)
+        const shared = renewing.get(token)
+        if (shared) return shared
+        const run = (async () => {
+          if (expired(token)) {
+            // Renewal is ahead of the expiry, never after it: the vendor refuses
+            // an expired token (code 401), and asking would only log a failure.
+            const e = new Error("登录已过期，请重新登录")
+            e.signIn = "expired"
+            throw e
+          }
+          let next
+          try {
+            next = await refreshToken(token)
+          } catch (e) {
+            // The host keeps a failed renewal's sentence in memory and shows or
+            // logs it (host.js's unrenewed, renewed:false), and the request it
+            // came from carried the token: cut it here as every card line is
+            // cut, so nothing that echoes it back is ever stored.
+            //
+            // A new error, not the one caught: an ApiError carries the vendor's
+            // parsed answer on an enumerable `body`, and a vendor that echoes
+            // the token into a refusal field would put the credential where the
+            // sentence's cutting cannot reach. What leaves here is a cut
+            // sentence and the two fields the host reads.
+            const said = scrub(typeof e?.message === "string" ? e.message : "", token) || "续期失败"
+            const out = new Error(said)
+            if (typeof e?.status === "number") out.status = e.status
+            if (typeof e?.code === "string" || typeof e?.code === "number") out.code = e.code
+            if (typeof e?.signIn === "string" && e.signIn) out.signIn = e.signIn
+            throw out
+          }
+          return renewResult(next)
+        })().finally(() => renewing.delete(token))
+        // Registered before it is awaited, so a caller that arrives while the
+        // first request is still open finds it rather than starting a second.
+        renewing.set(token, run)
+        return run
       },
 
       // No refreshLead: the host renews at its own lead (five minutes,

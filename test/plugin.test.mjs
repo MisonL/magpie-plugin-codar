@@ -248,6 +248,52 @@ test("a failed renewal hands the host a sentence, not the answer that carried th
   )
 })
 
+test("two renewals of one token share a single request", async () => {
+  // The host calls the renewal hook from whatever request found the token due,
+  // and two of those can arrive together. Whether this vendor retires a token
+  // as it renews it has not been measured; if it does, the second call would
+  // present one already dead, read 401, and the host would mark the account
+  // signed out while the first call's token sat in its hand (2026-12-02
+  // review). One POST, one answer, both callers.
+  const next = mkToken({ username: "user_1", exp: Math.floor(Date.now() / 1000) + 604800 })
+  const p = await CodarPlugin()
+  const live = { type: "oauth", access: TOKEN, refresh: TOKEN, expires: expiresAt(TOKEN) }
+  await withFetch({ "POST /v1/token/refresh": { body: { code: 200, token: next } } }, async (calls) => {
+    const [a, b] = await Promise.all([p.auth.refresh(live), p.auth.refresh({ ...live })])
+    assert.equal(calls.length, 1, `the vendor was asked ${calls.length} times for one token`)
+    assert.equal(a.access, next)
+    assert.equal(b.access, next, "the second caller got the same renewal")
+  })
+})
+
+test("a shared renewal that fails says so to every caller, and a later one is a new request", async () => {
+  // The shared answer carries the failure too: a caller that joined a doomed
+  // renewal must not be left waiting on it, and the entry must not survive —
+  // the next renewal of this token is a new request rather than a replay of
+  // the old error.
+  const next = mkToken({ username: "user_1", exp: Math.floor(Date.now() / 1000) + 604800 })
+  const p = await CodarPlugin()
+  const live = { type: "oauth", access: TOKEN, refresh: TOKEN, expires: expiresAt(TOKEN) }
+  let attempt = 0
+  await withFetch(
+    {
+      "POST /v1/token/refresh": () =>
+        ++attempt === 1
+          ? new Response(JSON.stringify({ detail: "busy" }), { status: 503, headers: { "Content-Type": "application/json" } })
+          : new Response(JSON.stringify({ code: 200, token: next }), { status: 200, headers: { "Content-Type": "application/json" } }),
+    },
+    async (calls) => {
+      const results = await Promise.allSettled([p.auth.refresh(live), p.auth.refresh({ ...live })])
+      assert.equal(calls.length, 1, "one request for the first pair")
+      assert.equal(results[0].status, "rejected")
+      assert.equal(results[1].status, "rejected", "the joiner saw the same failure rather than none")
+      const out = await p.auth.refresh(live)
+      assert.equal(calls.length, 2, "a later renewal asked again instead of replaying the error")
+      assert.equal(out.access, next)
+    },
+  )
+})
+
 test("a renewal keeps the sign-in ahead of its exp, and a refused one marks it expired", async () => {
   const next = mkToken({ username: "user_1", exp: Math.floor(Date.now() / 1000) + 604800 })
   const p = await CodarPlugin()
