@@ -253,3 +253,29 @@ jobs:
           name: native-bin
           path: native/bin/
           if-no-files-found: error
+
+  # A job that is cancelled is not a job that passed, and GitHub lets a run go
+  # green with one cancelled — run 46588909791 did exactly that: test (20)
+  # cancelled, the other nine green, conclusion cancelled but no failure for
+  # anything downstream to read. main also carries no required-status checks,
+  # so nothing else closes that door (2026-12-02 review). This job is the one
+  # check a branch rule can require: it turns every job's cancelled outcome
+  # into a failure.
+  conclusion:
+    if: always()
+    needs: [test, bun, release-digest, tarball, windows, macos, native]
+    runs-on: ubuntu-latest
+    steps:
+      - name: every job that was asked to run must have succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          node -e '
+            const jobs = JSON.parse(process.env.RESULTS || "{}")
+            const bad = Object.entries(jobs).filter(([, j]) => j.result !== "success" && j.result !== "skipped")
+            for (const [name, j] of Object.entries(jobs)) console.log(`${name}: ${j.result}`)
+            if (bad.length) {
+              console.error(`not green: ${bad.map(([n, j]) => `${n} ${j.result}`).join(", ")}`)
+              process.exit(1)
+            }
+          '

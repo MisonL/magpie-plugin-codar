@@ -2827,3 +2827,29 @@ test("a caller's cancel after the head reaches the fallback transport", async ()
     await done()
   }
 })
+
+test("a fallback answer past its cap is refused, not read to the end", async () => {
+  // The cap is the proxy's, one wrapper deep; the fallback's tests exercised
+  // the proxy's own copy but not this one, so `if (false && read > limit)`
+  // left the whole file green while a 5-byte answer passed a 4-byte cap
+  // (found by mutation, 2026-12-02).
+  const server = createServer2((req, res) => {
+    res.writeHead(200, { "content-type": "text/plain" })
+    res.end("12345")
+  })
+  await new Promise((r) => server.listen(0, "127.0.0.1", r))
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`
+    const ans = await chatFetch(url, { method: "POST", body: "{}", maxBytes: 4 })
+    await assert.rejects(
+      async () => {
+        await ans.text()
+      },
+      (e) => e?.code === "answer_too_large",
+      "an answer past the fallback's cap was read to the end",
+    )
+  } finally {
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
+  }
+})

@@ -149,6 +149,19 @@ test("a password sign-in hands over a renew-able token and never the password", 
   assert.equal(r.refresh, fresh, "without refresh the host would keep a bare api key and never renew it")
   assert.equal(r.expires, expiresAt(fresh), "expires is the token's own exp, so the host renews before it")
   assert.ok(!JSON.stringify([r.access, r.refresh, r.key ?? "", r.metadata ?? {}]).includes("s3cret-pass"), "the password is kept nowhere")
+
+  // and the failure path the name also promises: the host keeps this line and
+  // shows it, so a vendor that quotes the password back must not reach either.
+  // Deleting the two scrubLine calls left this test green, because only the
+  // success path ran (found by mutation, 2026-12-02).
+  await withFetch(
+    { "POST /v1/login": { status: 400, body: { code: 400, message: "Wrong password s3cret-pass" } } },
+    async () => {
+      const out = await p.auth.methods.find((x) => x.label === "科搭账号密码登录").authorize({ username: "user_2", password: "s3cret-pass" })
+      assert.equal(out.type, "failed", "a refused sign-in was not a refusal")
+      assert.equal(String(out.error).includes("s3cret-pass"), false, `the refusal showed the password: ${out.error}`)
+    },
+  )
 })
 
 test("an IP-check refusal leaves no state for a later sign-in to pick up", async () => {

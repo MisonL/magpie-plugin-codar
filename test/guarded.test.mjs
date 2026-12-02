@@ -388,3 +388,33 @@ test("a plain-http address off this machine is refused, and loopback keeps the r
   assert.equal(second.status, 200, "a same-origin http hop is taken, as fetch takes it")
   assert.deepEqual(seen, ["http://127.0.0.1:3000/start", "http://127.0.0.1:3000/v1/models"])
 })
+
+test("the runtime's own fetch is handed a manual-redirect Request", async () => {
+  // The rule is pinned over an injected transport above, and the module says
+  // why: what a runtime does with a Request is not this module's to prove. But
+  // the *Request* is: runtimeTransport is the one place the guard ends, and
+  // changing it to let fetch choose the hop (redirect: "follow") would send
+  // the credential off-origin with every rule above still green
+  // (found by mutation, 2026-12-02). Stubbing the runtime's fetch pins what
+  // this module writes without pinning what the runtime does with it.
+  const seen = []
+  const real = globalThis.fetch
+  globalThis.fetch = async (req) => {
+    seen.push({ url: String(req.url), method: req.method, redirect: req.redirect, authorization: req.headers.get("authorization") })
+    return new Response("ok")
+  }
+  try {
+    const res = await guardedFetch(`${vendor}/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: "Bearer SYNTH" },
+      body: "{}",
+    })
+    assert.equal(await res.text(), "ok", "the runtime's answer is the caller's answer")
+  } finally {
+    globalThis.fetch = real
+  }
+  assert.equal(seen.length, 1, `the runtime's fetch was asked ${seen.length} times`)
+  assert.equal(seen[0].redirect, "manual", "the runtime's fetch was left to choose the hop, so a redirect could carry the credential off-origin")
+  assert.equal(seen[0].authorization, "Bearer SYNTH", "the request kept its credential")
+  assert.equal(seen[0].url, `${vendor}/v1/chat/completions`)
+})

@@ -1128,3 +1128,41 @@ func TestRemoveReadyAndOwnDirKeepsADirectoryThatIsNotOurs(t *testing.T) {
 		t.Fatalf("a non-empty directory was removed: %v", err)
 	}
 }
+
+// TestProviderTransportRefusesAHandshakeBelowTLS12 checks the floor this
+// program chose, not the one the toolchain happened to pick. The proxy's own
+// listener is what the other TLS tests drive, so a floor removed from the
+// provider transport — the hop that actually carries the credential — left
+// every test green while a TLS 1.0 server stayed reachable (found by
+// mutation, 2026-12-02).
+func TestProviderTransportRefusesAHandshakeBelowTLS12(t *testing.T) {
+	old := os.Getenv("CODAR_MODE")
+	os.Unsetenv("CODAR_MODE")
+	defer os.Setenv("CODAR_MODE", old)
+
+	tr := newProviderTransport("https://api.kuaipaper.com")
+	if tr.TLSClientConfig == nil || tr.TLSClientConfig.MinVersion != tls.VersionTLS12 {
+		t.Fatalf("the provider transport's TLS floor is %v, not TLS 1.2", tr.TLSClientConfig)
+	}
+
+	// and the floor is what the handshake does, not only what the config says:
+	// a server that speaks TLS 1.0 alone must not be reachable through it.
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS10}
+	srv.StartTLS()
+	defer srv.Close()
+
+	client := &http.Client{Transport: tr, Timeout: 5 * time.Second}
+	res, err := client.Get(srv.URL)
+	if err == nil {
+		if res != nil {
+			res.Body.Close()
+		}
+		t.Fatal("a TLS 1.0 handshake was accepted by the provider transport")
+	}
+	if !strings.Contains(strings.ToLower(err.Error()), "version") && !strings.Contains(strings.ToLower(err.Error()), "tls") {
+		t.Fatalf("the handshake failed for a reason other than the floor: %v", err)
+	}
+}
