@@ -98,15 +98,39 @@ async function launch() {
       `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`,
       "about:blank",
     ],
-    { stdio: ["ignore", "ignore", "pipe"] },
+    // Its own process group: Chrome answers SIGTERM by asking its helpers to
+    // leave, and a browser that does not answer is killed — but a SIGKILL
+    // reaches the parent alone, so the helpers survive re-parented to 1 with
+    // the stderr pipe they inherited still open, and node waits on that pipe
+    // forever. A group is the only handle that reaches them (2026-12-03).
+    { stdio: ["ignore", "ignore", "pipe"], detached: process.platform !== "win32" },
   )
   let stderr = ""
   // Anything that throws between the spawn above and the object returned below
   // used to leave Chrome running with no handle to kill it: `close` was the
   // only killer, and it lives inside the object that was never built. Six of
   // those held the process open until CI cancelled the job (2026-12-01).
+  // kill takes the whole group when there is one, so no helper outlives the
+  // caller, and drops the stderr pipe either way: a pipe a surviving child
+  // inherited is a handle node's event loop keeps, which is what held the
+  // suite open after this file's tests had all passed (2026-06-03 measured
+  // as a hung run; the helpers were re-parented to 1).
+  const kill = (signal = "SIGKILL") => {
+    try {
+      if (process.platform !== "win32" && chrome.pid) process.kill(-chrome.pid, signal)
+      else chrome.kill(signal)
+    } catch {
+      try { chrome.kill(signal) } catch {}
+    }
+    try { chrome.stderr?.destroy?.() } catch {}
+  }
+  const forget = () => {
+    try { chrome.unref?.() } catch {}
+    try { chrome.stderr?.unref?.() } catch {}
+  }
   const abandon = () => {
-    try { chrome.kill("SIGKILL") } catch {}
+    kill()
+    forget()
     try { rmSync(profile, { recursive: true, force: true }) } catch {}
   }
   let wsUrl
@@ -171,7 +195,8 @@ async function launch() {
     })
   const close = () => {
     try { ws.close() } catch {}
-    chrome.kill()
+    kill("SIGTERM")
+    forget()
     // Chrome keeps writing its profile for a moment after SIGTERM (a lock
     // file, a last flush), and a directory it fills again after this call is
     // removed is an ENOTEMPTY after the test has ended — which node --test
@@ -186,12 +211,22 @@ async function launch() {
         setTimeout(() => remove(tries + 1), 50).unref()
       }
     }
-    if (chrome.exitCode !== null || chrome.signalCode !== null) remove()
-    else {
-      chrome.once("exit", () => remove())
-      // a browser that does not exit must not hold the profile forever
-      setTimeout(() => { try { chrome.kill("SIGKILL") } catch {} ; remove() }, 2000).unref()
+    if (chrome.exitCode !== null || chrome.signalCode !== null) {
+      remove()
+      return
     }
+    chrome.once("exit", () => {
+      // the parent is gone; anything it left behind still holds the pipe and
+      // the profile, so the group is taken down here too
+      kill()
+      forget()
+      remove()
+    })
+    // a browser that does not exit must not hold the profile forever
+    setTimeout(() => {
+      kill()
+      remove()
+    }, 2000).unref()
   }
   // onMessage subscribes to the socket's events and answers the way off() does.
   const onMessage = (fn) => {

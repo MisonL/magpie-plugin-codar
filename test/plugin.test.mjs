@@ -10813,3 +10813,43 @@ test("a refusal with no code this reader counts still says why", async () => {
     assert.match(out.error, /没有令牌|登录/, `an answer with no sentence left ${JSON.stringify(out.error)}`)
   })
 })
+
+test("every reader refuses the same refusals", () => {
+  // The defects this pins were all one shape: each reader decided "is this a
+  // refusal" its own way, and the same body was a refusal to one and a
+  // success to another — catalog and activities served a stale list while
+  // freeModelOf answered null, and the two balance readers read the
+  // envelope's 200 where refusalOf read 401 (2026-12-02 review). A table is
+  // what makes the next drift visible: a reader that starts disagreeing fails
+  // here rather than in the card.
+  //
+  // The shapes are the envelope's three fields, because that is where a
+  // gateway puts a refusal around a payload; the payload is whatever the
+  // reader under test reads, so each is built from the same envelope.
+  const rec = { id: "m1", name: "m1", protocol: { type: "openai_chat_completions" }, context_window: 1000 }
+  const act = { free_until: Math.floor(Date.now() / 1000) + 3600, remaining_quota: null, model_ids: ["m"] }
+  const free = { status: "available", activity_id: "a" }
+  const envelopes = [
+    { code: 200, error: { code: 401 }, message: "Invalid token" },
+    { code: 200, error: { code: 500 }, message: "boom" },
+    { code: 200, detail: { code: 401 }, message: "Invalid token" },
+    { code: 200, detail: { code: 500 }, message: "boom" },
+    { code: 401, message: "Invalid token" },
+    { code: 500, message: "boom" },
+    { code: "account_restricted", message: "restricted" },
+  ]
+  for (const envelope of envelopes) {
+    const said = JSON.stringify(envelope)
+    const catalog = catalogOf({ ...envelope, data: [rec] })
+    const activities = runningActivities({ ...envelope, data: [act] })
+    const model = freeModelOf({ ...envelope, data: free })
+    assert.equal(catalog, null, `catalogOf served a refusal as a model list: ${said}`)
+    assert.equal(activities.length, 0, `runningActivities served a refusal as running campaigns: ${said}`)
+    assert.ok(model === null || model.available === false, `freeModelOf read a refusal as claimable: ${said}`)
+  }
+  // and a healthy answer is a list to all of them, which is the other half of
+  // the same rule: a gate that refuses everything passes the table above
+  assert.equal(catalogOf({ code: 200, data: [rec] }).length, 1, "a healthy catalog still reads")
+  assert.equal(runningActivities({ code: 200, data: [act] }).length, 1, "a healthy activities answer still reads")
+  assert.equal(freeModelOf({ code: 200, data: free }).available, true, "a healthy campaign still reads")
+})
