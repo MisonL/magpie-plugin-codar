@@ -86,9 +86,41 @@ const gatedError = (e) => clientGated(e?.code, e?.message) || gateWithin(e?.body
 // see. This is the second chance, not a second transport. Both agree on the
 // redirect rule: the proxy, or guarded.mjs's fetch in its place (guarded.mjs
 // says why the conversation's credential must not follow a Location).
+// gatedChat turns the vendor's client gate into the sentence the card already
+// uses. The chat path handed the refusal to the host as it came, so a model
+// test read "403 · This login credential is restricted to Codar. Use an API
+// key for other clients." — which names a broken sign-in or a dead token to
+// anyone who does not know the vendor's wording, while the usage card answers
+// the same refusal with CLIENT_GATED (issue #9). Only a 403 whose body says
+// the gate is rewritten; every other answer keeps its bytes, its status and
+// its headers. The body is read once to decide, so a refusal is the only thing
+// this buffers, and a streamed answer is left alone.
+const gatedChat = async (res) => {
+  if (res?.status !== 403) return res
+  const type = res.headers?.get?.("content-type") ?? ""
+  if (/event-stream/i.test(type) || !/json|text/i.test(type)) return res
+  let text
+  try {
+    text = await res.text()
+  } catch {
+    return res
+  }
+  if (!clientGated("", text.length > 64 * 1024 ? text.slice(0, 64 * 1024) : text)) {
+    return new Response(text, { status: res.status, statusText: res.statusText, headers: res.headers })
+  }
+  const body = JSON.stringify({
+    error: { message: CLIENT_GATED, type: "client_not_supported", code: "client_not_supported" },
+    message: CLIENT_GATED,
+  })
+  const headers = new Headers(res.headers)
+  headers.set("content-type", "application/json")
+  headers.delete("content-length")
+  return new Response(body, { status: res.status, statusText: res.statusText, headers })
+}
+
 const chatTransport = async (url, init) => {
   const send = await chatFetchOf()
-  return send ? send(url, init) : guardedFetch(url, init)
+  return gatedChat(send ? await send(url, init) : await guardedFetch(url, init))
 }
 
 // claimedCampaigns and claimingCampaign hold the free-model claim down to one

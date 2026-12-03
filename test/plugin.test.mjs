@@ -78,7 +78,11 @@ async function withFetch(routes, fn) {
     const given = url instanceof Request ? url.url : url
     const u = String(given)
     const parsed = new URL(u)
-    const method = String(init?.method ?? "GET").toUpperCase()
+    // A Request carries its own method, and guardedFetch hands the runtime's
+    // fetch exactly that: reading init alone called a POST to a chat path a
+    // GET, so a route keyed "POST /v1/chat/completions" never matched
+    // (2026-12-04).
+    const method = String(init?.method ?? (url instanceof Request ? url.method : "GET")).toUpperCase()
     calls.push({ url: u, method, init })
     for (const r of routesAt) {
       if (r.method && r.method !== method) continue
@@ -10852,4 +10856,33 @@ test("every reader refuses the same refusals", () => {
   assert.equal(catalogOf({ code: 200, data: [rec] }).length, 1, "a healthy catalog still reads")
   assert.equal(runningActivities({ code: 200, data: [act] }).length, 1, "a healthy activities answer still reads")
   assert.equal(freeModelOf({ code: 200, data: free }).available, true, "a healthy campaign still reads")
+})
+
+test("a client gate on the chat path reads the way the card reads it", async () => {
+  // Issue #9: the model test showed the vendor's sentence verbatim —
+  // "403 · This login credential is restricted to Codar. Use an API key for
+  // other clients." — which reads like a broken sign-in or a dead token, while
+  // the usage card answers the same refusal with CLIENT_GATED. The refusal is
+  // the same refusal; only the path differed.
+  const p = await CodarPlugin()
+  const opts = await p.auth.loader(async () => ({ type: "api", key: TOKEN }))
+  const gate = { status: 403, body: { message: "This login credential is restricted to Codar. Use an API key for other clients.", code: "client_not_supported" } }
+  const answers = await withFetch(
+    {
+      "POST /v1/chat/completions": gate,
+      "POST /v1/chat/other": { status: 403, body: { message: "forbidden" } },
+    },
+    async () => {
+      const gated = await opts.fetch("https://api.kuaipaper.com/v1/chat/completions", { method: "POST", body: "{}" })
+      const plain = await opts.fetch("https://api.kuaipaper.com/v1/chat/other", { method: "POST", body: "{}" })
+      return { gated, plain }
+    },
+  )
+  assert.equal(answers.gated.status, 403, "the status code is the vendor's, not 200")
+  const body = await answers.gated.json()
+  assert.match(JSON.stringify(body), /client_not_supported/, "the gate is named")
+  assert.match(JSON.stringify(body), /科搭限制登录凭据/, "and the card's own sentence is what it says")
+  // a 403 that is not the gate keeps its bytes
+  const plain = await answers.plain.json()
+  assert.equal(plain.message, "forbidden", "an ordinary 403 was rewritten")
 })
