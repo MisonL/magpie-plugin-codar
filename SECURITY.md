@@ -8,11 +8,12 @@ public issue for it.
 ## Reporting
 
 Use GitHub's private advisory form: **Security → Report a vulnerability** on
-this repository. That thread is visible only to the maintainer.
+this repository. Reporting is enabled there, and that thread is visible only to
+the maintainer — no public issue, no comment, no draft PR.
 
-If the button is not there, open a public issue whose entire text is "security
-issue, need a private channel" — no details, no reproduction, no token — and
-the maintainer will reply with a private one.
+If the button is ever missing, open a public issue whose entire text is
+"security issue, need a private channel" — no details, no reproduction, no
+token — and the maintainer will reply with a private one.
 
 Never paste a token, a password, a QR payload or a `plugin-auth.json` into an
 issue, a pull request, a log paste or a screenshot. If one has already been
