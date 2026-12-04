@@ -10896,3 +10896,33 @@ test("a client gate on the chat path reads the way the card reads it", async () 
   const plain = await answers.plain.json()
   assert.equal(plain.message, "forbidden", "an ordinary 403 was rewritten")
 })
+
+test("the same gate on a 429 is the card's sentence too, and stays a 429", async () => {
+  // Issue #10: the vendor also quotes the client gate with a different
+  // status and a different clause — "Repeated requests from other clients
+  // are rate limited." A model test then failed all 22 models with the raw
+  // sentence, because gatedChat only looked at 403.
+  const p = await CodarPlugin()
+  const opts = await p.auth.loader(async () => ({ type: "api", key: TOKEN }))
+  const answers = await withFetch(
+    {
+      "POST /v1/chat/rate-limited": {
+        status: 429,
+        body: { message: "This login credential is restricted to Codar. Repeated requests from other clients are rate limited.", code: "client_not_supported" },
+      },
+      "POST /v1/chat/ordinary-429": { status: 429, body: { message: "slow down" } },
+    },
+    async () => {
+      const gated = await opts.fetch("https://api.kuaipaper.com/v1/chat/rate-limited", { method: "POST", body: "{}" })
+      const plain = await opts.fetch("https://api.kuaipaper.com/v1/chat/ordinary-429", { method: "POST", body: "{}" })
+      return { gated, plain }
+    },
+  )
+  assert.equal(answers.gated.status, 429, "the vendor's status code is kept")
+  const gated = await answers.gated.json()
+  assert.match(JSON.stringify(gated), /科搭限制登录凭据/, "the gate reads the way the card reads it")
+  assert.match(JSON.stringify(gated), /client_not_supported/, "and still names the gate")
+  const plain = await answers.plain.json()
+  assert.equal(plain.message, "slow down", "an ordinary 429 is not the client gate")
+  assert.equal(answers.plain.status, 429)
+})

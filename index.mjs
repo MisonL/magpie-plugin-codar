@@ -91,12 +91,17 @@ const gatedError = (e) => clientGated(e?.code, e?.message) || gateWithin(e?.body
 // test read "403 · This login credential is restricted to Codar. Use an API
 // key for other clients." — which names a broken sign-in or a dead token to
 // anyone who does not know the vendor's wording, while the usage card answers
-// the same refusal with CLIENT_GATED (issue #9). Only a 403 whose body says
-// the gate is rewritten; every other answer keeps its bytes, its status and
-// its headers. The body is read once to decide, so a refusal is the only thing
-// this buffers, and a streamed answer is left alone.
+// the same refusal with CLIENT_GATED (issue #9). The same sentence also comes
+// back on 429, with "Repeated requests from other clients are rate limited."
+// instead of the API-key clause, and a model test then failed all 22 models
+// with the vendor's raw words (issue #10). The status is the vendor's in both
+// cases — a 429 stays a 429 — but the words are the card's. Only an answer
+// whose body names the gate is rewritten; every other answer keeps its bytes,
+// its status and its headers. The body is read once to decide, so a refusal is
+// the only thing this buffers, and a streamed answer is left alone.
+const CHAT_GATE_STATUS = new Set([403, 429])
 const gatedChat = async (res) => {
-  if (res?.status !== 403) return res
+  if (!CHAT_GATE_STATUS.has(res?.status)) return res
   const type = res.headers?.get?.("content-type") ?? ""
   if (/event-stream/i.test(type) || !/json|text/i.test(type)) return res
   let text
