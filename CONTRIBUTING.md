@@ -246,6 +246,11 @@ release schedule.
 
 ## Documentation
 
+`AGENTS.md` is the short version for an agent picking this repository up: the
+file map, the commands, the vendor facts that took probing to establish, and the
+traps. It points here for the long form, so the two are kept in step by
+pointing rather than by repeating.
+
 Everything a reader sees is English: the README, this file, `CHANGELOG.md`,
 GitHub release notes, the npm metadata, every code comment, and the generator's
 terminal messages. Two kinds of Chinese stay, because they are behaviour rather

@@ -21,3 +21,8 @@ native/codar-proxy.exe
 # The platform packages a release stages here before publishing them: each is
 # one platform's build (native/bin), packed on its own.
 native/packages/
+
+# a shell command that did not expand ~ left an npm cache here, and a
+# git add -A committed it (2026-11-29): the directory is never part of this
+# project, whatever a mistyped command puts there
+/~
