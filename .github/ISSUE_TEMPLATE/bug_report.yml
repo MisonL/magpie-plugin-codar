@@ -13,7 +13,7 @@ body:
     attributes:
       label: Versions
       description: magpie's version, and the plugin's (`magpie plugin list` shows both)
-      placeholder: magpie 0.1.5394, magpie-plugin-codar 0.3.4
+      placeholder: magpie 0.1.5603, magpie-plugin-codar 0.3.5
     validations:
       required: true
   - type: input

@@ -362,10 +362,19 @@ a patch, and 1.0.0 is reserved for the point where the plugin's reader
 contract is stable.
 
 Every user-visible change lands under `## [Unreleased]` first, in one of
-Added / Changed / Fixed / Removed. A release moves that section under the new
-version with the release date: rename `## [Unreleased]` to
-`## [X.Y.Z] - YYYY-MM-DD` with the version `npm version` is about to write
-(and leave a fresh empty `## [Unreleased]` above it). A release that ships a
+Added / Changed / Fixed / Removed. A release leaves exactly one section for the
+version it cuts, dated: `## [X.Y.Z] - YYYY-MM-DD`, with `npm version`'s number,
+and a fresh empty `## [Unreleased]` above it.
+
+Exactly one, because this tree reached 0.3.5 twice. A `release: v0.3.5` commit
+decided the version without tagging it, so the file ended up holding both a
+`## [Unreleased]` section (55 entries, written after that commit) and a
+`## [0.3.5] - unreleased` one (112 entries, written before it) — and following
+the sentence above literally then produced two `## [0.3.5]` headings, or dated
+one of them and dropped the other half from the release notes while its code
+shipped (2026-12-05 release review). If both exist again, merge them first: one
+occurrence of each sentence, Added / Changed / Removed / Fixed / Security, the
+undeclared half on top. A release that ships a
 registry package with no CHANGELOG entry for its own version is a mistake
 nobody catches later — the file records why a version exists, and a missing
 one cannot be filled in faithfully after the fact. Then:

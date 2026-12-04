@@ -493,7 +493,10 @@ export async function CodarPlugin(input) {
                 },
               })
             } catch (e) {
-              return { type: "failed", error: `无法打开登录页：${whyOf(e)}` }
+              // the one sign-in failure built without a scrubber: today only a
+              // listen errno lands here, but a future throw carrying a path or
+              // a vendor sentence would go straight to the card
+              return { type: "failed", error: `无法打开登录页：${scrubLine(whyOf(e))}` }
             }
             // A sign-in cancelled while the page was being set up must not
             // leave a listener running for its whole TTL: addEventListener on
@@ -732,7 +735,7 @@ export async function CodarPlugin(input) {
         try {
           auth = await getAuth()
         } catch (e) {
-          return { outcome: "failed", message: scrub(whyOf(e), auth?.key) || "签到失败" }
+          return { outcome: "failed", message: scrub(whyOf(e), tokenOf(auth) || auth?.key) || "签到失败" }
         }
         const held = tokenOf(auth)
         const owner = held && !expired(held) ? usernameOf(held) : ""
@@ -793,7 +796,7 @@ export async function CodarPlugin(input) {
         if (!placed) shared.push({ signal: entry.ctl.signal })
         const run = plugin.auth.checkinBody(shared, auth).catch((e) => ({
           outcome: "failed",
-          message: scrub(whyOf(e), auth?.key) || "签到失败",
+          message: scrub(whyOf(e), tokenOf(auth) || auth?.key) || "签到失败",
         }))
         entry.promise = run
         checkinInFlight.set(owner, entry)
@@ -813,7 +816,7 @@ export async function CodarPlugin(input) {
         try {
           token = tokenOf(auth)
         } catch (e) {
-          return { outcome: "failed", message: scrub(whyOf(e), auth?.key) || "签到失败" }
+          return { outcome: "failed", message: scrub(whyOf(e), tokenOf(auth) || auth?.key) || "签到失败" }
         }
         if (!token)
           return {
@@ -1960,6 +1963,11 @@ export async function CodarPlugin(input) {
                 const oldest = catalogCache.keys().next().value
                 if (oldest !== undefined) catalogCache.delete(oldest)
               }
+              // delete before set: Map.set on a key that is already there
+              // keeps its original position, so a catalog just refreshed for
+              // the account on screen would still be the first one evicted,
+              // against what the eviction claims to do (2026-12-05 review)
+              catalogCache.delete(who)
               catalogCache.set(who, { at: Date.now(), list })
             }
           }

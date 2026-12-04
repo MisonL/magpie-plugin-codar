@@ -480,7 +480,7 @@ test("a refusal the page shows has what the page knows cut out of it", async () 
     },
   })
   try {
-    const res = await fetch(`${page.url}send`, {
+    const res = await pageFetch(`${page.url}send`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ phone: "13800138000", captcha: { lot_number: "a", captcha_output: "b", pass_token: "c", gen_time: "d" } }),
@@ -556,16 +556,16 @@ test("the SMS page sends a code only with a solved captcha, then trades the code
     assert.equal((await fetch(sms.url.replace(/\/s\/[0-9a-f]{32}\//, "/s/deadbeef/"))).status, 404, "another path token is not the page")
 
     // a send without the captcha fields is refused here, never asked of the vendor
-    const bare = await fetch(`${sms.url}send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: "13800138000" }) })
+    const bare = await pageFetch(`${sms.url}send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: "13800138000" }) })
     assert.equal(bare.status, 400)
     assert.equal(sent.length, 0, "an unsolved captcha must not reach the vendor")
 
     // a bad phone is refused too
-    const bad = await fetch(`${sms.url}send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: "123", captcha: { lot_number: "a", captcha_output: "b", pass_token: "c", gen_time: "d" } }) })
+    const bad = await pageFetch(`${sms.url}send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: "123", captcha: { lot_number: "a", captcha_output: "b", pass_token: "c", gen_time: "d" } }) })
     assert.equal(bad.status, 400)
     assert.equal(sent.length, 0)
 
-    const ok = await fetch(`${sms.url}send`, {
+    const ok = await pageFetch(`${sms.url}send`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ phone: "13800138000", captcha: { lot_number: "lot", captcha_output: "out", pass_token: "pass", gen_time: "123" } }),
@@ -574,9 +574,9 @@ test("the SMS page sends a code only with a solved captcha, then trades the code
     assert.deepEqual(sent[0], { phone: "13800138000", captcha: { lot_number: "lot", captcha_output: "out", pass_token: "pass", gen_time: "123" } })
 
     // the code: a wrong shape is refused, the right one answers the token
-    const wrong = await fetch(`${sms.url}verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: "13800138000", code: "x" }) })
+    const wrong = await pageFetch(`${sms.url}verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: "13800138000", code: "x" }) })
     assert.equal(wrong.status, 400)
-    const signed = await fetch(`${sms.url}verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: "13800138000", code: "123456" }) })
+    const signed = await pageFetch(`${sms.url}verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: "13800138000", code: "123456" }) })
     assert.equal(signed.status, 200)
     const got = await sms.wait()
     assert.equal(got.token, TOKEN, "the page never sees the token; the caller does")
@@ -725,7 +725,7 @@ test("the listener holds its own resend cooldown, so a script on the path cannot
     verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
     now: () => clock,
   })
-  const post = (rest, body) => fetch(`${sms.url}${rest}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+  const post = (rest, body) => pageFetch(`${sms.url}${rest}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
   const send = { phone: "13800138000", captcha: { lot_number: "lot", captcha_output: "out", pass_token: "pass", gen_time: "123" } }
   try {
     assert.equal((await post("send", send)).status, 200)
@@ -760,7 +760,7 @@ test("the cooldown is taken before the vendor is asked, and given back when the 
     },
     verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
   })
-  const post = (rest, body) => fetch(`${sms.url}${rest}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+  const post = (rest, body) => pageFetch(`${sms.url}${rest}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
   const send = { phone: "13800138000", captcha: { lot_number: "lot", captcha_output: "out", pass_token: "pass", gen_time: "123" } }
   try {
     const burst = await Promise.all([0, 1, 2, 3, 4].map(() => post("send", send)))
@@ -777,10 +777,10 @@ test("the cooldown is taken before the vendor is asked, and given back when the 
       verifyCode: async () => ({ token: TOKEN }),
     })
     try {
-      const refusedAt = await fetch(`${fresh.url}send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(send) })
+      const refusedAt = await pageFetch(`${fresh.url}send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(send) })
       assert.equal(refusedAt.status, 400, "the vendor's refusal is the answer")
       freshRefuse = false
-      const second = await fetch(`${fresh.url}send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(send) })
+      const second = await pageFetch(`${fresh.url}send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(send) })
       assert.equal(second.status, 200, "a refused send does not hold the cooldown")
     } finally {
       fresh.close()
@@ -800,7 +800,7 @@ test("a page stops trading codes after its submit budget, refusals included", as
     verifyCode: async (phone, code) => { asked.push(code); if (code === "000000") throw new Error("验证码错误"); return { token: TOKEN, username: "user_1" } },
     maxSubmits: 3,
   })
-  const verify = (code) => fetch(`${sms.url}verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: "13800138000", code }) })
+  const verify = (code) => pageFetch(`${sms.url}verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: "13800138000", code }) })
   try {
     assert.equal((await verify("x")).status, 400, "a wrong shape still spends an attempt")
     assert.equal((await verify("000000")).status, 400)
@@ -826,7 +826,7 @@ test("a vendor error sentence that quotes a credential does not reach the page",
     verifyCode: async () => { throw new Error(`系统错误 token=${TOKEN}`) },
   })
   try {
-    const res = await fetch(`${sms.url}verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: "13800138000", code: "123456" }) })
+    const res = await pageFetch(`${sms.url}verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: "13800138000", code: "123456" }) })
     const text = await res.text()
     assert.equal(res.status, 400)
     assert.ok(!text.includes(TOKEN), `the page is not shown the token: ${text}`)
@@ -1029,7 +1029,7 @@ test("a QR answer that refused is not a scene the page can draw", async () => {
     return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 })
   }
   try {
-    const got = await fetch(`${opened.url}qr`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+    const got = await pageFetch(`${opened.url}qr`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
     assert.notEqual(got.status, 200, "a refused QR answer was handed to the page as a scene")
     const said = await got.json()
     // the refusal reached the page as the vendor's own sentence, not through
@@ -1068,7 +1068,7 @@ test("a code the vendor refused in the body is not a code it sent", async () => 
       return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 })
     }
     try {
-      const sent = await fetch(`${opened.url}send`, {
+      const sent = await pageFetch(`${opened.url}send`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ phone: "13800138000", captcha }),
@@ -1246,7 +1246,7 @@ test("a QR status the vendor answers with 404 is an expired code, not a broken p
   const ctl = new AbortController()
   try {
     const opened = await wechat.authorize({}, { signal: ctl.signal })
-    const answered = await (await real(`${opened.url}status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scene: "s-gone" }) })).json()
+    const answered = await (await real(`${opened.url}status`, { method: "POST", headers: { "Content-Type": "application/json", Origin: new URL(opened.url).origin }, body: JSON.stringify({ scene: "s-gone" }) })).json()
     assert.equal(answered.state, "expired", `a 404 was not read as an expiry: ${JSON.stringify(answered)}`)
   } finally {
     ctl.abort()
@@ -1275,12 +1275,12 @@ test("a plain SMS sign-in still asks for a login code and calls login", async ()
     return new Response(JSON.stringify({ code: 200, token: fresh, username: "user_1" }), { status: 200 })
   }
   try {
-    await fetch(`${opened.url}send`, {
+    await pageFetch(`${opened.url}send`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ phone: "13900139000", captcha: { lot_number: "l", captcha_output: "o", pass_token: "p", gen_time: "1" } }),
     })
-    await fetch(`${opened.url}verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: "13900139000", code: "654321" }) })
+    await pageFetch(`${opened.url}verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: "13900139000", code: "654321" }) })
     const answered = await opened.callback()
     assert.equal(answered.refresh, fresh)
     assert.equal(calls.find((c) => c.url.includes("/v1/verification-code")).body.type, "login")
@@ -1307,12 +1307,12 @@ test("an SMS code the vendor echoes back is not printed on the page", async () =
     return new Response(JSON.stringify({ code: 400, message: "验证码 246802 已失效" }), { status: 200 })
   }
   try {
-    await fetch(`${opened.url}send`, {
+    await pageFetch(`${opened.url}send`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ phone: "13900139001", captcha: { lot_number: "l", captcha_output: "o", pass_token: "p", gen_time: "1" } }),
     })
-    const refused = await (await fetch(`${opened.url}verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: "13900139001", code: "246802" }) })).json()
+    const refused = await (await pageFetch(`${opened.url}verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: "13900139001", code: "246802" }) })).json()
     assert.ok(!JSON.stringify(refused).includes("246802"), `the code reached the page: ${JSON.stringify(refused)}`)
     assert.match(refused.error, /已失效/, "the vendor's own reason is still said")
   } finally {
@@ -1421,7 +1421,7 @@ test("a leaked page link cannot stack vendor long-polls or churn the QR code", a
     maxStatusCalls: 2,
   })
   const post = async (route, body = {}) => {
-    const res = await fetch(`${page.url}${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    const res = await pageFetch(`${page.url}${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
     return { status: res.status, json: await res.json().catch(() => null) }
   }
   try {
@@ -1471,7 +1471,7 @@ test("a leaked page link cannot stack vendor long-polls or churn the QR code", a
   }
 })
 
-const post2 = async (page, route, body = {}) => (await fetch(`${page.url}${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).status
+const post2 = async (page, route, body = {}) => (await pageFetch(`${page.url}${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).status
 
 test("the QR page shows the vendor's image, polls to a token, and never sees the token", async () => {
   const { startSignIn } = await import("../lib/signinpage.mjs")
@@ -1496,12 +1496,12 @@ test("the QR page shows the vendor's image, polls to a token, and never sees the
     assert.match(html, /手机号登录/, "both ways in are on the one page")
     assert.match(html, /\/qr/, "the page asks this listener for the code, not the vendor")
 
-    const qr = await (await fetch(`${page.url}qr`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()
+    const qr = await (await pageFetch(`${page.url}qr`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()
     assert.deepEqual(qr, { scene: "scene-1", qr_url: "https://codar-web.speedai.com/qr.png" })
 
-    const first = await (await fetch(`${page.url}status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scene: "scene-1" }) })).json()
+    const first = await (await pageFetch(`${page.url}status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scene: "scene-1" }) })).json()
     assert.deepEqual(first, { state: "scanned", message: "" })
-    const second = await (await fetch(`${page.url}status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scene: "scene-1" }) })).json()
+    const second = await (await pageFetch(`${page.url}status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scene: "scene-1" }) })).json()
     assert.equal(second.state, "done")
     assert.ok(!JSON.stringify(second).includes(TOKEN), "the token never reaches the page")
 
@@ -1583,7 +1583,7 @@ test("a QR state the vendor will not finish settles the wait, not five minutes l
   })
   try {
     // the page's own status poll is what makes the listener ask the vendor
-    const polled = await (await fetch(`${page.url}status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scene: "scene-2" }) })).json()
+    const polled = await (await pageFetch(`${page.url}status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scene: "scene-2" }) })).json()
     assert.equal(polled.state, "error")
     const answer = await Promise.race([
       page.wait(),
@@ -1603,10 +1603,22 @@ test("a QR state the vendor will not finish settles the wait, not five minutes l
 // test's choosing. fetch() will not let a caller set Host, and that header is
 // the whole point of the check: a browser reached through DNS rebinding sends
 // its own name there.
-const pageCall = (url, { method = "GET", headers = {}, body = "" } = {}) =>
+// The page's own request, as a browser sends it: a POST carries the page's
+// Origin, a page load does not. A caller that wants the header to be absent
+// says so explicitly with `origin: false`.
+// The page's own browser request: a POST carries the page's Origin, and the
+// listener now requires it (a request with none is what a local program sends).
+const pageFetch = (url, init = {}) =>
+  fetch(url, { ...init, headers: { ...(init.headers ?? {}), Origin: new URL(String(url)).origin } })
+
+const pageCall = (url, { method = "GET", headers = {}, body = "", origin } = {}) =>
   new Promise((resolve, reject) => {
     const u = new URL(url)
-    const req = httpRequest({ host: u.hostname, port: u.port, path: u.pathname, method, headers }, (res) => {
+    const said = { ...headers }
+    if (origin === false) delete said.Origin
+    else if (origin) said.Origin = origin
+    else if (method === "POST" && !("Origin" in said) && !("origin" in said)) said.Origin = `http://${u.host}`
+    const req = httpRequest({ host: u.hostname, port: u.port, path: u.pathname, method, headers: said }, (res) => {
       let text = ""
       res.on("data", (d) => (text += d))
       res.on("end", () => resolve({ status: res.statusCode, text }))
@@ -1645,6 +1657,12 @@ test("a local sign-in page answers its own origin only, and only JSON", async ()
 
       const crossSite = await pageCall(at, { method: "POST", headers: { Host: real, Origin: "https://evil.example", "Content-Type": "application/json" }, body: json })
       assert.equal(crossSite.status, 403, `${label}: a foreign Origin was answered`)
+
+      // A request with no Origin at all is what a local program sends: curl,
+      // or anything that read the path token out of the opener's argv. It was
+      // answered, which made the token the only gate on /send and /verify.
+      const bare = await pageCall(at, { method: "POST", origin: false, headers: { Host: real, "Content-Type": "application/json" }, body: json })
+      assert.equal(bare.status, 403, `${label}: a POST with no Origin was answered`)
 
       const simple = await pageCall(at, { method: "POST", headers: { Host: real, "Content-Type": "text/plain" }, body: json })
       assert.equal(simple.status, 415, `${label}: a text/plain POST was answered`)
@@ -1692,10 +1710,10 @@ test("the QR sign-in is one method the host can open, and closes with the page",
     const html = await (await realFetch(opened.url)).text()
     assert.match(html, /<title>登录科搭 Codar<\/title>/)
     assert.match(html, /手机号登录/, "the other way in is a tab on the same page")
-    const qr = await (await realFetch(`${opened.url}qr`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()
+    const qr = await (await realFetch(`${opened.url}qr`, { method: "POST", headers: { "Content-Type": "application/json", Origin: new URL(opened.url).origin }, body: "{}" })).json()
     assert.equal(qr.scene, "s-9")
     assert.equal(qr.qr_url, "https://mp.weixin.qq.com/cgi-bin/showqrcode?ticket=t-9", "the WeChat-hosted code reaches the page")
-    const seen = await (await realFetch(`${opened.url}status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scene: "s-9" }) })).json()
+    const seen = await (await realFetch(`${opened.url}status`, { method: "POST", headers: { "Content-Type": "application/json", Origin: new URL(opened.url).origin }, body: JSON.stringify({ scene: "s-9" }) })).json()
     assert.equal(seen.state, "scanned")
     // the vendor calls are the plugin's, on the vendor's hosts, never the page's
     assert.ok(calls.every((c) => c.url.startsWith("https://api.kuaipaper.com/v1/wechat/login/")))
@@ -1743,7 +1761,7 @@ test("cancelling the page stops the vendor call it had in flight", async () => {
   try {
     polling = realFetch(`${opened.url}status`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Origin: new URL(opened.url).origin },
       body: JSON.stringify({ scene: "s-1" }),
     }).catch(() => {})
     for (let i = 0; i < 200 && !vendorSignal; i++) await new Promise((r) => setTimeout(r, 5))
@@ -10747,7 +10765,7 @@ test("a poll for a code the page replaced does not finish the sign-in", async ()
     },
   })
   const post = (path, body) =>
-    fetch(`${page.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+    pageFetch(`${page.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
   try {
     await post("qr", {})
     const stale = post("status", { scene: "scene-1" })
@@ -10925,4 +10943,48 @@ test("the same gate on a 429 is the card's sentence too, and stays a 429", async
   const plain = await answers.plain.json()
   assert.equal(plain.message, "slow down", "an ordinary 429 is not the client gate")
   assert.equal(answers.plain.status, 429)
+})
+
+test("a phone number the page sent is cut from a sentence that quotes it back", async () => {
+  // The security review of 2026-12-05: `clean` only knew the body of the
+  // request that failed, and `/status` carries {scene, tab} — so a QR failure
+  // quoting the number the person had typed for the SMS side reached the page
+  // and the host's stored sign-in error untouched. Verified then with a
+  // listener wired as index.mjs wires it.
+  const { startSignIn } = await import("../lib/signinpage.mjs")
+  const phone = "13800138000"
+  const page = await startSignIn({
+    sendCode: async () => {},
+    verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
+    qrcode: async () => ({ scene: "scene-1", qrUrl: "https://codar-web.speedai.com/qr.png" }),
+    status: async () => ({ state: "error", message: `该微信未绑定账号 ${phone}，请先登录` }),
+  })
+  try {
+    const url = new URL(page.url)
+    const host = `127.0.0.1:${url.port}`
+    const json = (body) => JSON.stringify(body)
+    const headers = { Host: host, Origin: `http://${host}`, "Content-Type": "application/json" }
+    // the person types the number and asks for a code
+    await pageCall(`${page.url}send`, { method: "POST", headers, body: json({ phone, captcha: { lot_number: "l", captcha_output: "c", pass_token: "p", gen_time: "1" } }) })
+    const polled = await pageCall(`${page.url}status`, { method: "POST", headers, body: json({ scene: "scene-1", tab: "scan" }) })
+    assert.equal(polled.status, 200)
+    const answer = JSON.parse(polled.text)
+    assert.ok(!answer.message.includes(phone), `the polled sentence still carries the number: ${answer.message}`)
+    assert.match(answer.message, /该微信未绑定账号/, "the rest of the sentence is kept")
+    const ended = await page.wait()
+    assert.ok(!String(ended.error ?? "").includes(phone), `the host's error still carries the number: ${ended.error}`)
+  } finally {
+    page.close()
+  }
+})
+
+test("a campaign whose business code says 0 is a refusal to the claim reader too", () => {
+  // The code review of 2026-12-05: freeModelOf served
+  // `{code:200, data:{code:0, status:"available", activity_id:"a"}}` as
+  // available while the balance readers refused the identical shape, and a
+  // claim made on it spent a write. refusalWithin ignores a stated 0 by design
+  // (the catalog and the check-in use 0 as their success word), so this
+  // endpoint carries its own rule, the way the vendor's client does.
+  assert.equal(freeModelOf({ code: 200, data: { code: 0, status: "available", activity_id: "a" } }), null, "a stated 0 is a refusal")
+  assert.equal(freeModelOf({ code: 200, data: { code: 200, status: "available", activity_id: "a" } }).available, true, "and a healthy answer still reads")
 })
