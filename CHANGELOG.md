@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `README.md` is a landing page again. The proxy's packaging table, its temp directory on each platform, what the sweep can prove, how the binary is found and why the darwin builds are not signed moved to `CONTRIBUTING.md`, where the manual belongs; the README keeps five lines saying what the proxy is and links to the rest. The three references that pointed at the old section now point there, with absolute URLs so they also work on npm. 222 lines to 166.
 - `README.md` said the provider carries 20 models. It carries whatever the vendor serves, and that has moved twice since (23, then 21); the sentence now says so instead of naming a number that goes stale.
 - A cancelled CI job left the branch green. GitHub lets a run end `cancelled` with the other jobs successful, and nothing read that outcome: run 46588909791 is a real example (test (20) cancelled, nine green), main carries no required-status checks, and the workflow had no summary. A `conclusion` job with `if: always()` now reads every job's result and fails on anything that is neither success nor an intentional skip. It is also the one check a branch rule can require.
 

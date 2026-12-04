@@ -182,6 +182,78 @@ a 10–20 minute timeout (15 for most, 20 for the macOS job, 10 for the digest
 one), so a hung vendor or a stalled child process cannot hold a runner for
 hours.
 
+## The native proxy binaries
+
+Moved here from the README on 2026-12-04: this is the manual, and the front
+page should say what the thing does rather than how its five packages are
+built. Nothing below changed in the move.
+
+Each platform's build ships in its own npm package, and the main package names
+all five in `optionalDependencies`:
+
+| package | os | cpu |
+| --- | --- | --- |
+| `magpie-plugin-codar-darwin-arm64` | `darwin` | `arm64` |
+| `magpie-plugin-codar-darwin-x64` | `darwin` | `x64` |
+| `magpie-plugin-codar-linux-arm64` | `linux` | `arm64` |
+| `magpie-plugin-codar-linux-x64` | `linux` | `x64` |
+| `magpie-plugin-codar-win32-x64` | `win32` | `x64` |
+
+The proxy lives in a private (0700) directory under the temp root, made for it
+by the plugin and holding its socket and ready file. On Windows those modes
+are the read-only bit and nothing more: the ready file's access token is
+protected by a per-user directory rather than by an ACL. The runtime's `%TEMP%`
+is already per user in the ordinary case; when it is not — a service whose
+`TEMP` is unset falls back to the shared `%windir%\temp` — the plugin makes
+its directory under `%LOCALAPPDATA%\codar-plugin` instead, which is per user by
+construction. Should `%LOCALAPPDATA%` be missing too, it falls back to
+`%USERPROFILE%\AppData\Local`. A machine where the only directory left is the
+shared `%windir%\temp` does not start the proxy at all — the request takes the
+plain fetch — rather than leaving a live token in a directory other users can
+read. The plugin removes that
+directory when the proxy exits, and so does the proxy itself on its way out —
+so a plugin process killed outright, whose own cleanup never runs, still
+leaves nothing behind once the proxy it started sees its stdin close. When
+both die without a handler, the next start sweeps such a directory away, and
+only on proof: the ready file records the proxy's pid, and a shell is dropped
+only when that process is gone. A directory the sweep cannot judge (an older
+build's ready with no pid, no ready at all) is left standing rather than
+guessed at; an empty one with no ready file is removed once it is a day old,
+since nothing is ever going to appear in it.
+
+A package manager installs the one whose `os`/`cpu` match the machine and skips
+the other four, so an install is one 5.8–6.6 MB build (2.4–2.8 MB of tarball,
+plus the main package's 0.4 MB) instead of all five: 32.0 MB unpacked became
+about 7 MB on disk and a 13.3 MB download became about 3 MB. The `cpu` field is
+npm's spelling — `x64`, never Go's `amd64`, which npm refuses outright with
+`EBADPLATFORM` — while the binary inside keeps the Go-flavoured file name
+(`codar-proxy-darwin-amd64`), which is the name the plugin looks for.
+
+The plugin finds the build by resolving the platform package it was given
+(`lib/native.mjs`, `binaryPath`), not by computing a path from `process.arch`:
+what landed was the package manager's decision, and on Apple Silicon an x64
+runtime under Rosetta reports `x64` and needs the x64 build. A working tree
+without those packages falls back to `native/bin`, and an install with no
+platform package at all (an `npm install --omit=optional`, say) falls back to
+the plugin's ordinary fetch — the old fingerprint, see [Notes](#notes).
+
+Nothing runs at install time: there is no postinstall script. That is deliberate
+— Bun blocks postinstall scripts of packages it does not trust (measured on Bun
+1.4.4; magpie had moved to 1.4.5 by 2026-12-01, and the suite passes there too),
+so a package that placed its build in an install script would silently have no
+proxy on the runtime magpie actually uses.
+
+Where the builds come from:
+
+- **Built locally, not in a release workflow.** `npm run native:all` (the second release step in `CONTRIBUTING.md`; the first is `catalog.mjs --check`, the one gate that needs the vendor's own token and so cannot run in CI) builds every target on the machine running the release, with `CGO_ENABLED=0`, `GOOS`/`GOARCH` per target, and `GOTOOLCHAIN=go1.24.3` (darwin, linux) or `GOTOOLCHAIN=go1.26.7` (win32) — the exact toolchains the Codar desktop sidecars use, re-checked against the 0.3.21 stable package on 2026-12-02 — with `-trimpath` and `-buildvcs=false`. `npm version` does not run it, and `prepublishOnly` does not build: it refuses to publish unless four checks pass — every build is there, is what its header and machine say it is, is not older than the proxy's own source, and carries this tree's fingerprint (`build-native.mjs --check --strict`); each build's own Go record names this repo, its platform, its toolchain and the sidecar's `DefaultGODEBUG`, and its bytes match the sha256 the build wrote (`--buildinfo`); the packed tarball runs its suite on both runtimes and installs into a scratch project (`tarball.mjs --require-bun --require-builds`); and the staged platform packages hold exactly these builds (`native-packages.mjs --check`).
+- **The binaries in the published platform packages are reproducible from the tag, and that is now a checkable claim.** `native/bin` is not committed, so a fresh checkout of `vX.Y.Z` has no binaries — but a rebuild with the same toolchains and a clean environment gives the same bytes, and `builds.json` records the sha256 of each one. (Measured 2026-11-29: five targets rebuilt in another directory, twice, one with a cold `GOCACHE`, matched the shipped digests exactly.) The build pins what it reads: `-trimpath`, `-buildvcs=false`, `GOOS`/`GOARCH`/`CGO_ENABLED`, `GOEXPERIMENT=none`, `GOAMD64=v1`/`GOARM64=v8.0`, the toolchain per target, `GOENV=off` and `GOWORK=off` — the last two matter because an empty `GOFLAGS` does not clear it, and a `go env -w GOFLAGS=-overlay=…` would otherwise compile another file while the fingerprint still named this tree's sources. The fingerprint covers every file the compiler can read under `native/cmd` (`.go`, assembly, a `.syso`, an embedded asset) plus `native/go.mod`/`go.sum`. A binary whose marker, build record or recorded digest disagrees with the tree is refused before anything is uploaded. Since 0.2.4 each one carries no VCS stamp (`-buildvcs=false`) and no build path (`-trimpath`), so `go version -m` reports the module as `(devel)` rather than naming a commit — a stamp read from the checkout the build ran in named the wrong commit on the 0.2.0–0.2.3 builds.
+- **A tag is what CI verifies.** Pushing a `v*` tag runs the whole suite and, in a `release-digest` job, reuses the five builds the `native` job made and prints `SHA256SUMS` (the source fingerprint and each binary's digest) with the same script the releasing machine runs. Comparing the two files before and after `git push origin v<version>` is how "these bytes came from this commit" is checked; `npm publish --provenance` would say it cryptographically, but it needs a public repository or a paid plan, and this one has neither.
+- **What can be checked, and what CI checks.** Anyone can rebuild with `go run`/`npm run native:all` and run `go vet ./... && go test ./...` in `native/`, where the proxy's tests pin what it sends and how it decides (the forwarded hosts and headers, the proxy decision, the last-address dialer). Every release also ships the source in the package, so the code the binary was built from is readable side by side. CI's `native` job builds all five targets from the same source with the same toolchains and refuses a binary whose `DefaultGODEBUG` differs from its platform sidecar's; it uploads the result for the `tarball`, Windows and macOS jobs to install and run — the binaries in CI are not the ones published (they are built on the releasing machine and the gates read `builds.json`), so a user who wants to verify what they installed must rebuild and compare the digest. The gate also installs the packed main package into a scratch project through a registry served from a local directory, and requires that install to land exactly this machine's platform package and that the plugin starts it: a bare unpack cannot show that, and the release that shipped five builds in one package shipped for two minor versions because nothing checked the install path.
+
+**The darwin builds are not signed or notarized.** They run on an ordinary Mac, but a machine with a mandatory-signing policy or an MDM allow-list can refuse to `spawn` them, and the plugin then falls back to its ordinary fetch — the request still goes out, with the runtime's own TLS shape instead of the desktop's, and nothing tells the person which one carried it. Signing needs a Developer ID certificate at build time; until then, a managed Mac may use the fallback without noticing.
+
+What the proxy does, briefly: it listens on a private socket in the temp directory (loopback TCP on Windows) and forwards only the four vendor hosts the desktop's cloud-network controller accepts, with only the headers the plugin lists. It holds no credential of its own — the token is passed in per request — and it writes one file, the ready file in its own temp directory that tells the plugin where it is listening, its own pid (so a later start can tell a dead shell from a wedged live one), on Linux its PID namespace (so a sweep running in another namespace cannot read its live proxy as gone), and on Windows the per-run header token that proves a request came from the plugin (written with mode 0600, which on Windows is the read-only bit; see the note above). It writes nothing else.
+
 ## After a release
 Two things a user can meet that the suite cannot see, because both are about a
 tree they already have:
