@@ -77,6 +77,21 @@ refused while they are read (`readAnswer`'s `MAX_ANSWER_BYTES` cap, on the
 stream and on a body that offers none), so an oversized vendor body cannot end
 up in an error either. The tests assert no message contains the token.
 
+**A refusal is read the same way everywhere.** One walk decides what a vendor
+answer says, and every reader of that shape takes its answer from it:
+`refusalWithin` finds the node that refuses (at any wrapping depth — `code`,
+`error.code`, `detail.code`, `data.code`, or a word code), and `refusalOf`
+names its status, its sentence and whether it is an expiry. The rule is not
+tidiness: every defect of this kind has been two readers deciding differently.
+A refusal under `error.code: 401` was thrown as 200 by the balance readers, so
+the host was never told the account had expired; `catalogOf` and
+`runningActivities` served that refusal's stale payload while `freeModelOf`
+answered null for the identical body; a credential spelled in character
+references was cut on one path and shown on another. `test/plugin.test.mjs` has
+a table test that puts seven refusal envelopes through three readers and
+requires the same verdict from all of them — extend it when you add a reader,
+and put the shared walk in one place rather than a fourth copy of the rule.
+
 **A claim needs a positive signal.** The daily check-in reads `code: 200`, or
 `success: true`, or the vendor's own success wording; a 200 JSON that names
 none of them (`{}`, `[]`, a maintenance note) is a failure the host retries,
