@@ -333,6 +333,11 @@ release schedule.
 
 ## Documentation
 
+`SECURITY.md` says where a credential-shaped report goes, and what this plugin
+already promises about the token and the password — read it before deciding a
+finding is one. `.github/ISSUE_TEMPLATE/` asks a reporter for the two version
+numbers and the platform, which is most of the diagnosis.
+
 `AGENTS.md` is the short version for an agent picking this repository up: the
 file map, the commands, the vendor facts that took probing to establish, and the
 traps. It points here for the long form, so the two are kept in step by

@@ -159,6 +159,8 @@ The packaging table, where that directory lives on each platform, what the
 sweep can prove, how the binary is found, and why the darwin builds are not
 signed are all in [CONTRIBUTING.md](https://github.com/MisonL/magpie-plugin-codar/blob/main/CONTRIBUTING.md#the-native-proxy-binaries).
 
+Something looks wrong? [Open an issue](https://github.com/MisonL/magpie-plugin-codar/issues/new/choose) — the form asks for the two version numbers and the platform, which is most of the diagnosis. If it is a token, a password or anything else that could leak a credential, do not file it publicly: [SECURITY.md](https://github.com/MisonL/magpie-plugin-codar/blob/main/SECURITY.md) says where it goes.
+
 Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html); [CHANGELOG.md](CHANGELOG.md) records every release, and the release process is described in [CONTRIBUTING.md](https://github.com/MisonL/magpie-plugin-codar/blob/main/CONTRIBUTING.md).
 
 ## Licence

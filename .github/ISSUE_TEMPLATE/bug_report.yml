@@ -1,0 +1,58 @@
+name: Bug report
+description: Something the plugin does wrong, or a sign-in that will not finish
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste a token, a password, a QR payload or the contents of
+        `plugin-auth.json`. Error messages from this plugin are already
+        scrubbed; anything you paste yourself is not.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: magpie's version, and the plugin's (`magpie plugin list` shows both)
+      placeholder: magpie 0.1.5394, magpie-plugin-codar 0.3.4
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      placeholder: Windows 11 x64, macOS 15 arm64, Ubuntu 24.04 x64
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where it happens
+      options:
+        - Signing in (token, QR, phone number, password)
+        - The usage card (points, check-in state, activities)
+        - Daily check-in
+        - Chat or a model test
+        - Installing or loading the plugin
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what you expected
+      description: The exact message if there is one. Screenshots are fine as long as no token is visible.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open 插件 → codar
+        2. Press ...
+        3. See ...
+  - type: input
+    id: env
+    attributes:
+      label: Anything unusual about the machine
+      description: A proxy, a managed Mac that refuses unsigned binaries, `CODAR_PLUGIN_DISABLE_NATIVE=1`, a read-only home — these change which transport answers.

@@ -6811,11 +6811,21 @@ test("a multi-megabyte vendor sentence does not throw or stall the cleaners", ()
   // of the usage hook, and an 8 MB name of newlines took 2.5 s to fold — in
   // a host every plugin shares. Both clean only their first MAX_SCRUB_CHARS
   // characters now; nothing past them could reach a card or a log line.
+  // The budget is the stopwatch, so it is generous. It used to be 500 ms,
+  // which a machine at load average 240 failed on a run where nothing was
+  // wrong (2026-12-04): the cleaners had become much faster than the stall
+  // they guard against, and what was left was a timing assertion with no
+  // margin. Three seconds still catches the stall — the shapes below include
+  // one at four times the cap, which the pre-fix code walked in ten — and no
+  // healthy run comes near it.
+  const BUDGET = 3000
   const shapes = {
     "one long word": "a".repeat(MAX_ANSWER_BYTES),
+    "one long word at four times the cap": "a".repeat(MAX_ANSWER_BYTES * 4),
     "eyJ and spaces": "eyJ" + "a ".repeat(MAX_ANSWER_BYTES / 2),
     "a bare signature": "Kq3zX9bLmN2pR7tY4vW1cD8fG5hJ0kQ6sA9eU2iO7pZ" + "a".repeat(MAX_ANSWER_BYTES),
     "newlines": "a\n".repeat(MAX_ANSWER_BYTES / 2),
+    "newlines at four times the cap": "a\n".repeat(MAX_ANSWER_BYTES * 2),
     "control characters": "​".repeat(MAX_ANSWER_BYTES / 2),
   }
   for (const [label, text] of Object.entries(shapes)) {
@@ -6825,7 +6835,7 @@ test("a multi-megabyte vendor sentence does not throw or stall the cleaners", ()
     const ms = Number(process.hrtime.bigint() - t) / 1e6
     assert.equal(typeof line, "string", `${label}: scrubLine answers`)
     assert.ok(clean.length <= 120, `${label}: cleanText is still a card line`)
-    assert.ok(ms < 500, `${label}: ${MAX_ANSWER_BYTES} bytes took ${ms.toFixed(0)} ms`)
+    assert.ok(ms < BUDGET, `${label}: ${MAX_ANSWER_BYTES} bytes took ${ms.toFixed(0)} ms`)
   }
   // The key's shape scans run the same global regexes (stripLog's class
   // replace, credentialish's run match): a multi-megabyte vendor id that
@@ -6840,7 +6850,7 @@ test("a multi-megabyte vendor sentence does not throw or stall the cleaners", ()
     const ms = Number(process.hrtime.bigint() - t) / 1e6
     assert.equal(echoed, false, `${label}: a field without the key's runs is not a hit`)
     assert.equal(listed, false, `${label}: and neither is the list's answer`)
-    assert.ok(ms < 500, `${label}: the key scan took ${ms.toFixed(0)} ms`)
+    assert.ok(ms < BUDGET, `${label}: the key scan took ${ms.toFixed(0)} ms`)
   }
   // The fold cut asks the same question of the whole string (strippedHas):
   // with a JWT-shaped key and a body of letter/newline pairs, the two global
@@ -6851,7 +6861,7 @@ test("a multi-megabyte vendor sentence does not throw or stall the cleaners", ()
   const folded = scrubLine(foldText, foldedKey)
   const fms = Number(process.hrtime.bigint() - ft) / 1e6
   assert.ok(folded.length <= MAX_SCRUB_CHARS, "the fold cut still answers a card line")
-  assert.ok(fms < 500, `the folded-key cut took ${fms.toFixed(0)} ms`)
+  assert.ok(fms < BUDGET, `the folded-key cut took ${fms.toFixed(0)} ms`)
 })
 
 test("the generator refuses a vendor answer past the plugin's own cap", async () => {
