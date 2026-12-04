@@ -55,11 +55,23 @@ const TEXT = [...walk("", ".mjs"), ...walk("", ".md"), ...walk("", ".json"), ...
 const JS = TEXT.filter((f) => f.endsWith(".mjs"))
 const MD = TEXT.filter((f) => f.endsWith(".md"))
 
-const read = (rel) => readFileSync(join(root, rel), "utf8")
+// The whole file set is read once. Every rule below looks at every file, so
+// without this the tree is read four times over — and a run on a loaded
+// machine spent 5.3 s on the JS pass alone, past Bun's five-second default and
+// into a timeout that failed a test about newlines (2026-12-04).
+const texts = new Map()
+const read = (rel) => {
+  if (!texts.has(rel)) texts.set(rel, readFileSync(join(root, rel), "utf8"))
+  return texts.get(rel)
+}
+// A deadline that does not depend on the runner's default: Bun's is five
+// seconds and Node's is none, and these ten tests wait on the disk, not on
+// logic. Slack is for the machine, not for a slow rule.
+const READING = { timeout: 30_000 }
 
 const sortedFiles = (files) => [...files].sort()
 
-test("the tree walk finds the files it is meant to guard", () => {
+test("the tree walk finds the files it is meant to guard", READING, () => {
   // A discovery list that comes back empty or truncated makes every check
   // below pass without looking at anything — the same "denominator is zero,
   // call it ok" failure the runtime probes guard against. Pin the floor and
@@ -85,7 +97,7 @@ test("the tree walk finds the files it is meant to guard", () => {
   }
 })
 
-test("every JSON and YAML text file is LF, with no CR anywhere", () => {
+test("every JSON and YAML text file is LF, with no CR anywhere", READING, () => {
   const config = TEXT.filter((f) => /\.(json|ya?ml)$/.test(f))
   assert.ok(config.length > 0, "the walk found no JSON or YAML files")
   for (const rel of sortedFiles(config)) {
@@ -94,7 +106,7 @@ test("every JSON and YAML text file is LF, with no CR anywhere", () => {
   }
 })
 
-test("every JS file is LF, with no CR anywhere", () => {
+test("every JS file is LF, with no CR anywhere", READING, () => {
   for (const rel of sortedFiles(JS)) {
     const text = read(rel)
     const cr = text.indexOf("\r")
@@ -102,7 +114,7 @@ test("every JS file is LF, with no CR anywhere", () => {
   }
 })
 
-test("every JS file ends with a single newline", () => {
+test("every JS file ends with a single newline", READING, () => {
   for (const rel of sortedFiles(JS)) {
     const text = read(rel)
     assert.ok(text.endsWith("\n"), `${rel} does not end with a newline`)
@@ -110,7 +122,7 @@ test("every JS file ends with a single newline", () => {
   }
 })
 
-test("no JS file has trailing whitespace on a line", () => {
+test("no JS file has trailing whitespace on a line", READING, () => {
   for (const rel of sortedFiles(JS)) {
     const lines = read(rel).split("\n")
     lines.forEach((line, i) => {
@@ -119,7 +131,7 @@ test("no JS file has trailing whitespace on a line", () => {
   }
 })
 
-test("no JS file indents with a tab", () => {
+test("no JS file indents with a tab", READING, () => {
   for (const rel of sortedFiles(JS)) {
     const lines = read(rel).split("\n")
     lines.forEach((line, i) => {
@@ -128,7 +140,7 @@ test("no JS file indents with a tab", () => {
   }
 })
 
-test("every indented JS line is a multiple of two spaces", () => {
+test("every indented JS line is a multiple of two spaces", READING, () => {
   // The floor is the style .editorconfig declares. A line that opens with an
   // odd number of spaces is a mis-indent an editor made, not a deliberate
   // alignment (continuations still land on an even column).
@@ -142,7 +154,7 @@ test("every indented JS line is a multiple of two spaces", () => {
   }
 })
 
-test("a dated CHANGELOG heading names a version that has a git tag", { timeout: 30_000 }, (t) => {
+test("a dated CHANGELOG heading names a version that has a git tag", READING, (t) => {
   // 0.3.5 carried `## [0.3.5] - 2026-11-28` while no `v0.3.5` tag, release or
   // npm version existed: the file said a version shipped that nobody could
   // install. CONTRIBUTING states one direction of this rule ("a release that
@@ -233,7 +245,7 @@ test("a dated CHANGELOG heading names a version that has a git tag", { timeout: 
   }
 })
 
-test("the markdown files are LF and end with one newline", () => {
+test("the markdown files are LF and end with one newline", READING, () => {
   for (const rel of sortedFiles(MD)) {
     const text = read(rel)
     assert.equal(text.indexOf("\r"), -1, `${rel} has a CR; the repo is LF-only`)
@@ -241,7 +253,7 @@ test("the markdown files are LF and end with one newline", () => {
   }
 })
 
-test("every script is wired into something that runs it", (t) => {
+test("every script is wired into something that runs it", READING, (t) => {
   // A script nothing calls is a check nobody runs: `catalog.mjs --check` sat
   // in this tree, correct and answering honestly, while the catalog it guards
   // fell four records behind the vendor — including a context window at twice
