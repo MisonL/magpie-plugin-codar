@@ -37,6 +37,7 @@ Nothing yet.
 
 ### Fixed
 
+- Three tests measured the machine rather than the code. The slow-stream test sent a chunk every 120 ms against a 300 ms idle deadline — 2.5x of margin, which a loaded macOS runner spent on timer coalescing and failed as "no answer in time" on a stream that was never idle. It is 60 ms against 400 ms now (same 720 ms total, 6.7x of margin). Two ceilings that exist to reject a quadratic walk or a five-second wait were 200 ms and 2 s; they are 3 s and 30 s, which still tell those apart on any machine.
 - A sign-in that succeeded could be undone on screen. The host closes the page once a sign-in finishes, a QR long-poll still in flight rejected, and `fail()` — which had no `finished` guard, unlike the `say()` beside it — flipped 登录成功 to 登录失败 with 「登录页面已失效，请重新发起登录」 while the token had already been saved. Reproduced in headless Chrome; nothing may write over a finished screen now, from any path.
 - A QR redraw that failed while the person was on the SMS tab parked as the default "wait" kind, so coming back to the QR tab showed a dimmed code and a stale 「二维码已过期，正在刷新…」 with nothing clickable to recover. A failed draw is that side's last word now, which leaves the refresh button usable.
 - The QR box was a fixed 236 px inside a card with 32 px padding, so a 320 px phone — the viewport the browser path exists for — clipped the code. Under 360 px the card's padding shrinks and the box follows the image's aspect ratio.

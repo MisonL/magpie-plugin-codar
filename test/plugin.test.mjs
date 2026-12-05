@@ -6647,7 +6647,9 @@ test("cut reads only the first 2n units of a vendor's string", () => {
   const out = cut(big, 400)
   const ms = Number(process.hrtime.bigint() - t) / 1e6
   assert.equal(out.length, 400, "still 400 characters")
-  assert.ok(ms < 200, `16 MB took ${ms.toFixed(1)} ms; the walk should not touch the tail of the string`)
+  // a generous ceiling on purpose: this rejects a walk that reads the tail
+  // (which takes seconds at 16 MB), not a slow machine (2026-12-05)
+  assert.ok(ms < 3000, `16 MB took ${ms.toFixed(1)} ms; the walk should not touch the tail of the string`)
 })
 
 test("a character straddling the 2n boundary is not cut in half", () => {

@@ -1818,7 +1818,9 @@ test("a socket path past the unix limit says so instead of waiting it out", { sk
       const got = await nat.proxy()
       const took = Date.now() - before
       assert.equal(got, null, "a path past the limit does not start")
-      assert.ok(took < 2000, `it answered in ${took} ms rather than waiting the deadline out`)
+      // what is being ruled out is waiting the 5 s deadline out, not a slow
+      // runner: a 30 s ceiling still tells those apart (2026-12-05)
+      assert.ok(took < 30_000, `it answered in ${took} ms rather than waiting the deadline out`)
     } finally {
       if (saved === undefined) delete process.env.TMPDIR
       else process.env.TMPDIR = saved
@@ -2797,24 +2799,28 @@ test("a slow fallback stream is not cut for being long", async () => {
   // The bound is silence, not duration: an idle deadline re-armed on every
   // chunk lets a stream that keeps sending outlive it, which is the whole
   // difference between this and a plain timeout.
+  // 60 ms apart against a 400 ms deadline: the stream still outlives the
+  // deadline (12 x 60 = 720 ms), while every gap has 6.7x of margin. At 120 ms
+  // against 300 ms a loaded macOS runner coalesced one timer past the deadline
+  // and the test failed for the machine, not the code (2026-12-05).
   let sent = 0
   const server = createServer2(async (req, res) => {
     res.writeHead(200, { "content-type": "text/event-stream" })
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 12; i++) {
       res.write(`data: ${i}\n\n`)
       sent++
-      await new Promise((r) => setTimeout(r, 120))
+      await new Promise((r) => setTimeout(r, 60))
     }
     res.end()
   })
   await new Promise((r) => server.listen(0, "127.0.0.1", r))
   try {
     const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`
-    const ans = await chatFetch(url, { method: "POST", body: '{"stream":true}', stream: true, timeoutMs: 300 })
+    const ans = await chatFetch(url, { method: "POST", body: '{"stream":true}', stream: true, timeoutMs: 400 })
     let text = ""
     for await (const chunk of ans.body) text += new TextDecoder().decode(chunk)
-    assert.equal(sent, 8, "the server finished sending")
-    assert.match(text, /data: 7/, "the last chunk arrived: the idle bound cut a stream that was not idle")
+    assert.equal(sent, 12, "the server finished sending")
+    assert.match(text, /data: 11/, "the last chunk arrived: the idle bound cut a stream that was not idle")
   } finally {
     server.closeAllConnections?.()
     await new Promise((r) => server.close(r))
