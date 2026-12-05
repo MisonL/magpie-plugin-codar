@@ -108,7 +108,15 @@ const gatedChat = async (res) => {
   try {
     text = await res.text()
   } catch {
-    return res
+    // the body was already being read (or refused as too large by the native
+    // transport), so handing the original response back would hand the host a
+    // locked stream it cannot read at all. A short answer with the vendor's
+    // status is more use than a body nobody can open (2026-12-05 review).
+    return new Response(JSON.stringify({ message: `厂商以 ${res.status} 拒绝，应答无法读取` }), {
+      status: res.status,
+      statusText: res.statusText,
+      headers: { "content-type": "application/json" },
+    })
   }
   if (!clientGated("", text.length > 64 * 1024 ? text.slice(0, 64 * 1024) : text)) {
     return new Response(text, { status: res.status, statusText: res.statusText, headers: res.headers })

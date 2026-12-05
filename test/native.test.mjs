@@ -1453,6 +1453,14 @@ test("a shared temp directory is not one a tcp token may travel in", async () =>
   }
   assert.equal(tempIsShared(env, "darwin", "/tmp"), false, "POSIX temp was read as shared")
   assert.equal(tempIsShared({ ...env, LOCALAPPDATA: "C:\\nowhere" }, "win32", shared), true, "a per-user tree that is not there was trusted")
+
+  // ProgramData and Public are the additional shared roots (2026-12-05 review):
+  // a service whose TEMP pointed at either kept its live tcp token there.
+  assert.equal(tempIsShared({ ...env, SystemRoot: "C:\\Windows" }, "win32", "C:\\ProgramData\\Temp"), true, "ProgramData is shared")
+  assert.equal(tempIsShared({ ...env, SystemRoot: "C:\\Windows" }, "win32", "C:\\Users\\Public\\Temp"), true, "Public is shared")
+  assert.equal(tempIsShared({ ...env, SystemRoot: "C:\\Windows" }, "win32", "C:\\Users\\alice\\AppData\\Local\\Temp"), false, "a per-user temp is not shared")
+  assert.equal(tempIsShared({ ...env, SystemRoot: "C:\\Windows" }, "win32", "C:\\Users\\Public\\Temp\\a\\nested"), true, "anything under a shared root is shared")
+
 })
 
 test("a ready without this start's nonce is not this start's", async () => {

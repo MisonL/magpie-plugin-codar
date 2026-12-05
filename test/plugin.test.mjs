@@ -10988,3 +10988,30 @@ test("a campaign whose business code says 0 is a refusal to the claim reader too
   assert.equal(freeModelOf({ code: 200, data: { code: 0, status: "available", activity_id: "a" } }), null, "a stated 0 is a refusal")
   assert.equal(freeModelOf({ code: 200, data: { code: 200, status: "available", activity_id: "a" } }).available, true, "and a healthy answer still reads")
 })
+
+test("a refusal whose body cannot be read still answers with the vendor's status", async () => {
+  // The chat transport reads a 403/429 body once to decide. If that read fails
+  // — a body over the native transport's cap is cancelled, not buffered — the
+  // original response used to be handed back with a locked stream, so the host
+  // could not read the refusal at all (2026-12-05 review).
+  const p = await CodarPlugin()
+  const opts = await p.auth.loader(async () => ({ type: "api", key: TOKEN }))
+  const answers = await withFetch(
+    {
+      "POST /v1/chat/unreadable": () =>
+        new Response(
+          new ReadableStream({
+            start(c) {
+              c.enqueue(new TextEncoder().encode("{"))
+              c.error(new Error("the stream was cancelled"))
+            },
+          }),
+          { status: 403, headers: { "content-type": "application/json" } },
+        ),
+    },
+    async () => opts.fetch("https://api.kuaipaper.com/v1/chat/unreadable", { method: "POST", body: "{}" }),
+  )
+  assert.equal(answers.status, 403, "the vendor's status is kept")
+  const said = await answers.json()
+  assert.match(said.message, /无法读取/, "and the answer says why there are no words in it")
+})
