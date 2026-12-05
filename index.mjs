@@ -172,6 +172,9 @@ const resetCatalogCache = () => {
   return true
 }
 testables.resetCatalogCache = resetCatalogCache
+// The cache's own key order is the LRU rule. Exposed only to the suite: no
+// hook reads it, and the host runs exported names as hooks (2026-12-05 review).
+Object.defineProperty(testables, "catalogCacheKeys", { get: () => [...catalogCache.keys()] })
 
 // claimFreeModelsOnce is claimFreeModel with that guard around it. The
 // campaign is named by the vendor's own answer, so the record is asked about
@@ -743,7 +746,7 @@ export async function CodarPlugin(input) {
         try {
           auth = await getAuth()
         } catch (e) {
-          return { outcome: "failed", message: scrub(whyOf(e), tokenOf(auth) || auth?.key) || "签到失败" }
+          return { outcome: "failed", message: scrub(whyOf(e), auth?.key) || "签到失败" }
         }
         const held = tokenOf(auth)
         const owner = held && !expired(held) ? usernameOf(held) : ""
@@ -804,6 +807,11 @@ export async function CodarPlugin(input) {
         if (!placed) shared.push({ signal: entry.ctl.signal })
         const run = plugin.auth.checkinBody(shared, auth).catch((e) => ({
           outcome: "failed",
+          // tokenOf, not `key`: a saved sign-in is usually type:"oauth", where
+          // the token is `access`. Defence in depth only — the path that
+          // reaches this catch needs a token with an account name, which means
+          // a JWT, which the shape rules cut with or without the key
+          // (2026-12-05 test review, measured).
           message: scrub(whyOf(e), tokenOf(auth) || auth?.key) || "签到失败",
         }))
         entry.promise = run
@@ -824,7 +832,7 @@ export async function CodarPlugin(input) {
         try {
           token = tokenOf(auth)
         } catch (e) {
-          return { outcome: "failed", message: scrub(whyOf(e), tokenOf(auth) || auth?.key) || "签到失败" }
+          return { outcome: "failed", message: scrub(whyOf(e), auth?.key) || "签到失败" }
         }
         if (!token)
           return {
@@ -1958,6 +1966,14 @@ export async function CodarPlugin(input) {
           // skipped that check entirely (2026-11-27 review). pasted tokens and
           // short keys are already cut from what reaches this point.
           const held = usernameOf(token) ? catalogCache.get(who) : null
+          if (held && Date.now() - held.at < CATALOG_TTL_MS) {
+            // a held read is still a use: move it to the end, the same way
+            // delete-before-set does on a refresh. Without this, LRU is only
+            // true for writes and the account on screen is still first out
+            // (2026-12-05 test review).
+            catalogCache.delete(who)
+            catalogCache.set(who, held)
+          }
           let list = held && Date.now() - held.at < CATALOG_TTL_MS ? held.list : null
           if (!list) {
             const body = await request(`${API}${CATALOG_PATH}`, { method: "GET", token, fetchImpl, ...(options?.signal ? { signal: options.signal } : {}) })

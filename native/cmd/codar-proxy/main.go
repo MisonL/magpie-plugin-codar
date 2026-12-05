@@ -618,7 +618,20 @@ func (f *forwarder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// writes Host as the name alone. Spelling the default port out here — as
 	// https://<host>:443 — put `:443` in the Host header on every request,
 	// which no official request carries. https already means 443.
-	target := "https://" + host + r.URL.EscapedPath()
+	// The path is joined onto the base, so it has to be one. The asterisk
+	// request-target (`GET *`, legal HTTP) parses to Path "*", and joining it
+	// dialled `https://api.kuaipaper.com*` — a name that is not the host just
+	// allow-listed, and one a resolver is free to answer differently
+	// (2026-12-05 review, reproduced against the shipped binary: the request
+	// reached a connection to a name outside officialHosts and surfaced as a
+	// 502). Nothing the plugin sends looks like this, so it is refused rather
+	// than repaired.
+	path := r.URL.EscapedPath()
+	if !strings.HasPrefix(path, "/") {
+		http.Error(w, "codar-proxy: bad request target", http.StatusBadRequest)
+		return
+	}
+	target := "https://" + host + path
 	if r.URL.RawQuery != "" {
 		target += "?" + r.URL.RawQuery
 	}

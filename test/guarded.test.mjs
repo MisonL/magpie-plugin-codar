@@ -418,3 +418,23 @@ test("the runtime's own fetch is handed a manual-redirect Request", async () => 
   assert.equal(seen[0].authorization, "Bearer SYNTH", "the request kept its credential")
   assert.equal(seen[0].url, `${vendor}/v1/chat/completions`)
 })
+
+test("a request that cannot be taken rejects rather than throwing in the caller's hand", async () => {
+  // guardedFetch promises a rejected promise, not a synchronous throw: every
+  // caller awaits it as it awaits fetch, and a throw out of a non-async call
+  // escapes the rejections a caller handles. take() itself can throw when the
+  // init is not something the runtime can build — an invalid header value
+  // throws on both Node and Bun (an already-used Request body throws on Node
+  // only), so this is the portable case. Deleting the guard left all 22 other
+  // tests green (2026-12-05 test review).
+  const { guardedFetch } = await import("../lib/guarded.mjs")
+  let outcome
+  try {
+    outcome = guardedFetch("https://api.kuaipaper.com/v1/x", { headers: { "x-bad": "a\nb" } })
+  } catch (e) {
+    outcome = { thrown: e }
+  }
+  assert.equal(outcome?.thrown, undefined, "the call did not throw synchronously")
+  assert.ok(outcome && typeof outcome.then === "function", "and it returned a promise")
+  await assert.rejects(outcome, "the promise rejects with the runtime's error")
+})

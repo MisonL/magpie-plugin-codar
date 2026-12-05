@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"bufio"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -1164,5 +1167,133 @@ func TestProviderTransportRefusesAHandshakeBelowTLS12(t *testing.T) {
 	}
 	if !strings.Contains(strings.ToLower(err.Error()), "version") && !strings.Contains(strings.ToLower(err.Error()), "tls") {
 		t.Fatalf("the handshake failed for a reason other than the floor: %v", err)
+	}
+}
+
+// TestTheHostCheckedIsTheHostDialled pins the join the forwarder builds. The
+// allow-list is a string test; the target used to be string concatenation, so
+// an asterisk request-target (`GET *`, legal HTTP, parsed to Path "*") became
+// `https://api.kuaipaper.com*` — a name outside officialHosts that a resolver
+// may answer differently. Reproduced against the shipped binary before this
+// test existed (2026-12-05 review).
+func TestTheHostCheckedIsTheHostDialled(t *testing.T) {
+	var dialled atomic.Value
+	f := &forwarder{}
+	client := f.clientFor("api.kuaipaper.com")
+	tr := client.Transport.(*http.Transport)
+	tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dialled.Store(addr)
+		return nil, errors.New("the test stops before any socket exists")
+	}
+	front := httptest.NewServer(f)
+	defer front.Close()
+
+	// the asterisk form cannot go through http.Client (a client request needs
+	// an absolute URL), so it is written to the socket the way a peer would
+	conn, err := net.Dial("tcp", strings.TrimPrefix(front.URL, "http://"))
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	if _, err := fmt.Fprintf(conn, "GET * HTTP/1.1\r\nHost: api.kuaipaper.com\r\nConnection: close\r\n\r\n"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read answer: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("an asterisk target was forwarded (%d), not refused", resp.StatusCode)
+	}
+	if got, _ := dialled.Load().(string); got != "" {
+		t.Fatalf("a dialect happened for a target that was refused: %q", got)
+	}
+}
+
+// TestTheReadyCarriesTheParentsNonce pins the handshake both sides rely on:
+// the child echoes CODAR_PROXY_NONCE, and says nothing when there is none. A
+// deleted echo passes every other test — the parent then reads every real
+// start as a planted one, waits out the deadline and silently drops to plain
+// fetch (2026-12-05 review).
+func TestTheReadyCarriesTheParentsNonce(t *testing.T) {
+	t.Setenv("CODAR_PROXY_NONCE", "0123456789abcdef")
+	got := readyInfo("unix", "/tmp/x/proxy.sock", 4242, "")
+	if got["nonce"] != "0123456789abcdef" {
+		t.Fatalf("the parent's nonce was not echoed: %v", got)
+	}
+	if got["transport"] != "unix" || got["address"] != "/tmp/x/proxy.sock" || got["pid"] != "4242" {
+		t.Fatalf("the rest of the ready moved: %v", got)
+	}
+
+	os.Unsetenv("CODAR_PROXY_NONCE")
+	if _, there := readyInfo("unix", "/tmp/x/proxy.sock", 4242, "")["nonce"]; there {
+		t.Fatal("a hand-run proxy claimed a nonce it was never given")
+	}
+}
+
+// TestOnlyThePluginsOwnVerbsAreForwarded pins the method allow-list: anything
+// else would be forwarded with the user's Authorization attached (2026-11-29
+// review), and nothing tested it.
+func TestOnlyThePluginsOwnVerbsAreForwarded(t *testing.T) {
+	var dialled atomic.Bool
+	f := &forwarder{}
+	client := f.clientFor("api.kuaipaper.com")
+	tr := client.Transport.(*http.Transport)
+	tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dialled.Store(true)
+		return nil, errors.New("no socket in this test")
+	}
+	front := httptest.NewServer(f)
+	defer front.Close()
+
+	for _, method := range []string{"GET", "HEAD", "POST"} {
+		req, err := http.NewRequest(method, front.URL+"/v1/x", nil)
+		if err != nil {
+			t.Fatalf("build %s: %v", method, err)
+		}
+		req.Host = "api.kuaipaper.com"
+		resp, err := front.Client().Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusMethodNotAllowed {
+			t.Fatalf("%s was refused; it is one of the plugin's own verbs", method)
+		}
+	}
+
+	for _, method := range []string{"DELETE", "PUT", "PATCH", "OPTIONS", "TRACE"} {
+		req, err := http.NewRequest(method, front.URL+"/v1/x", nil)
+		if err != nil {
+			t.Fatalf("build %s: %v", method, err)
+		}
+		req.Host = "api.kuaipaper.com"
+		resp, err := front.Client().Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusMethodNotAllowed {
+			t.Fatalf("%s was not refused (%d): the proxy is a general client for whoever reaches its socket", method, resp.StatusCode)
+		}
+	}
+	// the allowed verbs above dialled on purpose; what matters is that no
+	// refused one did
+	dialled.Store(false)
+	for _, method := range []string{"DELETE", "PUT"} {
+		req, err := http.NewRequest(method, front.URL+"/v1/x", nil)
+		if err != nil {
+			t.Fatalf("build %s: %v", method, err)
+		}
+		req.Host = "api.kuaipaper.com"
+		resp, err := front.Client().Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+		resp.Body.Close()
+		if dialled.Load() {
+			t.Fatalf("%s reached the transport before it was refused", method)
+		}
 	}
 }

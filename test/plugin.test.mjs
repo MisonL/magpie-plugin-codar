@@ -466,6 +466,10 @@ test("a refusal the page shows has what the page knows cut out of it", async () 
   // number it just sent or the code it just took, so a vendor sentence
   // quoting either back was shown as written (2026-11-27 review). The caller
   // that started the page knows those values, and hands the page a cleaner.
+  // Note: index.mjs's sendCode already cuts the phone from the vendor's
+  // sentence, so emptying clean's `known` array is not person-visible today —
+  // the 2026-12-05 mutation probe that reported this as P1 was about defence
+  // in depth, not a reachable leak.
   const { startSignIn } = await import("../lib/signinpage.mjs")
   const seen = []
   const page = await startSignIn({
@@ -7693,6 +7697,11 @@ test("the gate fails a release run without builds, and skips the check otherwise
     for (const f of ["package.json", "CHANGELOG.md", "README.md", "LICENSE", "index.mjs"]) cpSync(join(here, f), join(tree, f))
     for (const d of ["lib", "scripts", "native", "test"]) cpSync(join(here, d), join(tree, d), { recursive: true })
     rmSync(join(tree, "native", "bin"), { recursive: true, force: true })
+    // and the staged platform packages, which a developer who has run
+    // `native:pack` has: copying native/ took them along, and the gate then
+    // found packages to install instead of the "no builds in this tree" this
+    // test is about (2026-12-05 test review)
+    rmSync(join(tree, "native", "packages"), { recursive: true, force: true })
     // This test runs inside a tarball's own suite too: the nested gate must not
     // be told that is a packed run, or its install check would be skipped.
     const { CODAR_TARBALL_GATE: _packed, ...env } = process.env
@@ -11014,4 +11023,36 @@ test("a refusal whose body cannot be read still answers with the vendor's status
   assert.equal(answers.status, 403, "the vendor's status is kept")
   const said = await answers.json()
   assert.match(said.message, /无法读取/, "and the answer says why there are no words in it")
+})
+
+test("the catalog cache evicts the least recently used credential, not the oldest insert", async () => {
+  // The comment on catalogCache promises LRU. Map.set on a key that is already
+  // there keeps its insertion position, so a refresh for the account on screen
+  // still evicted first once the map filled — and deleting the delete-before-
+  // set line left all 468 tests green (2026-12-05 test review).
+  const p = await CodarPlugin()
+  testables.resetCatalogCache?.()
+  const given = { id: "codar", models: {} }
+  const token = (n) => mkToken({ username: `user_${n}`, exp: 9999999999 })
+  await withFetch(
+    {
+      "/v1/codar/models": () =>
+        new Response(JSON.stringify({ catalog: { data: [{ id: "new-model", display_name: "New", protocol: { type: "openai_chat_completions" } }] } }), { status: 200, headers: { "Content-Type": "application/json" } }),
+    },
+    async () => {
+      for (let i = 0; i < 16; i += 1) await p.provider.models(given, { auth: { type: "api", key: token(i) } })
+      const keys = () => testables.catalogCacheKeys
+      assert.equal(keys().length, 16, "the map is full")
+      assert.match(keys()[0], /user_0\u0000/, "user_0 is the oldest insert")
+      // a held read does not hit the vendor, but it must move the key to the
+      // end; otherwise the next insert throws user_0 away, the account just
+      // read
+      await p.provider.models(given, { auth: { type: "api", key: token(0) } })
+      assert.match(keys().at(-1), /user_0\u0000/, "the touched key became the newest")
+      await p.provider.models(given, { auth: { type: "api", key: token(16) } })
+      assert.equal(keys().length, 16, "still bounded")
+      assert.ok(!keys().some((k) => k.includes("user_1\u0000")), "user_1 was evicted, not the just-touched user_0")
+      assert.ok(keys().some((k) => k.includes("user_0\u0000")), "user_0 was still held")
+    },
+  )
 })

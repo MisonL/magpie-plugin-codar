@@ -1756,10 +1756,10 @@ test("the temp root is per user on Windows, and the loopback spellings are this 
     ["0.0.0.0:8080", false],
     ["127.0.0.1", false],
   ]) {
-    assert.equal(readyAddressOk({ address: said }, "\\.\\pipe\\x", "win32"), want, `${said} was read as ${!want}`)
+    assert.equal(readyAddressOk({ transport: "tcp", address: said }, "\\.\\pipe\\x", "win32"), want, `${said} was read as ${!want}`)
   }
-  assert.equal(readyAddressOk({ address: "/tmp/a" }, "/tmp/a", "darwin"), true, "POSIX still compares the exact path")
-  assert.equal(readyAddressOk({ address: "/tmp/b" }, "/tmp/a", "darwin"), false, "and another path is not this start's")
+  assert.equal(readyAddressOk({ transport: "unix", address: "/tmp/a" }, "/tmp/a", "darwin"), true, "POSIX still compares the exact path")
+  assert.equal(readyAddressOk({ transport: "unix", address: "/tmp/b" }, "/tmp/a", "darwin"), false, "and another path is not this start's")
 })
 
 test("a ready that is a link, a directory or oversized is no ready at all", { skip: process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1" }, async () => {
@@ -2346,12 +2346,18 @@ test("the ready a start reads must name this start's own socket", { ...NO_UNIX, 
   const dir = mkdtempSync(join(tmpdir(), "codar-ready-"))
   const wanted = join(dir, "proxy.sock")
   try {
-    assert.equal(readyAddressOk({ address: wanted }, wanted), true, "the socket this start asked for was refused")
-    assert.equal(readyAddressOk({ address: join(dir, "another.sock") }, wanted), false, "a socket this start did not ask for was accepted")
-    assert.equal(readyAddressOk({ address: join(tmpdir(), "elsewhere.sock") }, wanted), false, "a socket outside the private directory was accepted")
-    assert.equal(readyAddressOk({ address: "" }, wanted), false, "an empty address was accepted")
+    const unix = (address) => ({ transport: "unix", address })
+    assert.equal(readyAddressOk(unix(wanted), wanted), true, "the socket this start asked for was refused")
+    assert.equal(readyAddressOk(unix(join(dir, "another.sock")), wanted), false, "a socket this start did not ask for was accepted")
+    assert.equal(readyAddressOk(unix(join(tmpdir(), "elsewhere.sock")), wanted), false, "a socket outside the private directory was accepted")
+    assert.equal(readyAddressOk(unix(""), wanted), false, "an empty address was accepted")
     assert.equal(readyAddressOk({}, wanted), false, "a ready with no address was accepted")
-    assert.equal(readyAddressOk({ address: 42 }, wanted), false, "a non-string address was accepted")
+    assert.equal(readyAddressOk(unix(42), wanted), false, "a non-string address was accepted")
+    // the transport is part of the identity: a ready claiming tcp on POSIX
+    // reached connect(NaN, path) and threw out of the request instead of
+    // falling back (2026-12-05 review)
+    assert.equal(readyAddressOk({ transport: "tcp", address: wanted }, wanted), false, "a tcp ready was accepted on a unix platform")
+    assert.equal(readyAddressOk({ address: wanted }, wanted), false, "a ready with no transport was accepted")
     // a link is not read, whatever it names: the sweep's own opening rule
     const real = join(dir, "real.json")
     writeFileSync(real, JSON.stringify({ address: join(dir, "proxy.sock") }))
@@ -2753,7 +2759,24 @@ test("a fallback answer that stalls after its head still ends", async () => {
   }
   try {
     const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`
-    const ans = await chatFetch(url, { method: "POST", body: '{"stream":true}', stream: true, timeoutMs: 300 })
+    // The deadline also has to release the caller's abort listener. Deleting
+    // stop() from the timer left `settled` false and the relay attached to
+    // this signal for its whole life, one per timed-out request — a leak a
+    // body-only assertion cannot see (2026-12-05 test review, measured: 0
+    // listeners on the fixed code, 1 in the mutant).
+    const ctl = new AbortController()
+    let listeners = 0
+    const original = ctl.signal.addEventListener.bind(ctl.signal)
+    ctl.signal.addEventListener = (...args) => {
+      if (args[0] === "abort") listeners++
+      return original(...args)
+    }
+    const originalOff = ctl.signal.removeEventListener.bind(ctl.signal)
+    ctl.signal.removeEventListener = (...args) => {
+      if (args[0] === "abort") listeners--
+      return originalOff(...args)
+    }
+    const ans = await chatFetch(url, { method: "POST", body: '{"stream":true}', stream: true, timeoutMs: 300, signal: ctl.signal })
     const reader = ans.body.getReader()
     await reader.read()
     const rest = (async () => {
@@ -2764,6 +2787,7 @@ test("a fallback answer that stalls after its head still ends", async () => {
     })().then(() => "done", (e) => `threw:${e?.code ?? e?.name}`)
     const settled = await Promise.race([rest, new Promise((r) => setTimeout(() => r("hung"), 3000))])
     assert.equal(settled, "threw:no_answer", `the stalled body ended as ${settled}, not on its deadline`)
+    assert.equal(listeners, 0, "the deadline released the caller's abort listener")
   } finally {
     await done()
   }

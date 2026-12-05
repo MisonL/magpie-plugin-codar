@@ -749,3 +749,32 @@ test("the end screens take the focus, and the tabs answer the arrow keys", async
   assert.match(html, /ArrowRight|ArrowLeft/, "the tabs answer the arrow keys")
   assert.match(html, /tabindex="-1"/, "a roving tabindex keeps one tab in the tab order")
 })
+
+test("a poll that dies after the page finished cannot write over 登录成功", async () => {
+  // Host-contract review 2026-12-05: say() had a `finished` guard, fail() did
+  // not. The host closes the page in `finally` once a sign-in finishes; a QR
+  // long-poll still in flight then rejected, lost() called fail(), and the
+  // screen the person had just seen as 登录成功 flipped to 登录失败 with
+  // 「登录页面已失效，请重新发起登录」 — while the host had saved the token.
+  // Reproduced in headless Chrome. The browser case runs above when Chrome is
+  // present; this one pins the guard in the page's own script on every runner.
+  const html = await pageScript()
+  const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? ""
+  assert.match(script, /const fail = \(m\) => \{\s*\n\s*\/\/[\s\S]*?\n\s*if \(finished\) return/, "fail() refuses to write over a finished screen")
+  // and there is still exactly one guard: the screen ends once, from done()
+  assert.equal((script.match(/const end = \(id\)/g) ?? []).length, 1, "one last screen")
+})
+
+test("a failed redraw is held as a failure, with the refresh button usable", async () => {
+  // Host-contract review 2026-12-05, reproduced in headless Chrome: with the
+  // SMS tab open, a QR scene retired and the automatic redraw failing left
+  // 「二维码已过期，正在刷新…」 and a dimmed code on the QR tab, with no
+  // clickable way to redraw. The draw failure is that side's last word and
+  // parks as a "fail" kind, which leaves the refresh button enabled.
+  const html = await pageScript()
+  const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? ""
+  assert.match(script, /guarded\("scan", "二维码获取失败：" \+ e\.message, "err", "二维码获取失败，点击重试", "fail"\)/, "the draw failure is terminal for the QR side")
+  // the stylesheet is in the same HTML, outside the script
+  assert.match(html, /@media \(max-width: 360px\)/, "a phone-sized viewport has its own QR sizing")
+  assert.match(html, /\.qr img \{ width: 100%; height: auto; aspect-ratio: 1 \}/, "the code shrinks to fit instead of clipping")
+})
