@@ -589,7 +589,36 @@ func pidNamespaceID() string {
 	return name
 }
 
+// proxyErrorText is the sentence a failed forward hands the plugin. A *url.Error
+// opens with the whole address — scheme, host, path and query — and that
+// sentence travels into the card, where the plugin's own query has no business
+// (2026-12-05 review). The inner error says the same thing without it.
+func proxyErrorText(err error) string {
+	var uerr *url.Error
+	if errors.As(err, &uerr) && uerr.Err != nil {
+		return uerr.Err.Error()
+	}
+	return err.Error()
+}
+
+// maxInFlight bounds the handlers running at once. The transport's own
+// MaxConnsPerHost caps what leaves this process; nothing capped what arrives,
+// and in unix mode the socket carries no token — so one local process that
+// never reads its answer could hold a handler and an upstream slot until the
+// deadline, and the plugin's own requests would queue behind it
+// (2026-12-05 review). Over the bound the proxy refuses rather than queues.
+const maxInFlight = 32
+
+var inFlight = make(chan struct{}, maxInFlight)
+
 func (f *forwarder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	select {
+	case inFlight <- struct{}{}:
+		defer func() { <-inFlight }()
+	default:
+		http.Error(w, "codar-proxy: too many requests in flight", http.StatusServiceUnavailable)
+		return
+	}
 	// Constant time: the token is the only thing between another local process
 	// and the vendor's API on a shared machine, and a byte-by-byte comparison
 	// would say how much of a guess was right.
@@ -703,7 +732,7 @@ func (f *forwarder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "codar-proxy: the vendor's redirect was refused", http.StatusBadGateway)
 			return
 		}
-		http.Error(w, "codar-proxy: "+err.Error(), http.StatusBadGateway)
+		http.Error(w, "codar-proxy: "+proxyErrorText(err), http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()

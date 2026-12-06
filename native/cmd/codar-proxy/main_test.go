@@ -1297,3 +1297,69 @@ func TestOnlyThePluginsOwnVerbsAreForwarded(t *testing.T) {
 		}
 	}
 }
+
+// TestAFailedForwardKeepsTheAddressOutOfItsSentence pins the 502 text through
+// the handler, not just the helper: a *url.Error opens with the whole URL,
+// query included, and that sentence travels into the card (2026-12-05 review).
+func TestAFailedForwardKeepsTheAddressOutOfItsSentence(t *testing.T) {
+	secret := "SECRET-QUERY-VALUE"
+	f := &forwarder{}
+	client := f.clientFor("api.kuaipaper.com")
+	tr := client.Transport.(*http.Transport)
+	tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return nil, errors.New("EOF")
+	}
+	front := httptest.NewServer(f)
+	defer front.Close()
+
+	req, err := http.NewRequest("GET", front.URL+"/v1/x?key="+secret, nil)
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	req.Host = "api.kuaipaper.com"
+	resp, err := front.Client().Do(req)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	said := string(body)
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("a failed forward answered %d, not 502", resp.StatusCode)
+	}
+	if strings.Contains(said, secret) {
+		t.Fatalf("the address reached the sentence: %q", said)
+	}
+	if !strings.Contains(said, "EOF") {
+		t.Fatalf("the reason was lost: %q", said)
+	}
+}
+
+// TestFanInIsBounded pins the inbound bound: the socket carries no token in
+// unix mode, so without it one local process could hold every handler and the
+// plugin's own requests would queue behind it.
+func TestFanInIsBounded(t *testing.T) {
+	for i := 0; i < maxInFlight; i++ {
+		inFlight <- struct{}{}
+	}
+	defer func() {
+		for i := 0; i < maxInFlight; i++ {
+			<-inFlight
+		}
+	}()
+	front := httptest.NewServer(&forwarder{})
+	defer front.Close()
+	req, err := http.NewRequest("GET", front.URL+"/v1/x", nil)
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	req.Host = "api.kuaipaper.com"
+	resp, err := front.Client().Do(req)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("a full proxy answered %d, not 503", resp.StatusCode)
+	}
+}

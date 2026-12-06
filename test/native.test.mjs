@@ -1718,6 +1718,11 @@ test("a build record says which platform and toolchain it was made for", async (
   assert.match(artifactProblems(record({ GOOS: "darwin", GOARCH: "amd64" }), t).join(" "), /built for amd64, not arm64/)
   assert.match(artifactProblems(record({ GOOS: "darwin", GOARCH: "arm64", go: "go1.27.1" }), t).join(" "), /built by go1.27.1, not go1.24.3/)
   assert.match(artifactProblems(record({ GOOS: "darwin", GOARCH: "arm64", DefaultGODEBUG: "tlssecpmlkem=0" }), t).join(" "), /DefaultGODEBUG/)
+  // a cgo build links the machine's libc and is not the static proxy the
+  // packages ship; an ambient CGO_ENABLED=1 build passed every gate before
+  // (2026-12-05 review)
+  assert.match(artifactProblems(record({ GOOS: "darwin", GOARCH: "arm64", CGO_ENABLED: "1" }), t).join(" "), /CGO_ENABLED=1/)
+  assert.deepEqual(artifactProblems(record({ GOOS: "darwin", GOARCH: "arm64", CGO_ENABLED: "0" }), t), [], "the static build was refused")
 })
 
 test("the temp root is per user on Windows, and the loopback spellings are this start's", { skip: process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1" }, async () => {
@@ -2889,5 +2894,55 @@ test("a fallback answer past its cap is refused, not read to the end", async () 
   } finally {
     server.closeAllConnections?.()
     await new Promise((r) => server.close(r))
+  }
+})
+
+test("a start that failed says the proxy's own reason", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: 60_000 }, async () => {
+  // The proxy's stderr used to be discarded, so a listen failure, an
+  // unwritable ready and a bad address all collapsed into "the proxy did not
+  // start" — the one sentence a bug report quotes, with the reason missing
+  // (2026-12-05 review).
+  const complaint = "listen unix /tmp/x/proxy.sock: bind: address already in use"
+  await withProxyEnv(`#!/usr/bin/env node\nconsole.error(${JSON.stringify(complaint)})\nprocess.exit(1)\n`, async () => {
+    const got = await proxyFetch("https://api.claw.speedai.com/v1/codar/models").catch((e) => e)
+    assert.equal(got?.name, "NativeUnavailable", `a broken start answered: ${got}`)
+    assert.match(got.message, /did not start/, `the refusal said: ${got.message}`)
+    assert.match(got.message, /address already in use/, `the proxy's own words were dropped: ${got.message}`)
+  })
+})
+
+test("which transport carried a request is answered per request, not per last writer", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: 60_000 }, async () => {
+  // chatFetch.said is one slot: with two chats in flight it names whichever
+  // finished last, and the request a person asks about is usually the one that
+  // failed. transportOf answers per Response (2026-12-05 review).
+  const dir = mkdtempSync(join(tmpdir(), "codar-native-said-"))
+  const bin = join(dir, "fake-proxy.mjs")
+  writeFileSync(bin, fakeProxy)
+  chmodSync(bin, 0o755)
+  const saved = { bin: process.env.CODAR_PROXY_BIN, log: process.env.FAKE_PROXY_LOG }
+  const savedFetch = globalThis.fetch
+  process.env.CODAR_PROXY_BIN = bin
+  process.env.FAKE_PROXY_LOG = join(dir, "starts.log")
+  globalThis.fetch = async () => new Response("from fetch", { status: 200 })
+  try {
+    const url = "https://api.claw.speedai.com/v1/chat/completions"
+    const form = new FormData()
+    form.set("prompt", "hello")
+    const fellBack = await chatFetch(url, { method: "POST", body: form })
+    assert.equal(await fellBack.text(), "from fetch")
+    assert.match(chatFetch.transportOf(fellBack), /^fetch/, "the fallback did not name itself")
+    // a later proxied request must not rewrite the earlier answer
+    const proxied = await chatFetch(url, { method: "POST", body: "{}" })
+    assert.equal(chatFetch.transportOf(proxied), "proxy", "the proxy did not name itself")
+    assert.match(chatFetch.transportOf(fellBack), /^fetch/, "a later request rewrote an earlier one's answer")
+    await proxied.body?.cancel?.()
+  } finally {
+    if (saved.bin === undefined) delete process.env.CODAR_PROXY_BIN
+    else process.env.CODAR_PROXY_BIN = saved.bin
+    if (saved.log === undefined) delete process.env.FAKE_PROXY_LOG
+    else process.env.FAKE_PROXY_LOG = saved.log
+    globalThis.fetch = savedFetch
+    await closeProxy()
+    rmSync(dir, { recursive: true, force: true })
   }
 })

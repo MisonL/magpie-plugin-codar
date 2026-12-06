@@ -324,6 +324,12 @@ export const buildInfoOf = (file, run = spawnSync) => {
     godebug: field("DefaultGODEBUG"),
     // `go version -m` writes this line only when it is not the default v1
     goamd64: field("GOAMD64"),
+    // A cgo build links against the machine's libc: the bytes are not the
+    // static proxy the packages ship, and the sidecar's own build is
+    // CGO_ENABLED=0 (main.go says so). It is recorded here for the check
+    // below; an ambient `CGO_ENABLED=1` build used to pass every gate
+    // (2026-12-05 review).
+    cgo: field("CGO_ENABLED"),
     toolchain: lines[0]?.trim() ?? "",
   }
 }
@@ -349,6 +355,9 @@ export const artifactProblems = (got, t) => {
   // (2026-11-28 review). Absent means the default.
   if (t.arch === "amd64" && got.goamd64 && got.goamd64 !== "v1") {
     problems.push(`built for GOAMD64=${got.goamd64}, not the v1 baseline the packages claim`)
+  }
+  if (got.cgo !== "" && got.cgo !== "0") {
+    problems.push(`built with CGO_ENABLED=${got.cgo}: a cgo build is not the static proxy the packages ship`)
   }
   if ((got.godebug ?? "") !== (t.godebug ?? "")) {
     problems.push(`DefaultGODEBUG=${got.godebug || "(none)"}, want ${t.godebug || "(none)"}`)

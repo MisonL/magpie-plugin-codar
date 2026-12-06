@@ -39,6 +39,28 @@ Worth knowing before you decide whether something is a finding:
   request over a private socket (unix socket, or loopback TCP with a per-run
   header token on Windows) in a directory only the user can read.
 
+## The line between you and another user on the same machine
+
+The plugin defends against **other users** and against **programs that are not
+you**. Against another process running as you it does not, and cannot: that
+process can read your `plugin-auth.json`, your shell history and this plugin's
+files, so it already has what the defences protect.
+
+Two consequences worth stating, because they look like findings and are not:
+
+- The Go proxy's ready file carries a nonce that proves the answer came from
+  the child this plugin spawned. The nonce travels to the child in its
+  environment, which another process running as you can read (`ps eww`, or
+  `/proc/<pid>/environ` where the kernel allows it). That same process could
+  read the token itself, so the nonce is not the boundary that decides.
+- In unix-socket mode the proxy takes no request token: the socket is `0600` in
+  a `0700` directory, which is a boundary between users, not within one.
+
+A report that needs a same-user attacker to be useful is a hardening
+suggestion, not a vulnerability. The exception is a same-user step that leads
+somewhere the user's own files do not — say, code execution, or a write outside
+this plugin's directory. That is a finding.
+
 ## What is not a finding
 
 - The vendor refusing a login credential at the chat gateway with `403

@@ -3430,7 +3430,12 @@ test("the timeouts each request is given are the ones the budget says", async ()
   const given = []
   Date.now = () => now
   globalThis.setTimeout = (fn, ms, ...a) => {
-    given.push(ms)
+    // Only the timers this code sets. Another test's sockets can still be
+    // draining when this one starts, and their own timer landed in `given`
+    // first under a random test order — the assertion then read a stranger's
+    // number (2026-12-05 test review). The stack says whose timer it is.
+    const at = new Error().stack || ""
+    if (/lib\/internal\.mjs|\/index\.mjs/.test(at)) given.push(ms)
     return realSet(fn, 0, ...a)
   }
   const p = await CodarPlugin()
@@ -3521,7 +3526,10 @@ test("each of the usage hook's four reads is given the per-request cap", async (
   const given = []
   Date.now = () => now
   globalThis.setTimeout = (fn, ms, ...a) => {
-    given.push(ms)
+    // as in the check-in reading above: only this code's timers, never a
+    // socket another test left draining (2026-12-05 test review)
+    const at = new Error().stack || ""
+    if (/lib\/internal\.mjs|\/index\.mjs/.test(at)) given.push(ms)
     return realSet(fn, 0, ...a)
   }
   // a vendor that hangs until aborted. The clock stands still, so the four
