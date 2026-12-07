@@ -89,8 +89,15 @@ These are measured gaps, not open bugs. Do not "fix" them by guessing:
   expiry. What that measurement did establish: the early refusal is not a
   failure (the hook hands the same token back), and a real renewal did not
   happen, so nothing rotated. Single-flight still defends the consequence.
-- Whether the vendor invalidates an old QR scene when a new one is drawn. The
-  page drops an answer for a replaced scene either way.
+- The QR scene question is answered, 2026-12-07: the vendor does **not**
+  invalidate an old scene when a new one is drawn. Scene A still answered
+  `waiting` both immediately after scene B was drawn and three seconds later,
+  with B live at the same time. The page keeps dropping a replaced scene's
+  answer anyway — that guard is about showing the right code, not about the
+  vendor forgetting the old one. Same measurement, the sign-in path's read half
+  end to end: `POST /v1/wechat/login/qrcode` answered 200 with a 32-character
+  scene and a `qr_url` on `mp.weixin.qq.com` (WeChat's own image host, as the
+  page's own comment predicted), and the status poll answered `waiting`.
 - The write paths, as measured on 2026-12-07 with the real credential:
   - the daily check-in answered `今天已领，22 小时 7 分钟后可再领`, settled as
     `done` with the vendor's own retry time in 2.3 s — so the "already
