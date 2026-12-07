@@ -83,9 +83,18 @@ These are measured gaps, not open bugs. Do not "fix" them by guessing:
   consequence; the behaviour itself has not been measured.
 - Whether the vendor invalidates an old QR scene when a new one is drawn. The
   page drops an answer for a replaced scene either way.
-- The write paths — refresh, daily check-in, free-model claim, chat completion
-  — have never been driven end to end with the real credential. Their offline
-  shape is tested; the vendor's real answers to them are not.
+- The write paths, as measured on 2026-12-07 with the real credential:
+  - the daily check-in answered `今天已领，22 小时 7 分钟后可再领`, settled as
+    `done` with the vendor's own retry time in 2.3 s — so the "already
+    claimed" road is real, not inferred;
+  - a chat completion answered `403 {"detail":{"code":"account_restricted"}}`
+    ("API access is restricted"), a gate distinct from `client_not_supported`.
+    Both are the vendor's account policy; the plugin only translates them.
+  - still unmeasured: **refresh** (whether a renewed token retires the previous
+    one) and the **free-model claim** (no campaign was open). Their offline
+    shape is tested; the vendor's real answers to them are not. A check-in that
+    claims nothing does not reach the claim path, so the two answered above do
+    not cover them.
 
 ## Traps
 
