@@ -31,7 +31,7 @@
 
 import { CATALOG } from "./lib/catalog.mjs"
 import { guardedFetch } from "./lib/guarded.mjs"
-import { ACCOUNT, ACTIVITIES_PATH, ALREADY_CLAIMED, API, CATALOG_PATH, CHECKIN_BUDGET_MS, CLIENT_GATED, HOST_CHECKIN_DEADLINE_MS, HOST_USAGE_DEADLINE_MS, ID, MAGIC_KEYS, MAX_ACTIVITY_WINDOWS, MAX_ANSWER_BYTES, MAX_MODELS, MAX_SCRUB_CHARS, OPENAI, SIGN_PATH, SIGN_STATUS_PATH, TIMEOUT_MS, UA_SIDECAR, USAGE_BUDGET_MS, agentPointsOf, apiBase, appToken, balanceOf, baseURL, catalogOf, checkinWaitSecs, claimFreeModel, cleanText, chatFetchOf, clientGated, codeOf, wechatQrOf, wechatStatusOf, WECHAT_QR_PATH, WECHAT_STATUS_PATH, configPath, cut, cutKey, decodedCarriesKey, echoesIn, echoesKey, errorCodeOf, expired, expiresAt, foldedText, gateWithin, hidesSecret, restrictedWord, headerWaitOf, humanSecs, login, mergeModel, modelOf, modelsOf, noMagicKeys, numOf, payloadOf, pickOf, pointsOf, protocolOf, readAnswer, refusalWithin, refusedCode, refreshToken, request, restricted, restrictedWithin, runningActivities, safeTime, saidBy, saidNo, scrub, scrubLine, scrubShapes, splitAcross, splitFields, secsOf, shownPath, signMessage, signStateOf, signedOut, testables, tokenOf, unusableKey, unwrapped, usernameOf, whyOf } from "./lib/internal.mjs"
+import { ACCOUNT, ACTIVITIES_PATH, ALREADY_CLAIMED, API, CATALOG_PATH, CHECKIN_BUDGET_MS, ACCOUNT_RESTRICTED, CLIENT_GATED, HOST_CHECKIN_DEADLINE_MS, HOST_USAGE_DEADLINE_MS, ID, MAGIC_KEYS, MAX_ACTIVITY_WINDOWS, MAX_ANSWER_BYTES, MAX_MODELS, MAX_SCRUB_CHARS, OPENAI, SIGN_PATH, SIGN_STATUS_PATH, TIMEOUT_MS, UA_SIDECAR, USAGE_BUDGET_MS, agentPointsOf, apiBase, appToken, balanceOf, baseURL, catalogOf, checkinWaitSecs, claimFreeModel, cleanText, chatFetchOf, clientGated, codeOf, wechatQrOf, wechatStatusOf, WECHAT_QR_PATH, WECHAT_STATUS_PATH, configPath, cut, cutKey, decodedCarriesKey, echoesIn, echoesKey, errorCodeOf, expired, expiresAt, foldedText, gateWithin, hidesSecret, restrictedWord, headerWaitOf, humanSecs, login, mergeModel, modelOf, modelsOf, noMagicKeys, numOf, payloadOf, pickOf, pointsOf, protocolOf, readAnswer, refusalWithin, refusedCode, refreshToken, request, restricted, restrictedSaid, restrictedWithin, runningActivities, safeTime, saidBy, saidNo, scrub, scrubLine, scrubShapes, splitAcross, splitFields, secsOf, shownPath, signMessage, signStateOf, signedOut, testables, tokenOf, unusableKey, unwrapped, usernameOf, whyOf } from "./lib/internal.mjs"
 
 // signInResult is a token handed to the host in the shape whose expiry it
 // renews: a result that carries `refresh` is kept as an oauth sign-in
@@ -118,13 +118,25 @@ const gatedChat = async (res) => {
       headers: { "content-type": "application/json" },
     })
   }
-  if (!clientGated("", text.length > 64 * 1024 ? text.slice(0, 64 * 1024) : text)) {
+  const said = text.length > 64 * 1024 ? text.slice(0, 64 * 1024) : text
+  // The account restriction speaks first when an answer names both: its fix is
+  // the vendor's support, and it is the order both balance readers keep. A real
+  // chat request answered `403 {"detail":{"code":"account_restricted"}}` on
+  // 2026-12-06 and the host was handed the vendor's English sentence while the
+  // card said the same thing in Chinese (2026-12-06 review).
+  const restrictedHere = restrictedSaid(said)
+  if (!restrictedHere && !clientGated("", said)) {
     return new Response(text, { status: res.status, statusText: res.statusText, headers: res.headers })
   }
-  const body = JSON.stringify({
-    error: { message: CLIENT_GATED, type: "client_not_supported", code: "client_not_supported" },
-    message: CLIENT_GATED,
-  })
+  const body = restrictedHere
+    ? JSON.stringify({
+        error: { message: ACCOUNT_RESTRICTED, type: "account_restricted", code: "account_restricted" },
+        message: ACCOUNT_RESTRICTED,
+      })
+    : JSON.stringify({
+        error: { message: CLIENT_GATED, type: "client_not_supported", code: "client_not_supported" },
+        message: CLIENT_GATED,
+      })
   const headers = new Headers(res.headers)
   headers.set("content-type", "application/json")
   headers.delete("content-length")
@@ -1007,7 +1019,7 @@ export async function CodarPlugin(input) {
         const deepAnswer = (inner, fallback) => {
           const innerCode = codeOf(inner?.code)
           if (innerCode === 401 || innerCode === 403 || /^(?:invalid_token|token_expired|token_invalid|unauthorized)$/i.test(errorCodeOf(inner) ?? "")) return { outcome: "failed", message: "登录已过期，请重新登录" }
-          if (restrictedWord(errorCodeOf(inner))) return { outcome: "failed", message: "账号 API 访问受限（account_restricted），请联系科搭支持" }
+          if (restrictedWord(errorCodeOf(inner))) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
           if (clientGated(errorCodeOf(inner), inner?.message)) return { outcome: "failed", message: CLIENT_GATED }
           // the refusal's own words, not the outer layer's success sentence —
           // and when the deep node has none, a fallback that itself reads as
@@ -1164,10 +1176,10 @@ export async function CodarPlugin(input) {
           // the fix is completely different: the former means contacting the
           // vendor, only the latter means signing in again. Recognize the
           // vendor's account_restricted first, then the re-login case.
-          if (restricted(e)) return { outcome: "failed", message: "账号 API 访问受限（account_restricted），请联系科搭支持" }
+          if (restricted(e)) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
           // a word in the body, even beside the client gate's sentence: the
           // restriction is the account's answer, as the balance reads have it
-          if (restrictedWithin(e?.body)) return { outcome: "failed", message: "账号 API 访问受限（account_restricted），请联系科搭支持" }
+          if (restrictedWithin(e?.body)) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
           if (gatedError(e)) return { outcome: "failed", message: CLIENT_GATED }
           if (signedOut(e)) return { outcome: "failed", message: "登录已过期，请重新登录" }
           // HTTP 400 can also mean "already claimed today": request() throws
@@ -1235,7 +1247,7 @@ export async function CodarPlugin(input) {
             // failing, would otherwise settle the day and stop magpie asking.
             const claimFirst = successSaid && !alreadyFirst(words) && (bc === 200 || bc === 400)
             if (bc === 401 || bc === 403 || /^(?:invalid_token|token_expired|token_invalid|unauthorized)$/i.test(wordCode)) return { outcome: "failed", message: "登录已过期，请重新登录" }
-            if (restrictedWord(wordCode)) return { outcome: "failed", message: "账号 API 访问受限（account_restricted），请联系科搭支持" }
+            if (restrictedWord(wordCode)) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
             if (wordCode === "client_not_supported") return { outcome: "failed", message: CLIENT_GATED }
             // The 400-beside-a-wait pair: the vendor's "already claimed" in its
             // usual shape. A failure word still vetoes it (risk control and
@@ -1310,12 +1322,12 @@ export async function CodarPlugin(input) {
         // claim, this is the vendor saying the credential is not for this
         // client at all. The restriction's own word outranks it, as in the
         // balance reads.
-        if (restrictedWithin(r)) return { outcome: "failed", message: "账号 API 访问受限（account_restricted），请联系科搭支持" }
+        if (restrictedWithin(r)) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
         // the same word in the vendor's sentence, which is where a rewritten
         // body keeps it: `{code:401, message:"account_restricted"}` is a
         // refused account, and reading the 401 first sent the user to a
         // re-login that cannot fix it (2026-11-26 review)
-        if (restricted({ message: saidBy(r) })) return { outcome: "failed", message: "账号 API 访问受限（account_restricted），请联系科搭支持" }
+        if (restricted({ message: saidBy(r) })) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
         if (gateWithin(r)) return { outcome: "failed", message: CLIENT_GATED }
         // An expiry anywhere in the chain outranks everything below: a 401
         // beside a cached "already signed today" (wording or word code) is a
@@ -1420,17 +1432,17 @@ export async function CodarPlugin(input) {
         // an HTTP status — a gateway answers 403 today, and may one day put
         // this word beside 200. This is not expiry; re-login does not fix it
         // (the same decision as in the catch above).
-        if (restrictedWord(errorCodeOf(r))) return { outcome: "failed", message: "账号 API 访问受限（account_restricted），请联系科搭支持" }
+        if (restrictedWord(errorCodeOf(r))) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
         // …and when a gateway stripped the code but left the vendor's sentence
         // in a 2xx body, that sentence is still the restriction: read as a claim
         // the card says the day was claimed while chat is refused.
-        if (restricted({ message: words })) return { outcome: "failed", message: "账号 API 访问受限（account_restricted），请联系科搭支持" }
+        if (restricted({ message: words })) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
         // A business code in words is a refusal, as in the catch above: read
         // as "no code" it let the answer's success word settle the day.
         const wordCode = errorCodeOf(r)
         if (wordCode && wordCode !== "already_claimed") {
           if (/^(?:invalid_token|token_expired|token_invalid|unauthorized)$/i.test(wordCode) || code === 401 || code === 403) return { outcome: "failed", message: "登录已过期，请重新登录" }
-          if (restrictedWord(wordCode)) return { outcome: "failed", message: "账号 API 访问受限（account_restricted），请联系科搭支持" }
+          if (restrictedWord(wordCode)) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
           if (wordCode === "client_not_supported") return { outcome: "failed", message: CLIENT_GATED }
           return { outcome: "failed", message: saneCard(waitSaid) || "签到失败" }
         }
@@ -1471,7 +1483,7 @@ export async function CodarPlugin(input) {
         // same way as the flat one.
         if (wrappedRefused) {
           if (wrappedCode === 401 || wrappedCode === 403) return { outcome: "failed", message: "登录已过期，请重新登录" }
-          if (restrictedWord(errorCodeOf(wrapped))) return { outcome: "failed", message: "账号 API 访问受限（account_restricted），请联系科搭支持" }
+          if (restrictedWord(errorCodeOf(wrapped))) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
           if (clientGated(errorCodeOf(wrapped), saidBy(wrapped))) return { outcome: "failed", message: CLIENT_GATED }
           return { outcome: "failed", message: saneCard(waitSaid) || (Number.isFinite(wrappedCode) ? `签到失败（code ${wrappedCode}）` : "签到失败") }
         }
@@ -1579,7 +1591,7 @@ export async function CodarPlugin(input) {
         } catch (e) {
           // token is not read yet on this path (getAuth failed): the key the
           // auth callback did answer with, as the check-in's catch cuts by.
-          const why = restricted(e) ? "账号 API 访问受限（account_restricted），请联系科搭支持" : scrub(whyOf(e), token ?? auth?.key) || "用量查询失败"
+          const why = restricted(e) ? ACCOUNT_RESTRICTED : scrub(whyOf(e), token ?? auth?.key) || "用量查询失败"
           return { error: why, signIn: restricted(e) ? "" : signedOut(e) ? "expired" : "" }
         }
         if (!token)
@@ -1626,7 +1638,7 @@ export async function CodarPlugin(input) {
           // the first read worked; an expiry there is not (the token was just
           // accepted), so the agent figure is simply left unspecified.
           if (agentR.status === "rejected" && restricted(agentR.reason))
-            return { error: "账号 API 访问受限（account_restricted），请联系科搭支持", signIn: "" }
+            return { error: ACCOUNT_RESTRICTED, signIn: "" }
           if (agentR.status === "rejected" && gatedError(agentR.reason))
             return { error: CLIENT_GATED, signIn: "" }
         } else {
@@ -1637,7 +1649,7 @@ export async function CodarPlugin(input) {
           // sentence; do not turn it into a code. Account restriction (403
           // account_restricted) is not expiry and re-login does not fix it;
           // say it the way the vendor does.
-          if (restricted(e)) return { error: "账号 API 访问受限（account_restricted），请联系科搭支持", signIn: "" }
+          if (restricted(e)) return { error: ACCOUNT_RESTRICTED, signIn: "" }
           if (gatedError(e)) return { error: CLIENT_GATED, signIn: "" }
           if (signedOut(e)) return { error: "登录已过期，请重新登录", signIn: "expired" }
           // The general-points read failed: if the other balance endpoint
@@ -1651,7 +1663,7 @@ export async function CodarPlugin(input) {
           // Swallowed before, the card reported the first read's 500 while
           // the account was actually restricted or signed out.
           if (agentR.status === "rejected" && restricted(agentR.reason))
-            return { error: "账号 API 访问受限（account_restricted），请联系科搭支持", signIn: "" }
+            return { error: ACCOUNT_RESTRICTED, signIn: "" }
           if (agentR.status === "rejected" && gatedError(agentR.reason))
             return { error: CLIENT_GATED, signIn: "" }
           if (agentR.status === "rejected" && signedOut(agentR.reason))

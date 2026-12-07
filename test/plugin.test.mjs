@@ -3427,19 +3427,27 @@ test("the timeouts each request is given are the ones the budget says", async ()
   const realNow = Date.now
   const realSet = globalThis.setTimeout
   let now = realNow()
-  const given = []
   Date.now = () => now
+  // Timers fire at once so a hung request aborts inside the test's window; the
+  // numbers asserted below come from testables.givenTimeouts, what request()
+  // was handed. They used to be read off this very spy, which also recorded
+  // whatever a runtime socket scheduled in the same window — under a randomized
+  // test order a stranger's number landed first and the assertion read that
+  // (2026-12-05 test review).
+  // our own abort timer fires at once so the test need not wait the cap out;
+  // every other timer keeps its delay, because a stranger's timer forced early
+  // would be that other test's abort arriving before its own answer
   globalThis.setTimeout = (fn, ms, ...a) => {
-    // Only the timers this code sets. Another test's sockets can still be
-    // draining when this one starts, and their own timer landed in `given`
-    // first under a random test order — the assertion then read a stranger's
-    // number (2026-12-05 test review). The stack says whose timer it is.
-    // the separators are the platform's: a Windows runner spells the frame
-    // with backslashes, and a POSIX-only pattern looked like "not our timer"
-    // there — both cases passed on Linux and macOS and failed on Windows
     const at = (new Error().stack || "").replace(/\\/g, "/")
-    if (/lib\/internal\.mjs|\/index\.mjs/.test(at)) given.push(ms)
-    return realSet(fn, 0, ...a)
+    const ours = /(?:lib\/internal\.mjs|\/index\.mjs)/.test(at) && /\.abort\(\)/.test(String(fn))
+    return realSet(fn, ours ? 0 : ms, ...a)
+  }
+  // the values after a mark, read from the plugin's own record. A ring's
+  // length stops growing when it is full, so the mark is the sequence number
+  const mark = () => testables.givenTimeouts().seq
+  const since = (from) => {
+    const now = testables.givenTimeouts()
+    return now.values.slice(Math.max(0, now.values.length - (now.seq - from)))
   }
   const p = await CodarPlugin()
   const realFetchForTimers = globalThis.fetch
@@ -3452,20 +3460,20 @@ test("the timeouts each request is given are the ones the budget says", async ()
     const real = globalThis.fetch
     globalThis.fetch = hang
     try {
-      given.length = 0
+      const at = mark()
       const r = await p.auth.checkin(auth)
       assert.equal(r.outcome, "failed")
       const t = testables.timing
       // first two requests get the whole per-request cap; the third would
       // start with 25 - 20 = 5s left of the budget, but the sign already
       // failed — the check-in makes only the points read and the sign here
-      assert.deepEqual(given.slice(0, 2), [t.TIMEOUT_MS, t.TIMEOUT_MS], "a fresh budget gives each request its full cap")
+      assert.deepEqual(since(at).slice(0, 2), [t.TIMEOUT_MS, t.TIMEOUT_MS], "a fresh budget gives each request its full cap")
     } finally {
       globalThis.fetch = real
     }
 
     // a budget mostly spent: the floor is 1s, never 0 or negative
-    given.length = 0
+    let at = mark()
     now = realNow()
     let calls = 0
     globalThis.fetch = async (u, init) => {
@@ -3479,7 +3487,7 @@ test("the timeouts each request is given are the ones the budget says", async ()
     }
     try {
       await p.auth.checkin(auth)
-      assert.equal(given[1], 1000, "a spent budget leaves the next request the 1s floor, not 0 or a negative wait")
+      assert.equal(since(at)[1], 1000, "a spent budget leaves the next request the 1s floor, not 0 or a negative wait")
     } finally {
       globalThis.fetch = realFetchForTimers
     }
@@ -3488,7 +3496,7 @@ test("the timeouts each request is given are the ones the budget says", async ()
     // here lands on the cap (a fresh budget) or on the floor (a spent one), so
     // `min(TIMEOUT_MS, left())` could have been `TIMEOUT_MS` alone and stayed
     // green. 20s of the 25s gone leaves the second request 5s.
-    given.length = 0
+    at = mark()
     now = realNow()
     calls = 0
     globalThis.fetch = async () => {
@@ -3503,11 +3511,11 @@ test("the timeouts each request is given are the ones the budget says", async ()
       const r = await p.auth.checkin(auth)
       assert.equal(r.outcome, "claimed")
       const t = testables.timing
-      assert.equal(given[1], t.CHECKIN_BUDGET_MS - 20 * 1000, "a part-spent budget hands the next request what is left of it, not the full cap")
+      assert.equal(since(at)[1], t.CHECKIN_BUDGET_MS - 20 * 1000, "a part-spent budget hands the next request what is left of it, not the full cap")
       // …and the same for the balance read after the claim: it is the third
       // request on this path, and it had its own min() that no reading here
       // reached (the claim and the first read both answered instantly).
-      assert.equal(given[2], t.CHECKIN_BUDGET_MS - 20 * 1000, "the read after the claim is handed the same remainder, not the full cap")
+      assert.equal(since(at)[2], t.CHECKIN_BUDGET_MS - 20 * 1000, "the read after the claim is handed the same remainder, not the full cap")
     } finally {
       globalThis.fetch = realFetchForTimers
     }
@@ -3526,18 +3534,19 @@ test("each of the usage hook's four reads is given the per-request cap", async (
   const realSet = globalThis.setTimeout
   const realFetch = globalThis.fetch
   let now = realNow()
-  const given = []
   Date.now = () => now
+  // as in the check-in reading above: only this code's own abort timer is
+  // moved up, the numbers come from what request() was handed
   globalThis.setTimeout = (fn, ms, ...a) => {
-    // as in the check-in reading above: only this code's timers, never a
-    // socket another test left draining (2026-12-05 test review)
-    // the separators are the platform's: a Windows runner spells the frame
-    // with backslashes, and a POSIX-only pattern looked like "not our timer"
-    // there — both cases passed on Linux and macOS and failed on Windows
     const at = (new Error().stack || "").replace(/\\/g, "/")
-    if (/lib\/internal\.mjs|\/index\.mjs/.test(at)) given.push(ms)
-    return realSet(fn, 0, ...a)
+    const ours = /(?:lib\/internal\.mjs|\/index\.mjs)/.test(at) && /\.abort\(\)/.test(String(fn))
+    return realSet(fn, ours ? 0 : ms, ...a)
   }
+  const given = () => {
+    const now = testables.givenTimeouts()
+    return now.values
+  }
+  const mark = () => testables.givenTimeouts().seq
   // a vendor that hangs until aborted. The clock stands still, so the four
   // reads (issued together) are all handed the same `left()` — which is what
   // the real path does, since nothing between two of them can move it. That
@@ -3547,13 +3556,35 @@ test("each of the usage hook's four reads is given the per-request cap", async (
     new Promise((_ok, no) => init.signal.addEventListener("abort", () => no(Object.assign(new Error("a"), { name: "AbortError" }))))
   try {
     const p = await CodarPlugin()
+    const t = testables.timing
+    // A fresh budget hands each read the per-request cap. On its own this
+    // cannot tell `min(TIMEOUT_MS, left())` from a bare TIMEOUT_MS — the usage
+    // budget (18s) is above the cap (8s), so the two agree — so the reading
+    // below spends most of the budget first, where they differ.
     const u = await p.auth.usage(auth)
     assert.match(u.error, /超时/, "a read that never answers is reported as the plugin's own timeout")
-    const t = testables.timing
-    // three reads, then the balance fallback the first of them asked for:
-    // each gets min(TIMEOUT_MS, what is left). The clock stands still here, so
-    // that is the cap on all four.
-    assert.deepEqual(given, [t.TIMEOUT_MS, t.TIMEOUT_MS, t.TIMEOUT_MS, t.TIMEOUT_MS], "every read is given the full per-request cap")
+    assert.deepEqual(given().slice(-4), [t.TIMEOUT_MS, t.TIMEOUT_MS, t.TIMEOUT_MS, t.TIMEOUT_MS], "every read is given the full per-request cap")
+    // The budget is taken at the top of the call, so the only way to spend it
+    // between the four reads is to let the clock move: it advances 5s per
+    // reading, which walks one call through the cap, the remainder and the
+    // floor in that order.
+    const before = mark()
+    let step = 0
+    Date.now = () => {
+      const at = now
+      now += 5000
+      step++
+      return at
+    }
+    await p.auth.usage(auth)
+    Date.now = () => now
+    void step
+    const seen = testables.givenTimeouts()
+    assert.deepEqual(
+      seen.values.slice(Math.max(0, seen.values.length - (seen.seq - before))),
+      [t.TIMEOUT_MS, t.TIMEOUT_MS, 3000, 1000],
+      "the four reads walk the cap, the remainder and the 1s floor",
+    )
   } finally {
     Date.now = realNow
     globalThis.setTimeout = realSet
@@ -11071,4 +11102,38 @@ test("the catalog cache evicts the least recently used credential, not the oldes
       assert.ok(keys().some((k) => k.includes("user_0\u0000")), "user_0 was still held")
     },
   )
+})
+
+test("the account restriction on the chat path is the card's sentence too", async () => {
+  // Measured, not imagined: a real chat request on 2026-12-06 answered
+  // `403 {"detail":{"code":"account_restricted","message":"API access is
+  // restricted. Please contact support."}}`. The card said this in Chinese in
+  // five places; the chat path handed the host the vendor's English — the same
+  // shape of defect as issue #9, on the third gate the vendor speaks with.
+  const p = await CodarPlugin()
+  const opts = await p.auth.loader(async () => ({ type: "api", key: TOKEN }))
+  const answers = await withFetch(
+    {
+      "POST /v1/chat/restricted": {
+        status: 403,
+        body: { detail: { code: "account_restricted", message: "API access is restricted. Please contact support." } },
+      },
+      "POST /v1/chat/both": {
+        status: 403,
+        body: { code: "account_restricted", message: "This login credential is restricted to Codar. Use an API key for other clients." },
+      },
+    },
+    async () => {
+      const restricted = await opts.fetch("https://api.kuaipaper.com/v1/chat/restricted", { method: "POST", body: "{}" })
+      const both = await opts.fetch("https://api.kuaipaper.com/v1/chat/both", { method: "POST", body: "{}" })
+      return { restricted, both }
+    },
+  )
+  assert.equal(answers.restricted.status, 403, "the status stays the vendor's")
+  const said = JSON.stringify(await answers.restricted.json())
+  assert.match(said, /账号 API 访问受限/, `the host was handed the vendor's English: ${said}`)
+  assert.match(said, /account_restricted/, "and names which refusal it was")
+  // an answer that names both speaks the restriction: its fix is support, not a
+  // different client (the order both balance readers keep)
+  assert.match(JSON.stringify(await answers.both.json()), /账号 API 访问受限/, "an answer naming both read as the client gate")
 })
