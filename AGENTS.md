@@ -101,10 +101,12 @@ These are measured gaps, not open bugs. Do not "fix" them by guessing:
   - a token renewal, asked for with a live token, answered `400 "Token is not
     close to expiration"` — the request shape is accepted and the vendor's
     window is the limit, not this plugin.
+  - the free-model claim is not reachable for this account right now, and that
+    is measured, not assumed: `GET /api/codar/activities/mine` answered 200
+    with zero activities, so `freeModelOf` says not available and the claim
+    write cannot be driven until the vendor runs a campaign.
   - still unmeasured: whether a *renewed* token retires the previous one (only
-    measurable near expiry), and the **free-model claim** (no campaign was
-    open). A check-in that claims nothing does not reach the claim path, so the
-    answers above do not cover them.
+    measurable near expiry), and the claim write itself (no campaign).
 
 ## Traps
 
