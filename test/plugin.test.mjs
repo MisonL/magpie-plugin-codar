@@ -5831,19 +5831,43 @@ test("a generator fetch error that names the token has the token cut", async () 
   }
 })
 
-test("a generator run with no readable token says what to do, as exit 2", async () => {
+test("the generator reads the public endpoint when the machine has no token", async () => {
   const { mkdtempSync, readFileSync } = await import("node:fs")
   const root = mkdtempSync(join(tmpdir(), "codar-gen-"))
   const logs = []
-  const run = (env) =>
-    main({ argv: ["node", "scripts/catalog.mjs"], env, out: join(root, "catalog.mjs"), fetchImpl: async () => new Response("{}", { status: 200 }), log: { log: (m) => logs.push(m), error: (m) => logs.push(m) } })
+  const out = join(root, "catalog.mjs")
+  // one real record, trimmed to the fields the generator reads (a thin stub
+  // without context_window fails the generator's own shape check, which is a
+  // different refusal than the one this test is about)
+  const answer = JSON.stringify({ object: "list", data: [{"context_window": 1000000, "input_modalities": ["text", "image"], "output_modalities": ["text"], "protocol": {"type": "openai_chat_completions", "method": "POST", "path": "/v1/chat/completions", "authentication": "bearer", "headers": {}}, "request_schema": {"type": "object", "allOf": [{"if": {"required": ["stream_options"], "properties": {"stream_options": {}}}, "then": {"required": ["stream"], "properties": {"stream": {"const": true}}}}, {"if": {"required": ["top_logprobs"], "properties": {"top_logprobs": {}}}, "then": {"required": ["logprobs"], "properties": {"logprobs": {"const": true}}}}, {"if": {"required": ["tool_choice"], "properties": {"tool_choice": {"anyOf": [{"const": "required"}, {"type": "object"}]}}}, "then": {"not": {"required": ["reasoning_effort"]}, "required": ["thinking"], "properties": {"thinking": {"required": ["type"], "properties": {"type": {"const": "disabled"}}}}}}], "required": ["model", "messages"], "properties": {"stop": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}, "maxItems": 16}]}, "model": {"type": "string", "const": "auto"}, "tools": {"type": "array", "items": {"type": "object", "required": ["type", "function"], "properties": {"type": {"enum": ["function"], "type": "string"}, "function": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128, "minLength": 1}, "parameters": {"type": "object"}, "description": {"type": "string"}}, "additionalProperties": false}}, "additionalProperties": false}}, "top_p": {"type": "number", "maximum": 1, "exclusiveMinimum": 0}, "stream": {"type": "boolean"}, "user_id": {"type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 512}, "logprobs": {"type": "boolean"}, "messages": {"type": "array", "items": {"oneOf": [{"type": "object", "required": ["role", "content"], "properties": {"name": {"type": "string"}, "role": {"enum": ["system"], "type": "string"}, "content": {"type": "string"}}, "additionalProperties": false}, {"type": "object", "required": ["role", "content"], "properties": {"name": {"type": "string"}, "role": {"enum": ["user"], "type": "string"}, "content": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"oneOf": [{"type": "object", "required": ["type", "text"], "properties": {"text": {"type": "string"}, "type": {"enum": ["text"], "type": "string"}}, "additionalProperties": false}, {"type": "object", "required": ["type", "image_url"], "properties": {"type": {"enum": ["image_url"], "type": "string"}, "image_url": {"type": "object", "required": ["url"], "properties": {"url": {"type": "string", "minLength": 1}, "detail": {"enum": ["low", "high", "original", "auto"], "type": "string"}}, "additionalProperties": false}}, "additionalProperties": false}]}, "minItems": 1}]}}, "additionalProperties": false}, {"type": "object", "required": ["role"], "properties": {"name": {"type": "string"}, "role": {"enum": ["assistant"], "type": "string"}, "content": {"anyOf": [{"type": "string"}, {"type": "null"}]}, "tool_calls": {"type": "array", "items": {"type": "object", "required": ["id", "type", "function"], "properties": {"id": {"type": "string"}, "type": {"enum": ["function"], "type": "string"}, "function": {"type": "object", "required": ["name", "arguments"], "properties": {"name": {"type": "string"}, "arguments": {"type": "string"}}, "additionalProperties": false}}, "additionalProperties": false}}, "reasoning_content": {"type": ["string", "null"]}}, "additionalProperties": false}, {"type": "object", "required": ["role", "content", "tool_call_id"], "properties": {"name": {"type": "string"}, "role": {"enum": ["tool"], "type": "string"}, "content": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"oneOf": [{"type": "object", "required": ["type", "text"], "properties": {"text": {"type": "string"}, "type": {"enum": ["text"], "type": "string"}}, "additionalProperties": false}, {"type": "object", "required": ["type", "image_url"], "properties": {"type": {"enum": ["image_url"], "type": "string"}, "image_url": {"type": "object", "required": ["url"], "properties": {"url": {"type": "string", "minLength": 1}, "detail": {"enum": ["low", "high", "original", "auto"], "type": "string"}}, "additionalProperties": false}}, "additionalProperties": false}]}, "minItems": 1}]}, "tool_call_id": {"type": "string", "minLength": 1}}, "additionalProperties": false}]}, "minItems": 1}, "thinking": {"type": "object", "required": ["type"], "properties": {"type": {"enum": ["enabled", "disabled"], "type": "string"}}, "additionalProperties": false}, "max_tokens": {"type": "integer", "maximum": 393216, "minimum": 1}, "temperature": {"type": "number", "maximum": 2, "minimum": 0}, "tool_choice": {"oneOf": [{"enum": ["none", "auto", "required"], "type": "string"}, {"type": "object", "required": ["type", "function"], "properties": {"type": {"enum": ["function"], "type": "string"}, "function": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128, "minLength": 1}}, "additionalProperties": false}}, "additionalProperties": false}]}, "top_logprobs": {"type": "integer", "maximum": 20, "minimum": 0}, "stream_options": {"type": "object", "required": [], "properties": {"include_usage": {"type": "boolean"}}, "additionalProperties": false}, "response_format": {"type": "object", "required": ["type"], "properties": {"type": {"enum": ["text", "json_object"], "type": "string"}}, "additionalProperties": false}, "reasoning_effort": {"enum": ["none", "low", "high", "max"], "type": "string"}}, "additionalProperties": false}, "id": "auto"}] })
+  const run = (argv, env, status = 200) =>
+    main({
+      argv: ["node", "scripts/catalog.mjs", ...argv],
+      env,
+      out,
+      fetchImpl: async () => new Response(status === 200 ? answer : "{}", { status }),
+      log: { log: (m) => logs.push(m), error: (m) => logs.push(m) },
+    })
   try {
-    assert.equal(await run({ CODAR_HOME: join(root, "absent") }), 2, "no config file")
-    assert.ok(logs.some((l) => l.includes("sign in once on this machine first")))
-    writeFileSync(join(root, "config.json"), "{not json")
-    assert.equal(await run({ CODAR_HOME: root }), 2, "a config that is not JSON")
+    // A fresh clone has no config, and the endpoint is public (measured
+    // 2026-12-07): the gate must run anyway, or the one gate CI cannot run is
+    // also the one a checkout cannot run. Generating and then checking the
+    // same tree proves the read went through.
+    assert.equal(await run([], { CODAR_HOME: join(root, "absent") }), 0, "no config file still reads the vendor")
+    assert.equal(await run(["--check"], { CODAR_HOME: join(root, "absent") }), 0, "and the file it wrote checks clean")
+    assert.equal(logs.some((l) => l.includes("sign in once")), false, "an anonymous run does not ask anyone to sign in")
+    // a config with no token is the same case: read anonymously, do not refuse
     writeFileSync(join(root, "config.json"), JSON.stringify({ provider: { speedai: { token: "" } } }))
-    assert.equal(await run({ CODAR_HOME: root }), 2, "a config with no token")
+    assert.equal(await run(["--check"], { CODAR_HOME: root }), 0, "a config with no token reads anonymously")
+    // a config that cannot be parsed is still the person's to fix: reading past
+    // it would silently check anonymously when they meant to check as them
+    writeFileSync(join(root, "config.json"), "{not json")
+    assert.equal(await run(["--check"], { CODAR_HOME: root }), 2, "a config that is not JSON")
+    assert.ok(logs.some((l) => l.includes("remove it to check anonymously")), "and says how to go on")
+    // a vendor that starts refusing anonymous reads says the one thing that
+    // would go on: sign in once
+    assert.equal(await run(["--check"], { CODAR_HOME: join(root, "absent") }, 401), 2, "an anonymous refusal")
+    assert.ok(logs.some((l) => l.includes("no longer answers this without a token")), "and names the fix")
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

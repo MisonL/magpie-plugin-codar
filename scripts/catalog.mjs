@@ -214,7 +214,12 @@ export const main = async ({ argv = process.argv, env = process.env, out = OUT_P
   // run's scrollback and CI logs carry the account name otherwise
   const shownOut = rules.scrubShapes(rules.shownPath(out), "")
 
-  let raw
+  // The endpoint is public (measured 2026-12-07: 200 without a token), so the
+  // config is an optional upgrade, not a precondition. A fresh clone and a CI
+  // runner have no Codar config, and refusing them made the one gate CI cannot
+  // run also the one gate a checkout cannot run.
+  let raw = ""
+  let anonymous = false
   try {
     // the plugin's own bounded read: a FIFO would block, and a runaway file
     // would be pulled into this process whole — the config is the app's, but
@@ -223,32 +228,36 @@ export const main = async ({ argv = process.argv, env = process.env, out = OUT_P
   } catch (e) {
     // a missing file and an unreadable one are different fixes: "sign in once"
     // does not repair a permission problem
-    if (e?.code === "ENOENT") return fail(`cannot read ${shown} (${e?.code}): sign in once on this machine first`)
-    if (e?.code === "EFBIG") return fail(`${shown} is larger than ${rules.MAX_CONFIG_BYTES / 1024 / 1024} MiB: this is not Codar's config; sign in once on this machine first`)
-    if (e?.code === "EFTYPE") return fail(`${shown} is not a regular file: this is not Codar's config; sign in once on this machine first`)
+    if (e?.code === "ENOENT") anonymous = true
+    else {
+    if (e?.code === "EFBIG") return fail(`${shown} is larger than ${rules.MAX_CONFIG_BYTES / 1024 / 1024} MiB: this is not Codar's config; remove it and run this again`)
+    if (e?.code === "EFTYPE") return fail(`${shown} is not a regular file: this is not Codar's config; remove it and run this again`)
     if (e?.code === "EAGAIN") return fail(`${shown} changed while it was being read: run this again`)
     return fail(`cannot read ${shown} (${e?.code ?? e.message}): check the file permissions; this is not an out-of-date catalog`)
+    }
   }
   let token = ""
-  try {
-    // a config written on Windows may carry a BOM, and JSON.parse refuses the
-    // whole file over it -- the same reason the network answer is stripped.
-    token = String(JSON.parse(raw.replace(/^\uFEFF/, ""))?.provider?.speedai?.token ?? "").trim()
-  } catch {
-    return fail(`${shown} is not JSON: sign in once on this machine first`)
+  if (!anonymous) {
+    try {
+      // a config written on Windows may carry a BOM, and JSON.parse refuses the
+      // whole file over it -- the same reason the network answer is stripped.
+      token = String(JSON.parse(raw.replace(/^\uFEFF/, ""))?.provider?.speedai?.token ?? "").trim()
+    } catch {
+      return fail(`${shown} is not JSON: fix it, or remove it to check anonymously`)
+    }
+    if (!token) anonymous = true
   }
-  if (!token) return fail(`${shown} has no provider.speedai.token: sign in once on this machine first`)
 
   // The sign-in's own gate (internal.mjs's tokenOf): a token with a newline, a
   // NUL or anything else that is not visible ASCII cannot go in a header, and
   // fetch refuses one by quoting the whole header -- the token -- in its error,
   // which this script would then print. Refused here, before it is sent.
-  const sent = rules.tokenOf({ type: "api", key: token })
-  if (!sent) return fail(`the token in ${shown} has spaces, newlines or non-ASCII characters and cannot be sent: open Codar and sign in again`)
+  const sent = anonymous ? "" : rules.tokenOf({ type: "api", key: token })
+  if (!anonymous && !sent) return fail(`the token in ${shown} has spaces, newlines or non-ASCII characters and cannot be sent: open Codar and sign in again`)
   // a token that names no account or has run out cannot fetch a list either;
   // said here, before the request, as the sign-in itself says it.
-  if (!rules.usernameOf(sent)) return fail(`the token in ${shown} has no account name: open Codar and sign in again`)
-  if (rules.expired(sent)) return fail(`the token in ${shown} has expired: open Codar to let it renew, then try again`)
+  if (sent && !rules.usernameOf(sent)) return fail(`the token in ${shown} has no account name: open Codar and sign in again`)
+  if (sent && rules.expired(sent)) return fail(`the token in ${shown} has expired: open Codar to let it renew, then try again`)
 
   let body
   try {
@@ -264,7 +273,7 @@ export const main = async ({ argv = process.argv, env = process.env, out = OUT_P
     // follow in the same commit, not keep asking an old host.
     const ask = (nativeFetch ?? (async () => { throw Object.assign(new Error("no native transport"), { name: "NativeUnavailable" }) }))(
       `${rules.API}${rules.CATALOG_PATH}`,
-      { headers: { Authorization: `Bearer ${sent}`, "Content-Type": "application/json", "User-Agent": rules.UA_DESKTOP }, signal: AbortSignal.timeout(timeoutMs) },
+      { headers: { ...(sent ? { Authorization: `Bearer ${sent}` } : {}), "Content-Type": "application/json", "User-Agent": rules.UA_DESKTOP }, signal: AbortSignal.timeout(timeoutMs) },
     )
     // The desktop transport first, when this run has one: the gateway answers a
     // Go client the way it answers the Codar app, and a maintainer's plain fetch
@@ -275,7 +284,7 @@ export const main = async ({ argv = process.argv, env = process.env, out = OUT_P
     const res = await ask.catch(async (e) => {
       if (e?.name !== "NativeUnavailable") throw e
       const guarded = await guardOf()
-      return guarded(`${rules.API}${rules.CATALOG_PATH}`, { headers: { Authorization: `Bearer ${sent}`, "User-Agent": rules.UA_DESKTOP }, signal: AbortSignal.timeout(timeoutMs) }, { transport: fetchImpl })
+      return guarded(`${rules.API}${rules.CATALOG_PATH}`, { headers: { ...(sent ? { Authorization: `Bearer ${sent}` } : {}), "User-Agent": rules.UA_DESKTOP }, signal: AbortSignal.timeout(timeoutMs) }, { transport: fetchImpl })
     })
     // The signal only stops the response headers from hanging. A vendor that
     // sends headers and then goes quiet would still hold the run for ever
@@ -297,7 +306,11 @@ export const main = async ({ argv = process.argv, env = process.env, out = OUT_P
     if (!res.ok) {
       clearTimeout(timer)
       res.body?.cancel?.().catch(() => {})
-      return fail(`GET ${rules.CATALOG_PATH} → HTTP ${res.status}`)
+      return fail(
+        anonymous && (res.status === 401 || res.status === 403)
+          ? `GET ${rules.CATALOG_PATH} → HTTP ${res.status}: the vendor no longer answers this without a token; sign in once on this machine, then run this again`
+          : `GET ${rules.CATALOG_PATH} → HTTP ${res.status}`,
+      )
     }
     let text
     try {
@@ -430,7 +443,10 @@ export const main = async ({ argv = process.argv, env = process.env, out = OUT_P
   // order.
   const flat = (v) => rules.flatten(String(v)).replace(/[^A-Za-z0-9_-]/g, "")
   const windows = rules.windowsOf(sent)
-  if (!windows.size) throw new Error("windowsOf returned no windows; the gate would pass every key")
+  // No token was sent, so there is no credential for the file to leak: the
+  // sweep below has nothing to look for. With a token, an empty window set is
+  // still a broken guard, and still throws.
+  if (!windows.size && !anonymous) throw new Error("windowsOf returned no windows; the gate would pass every key")
   const hW = rules.WINDOWS_OF
   const haystacks = [flat(outText)]
   const collect = (v) => {

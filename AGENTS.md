@@ -48,7 +48,7 @@ CODAR_OFFLINE=1 bun test                      # the same, on the runtime magpie 
 node scripts/build-native.mjs --check --strict   # every binary is from this source
 node scripts/native-packages.mjs --check         # the five staged packages match
 node scripts/tarball.mjs --require-bun --require-builds   # pack, install, run inside
-node scripts/catalog.mjs --check                 # needs a live token; the only gate CI cannot run
+node scripts/catalog.mjs --check                 # reads the public endpoint; no token needed
 ```
 
 ## The one rule that keeps coming up
@@ -69,7 +69,10 @@ holds three of them to the same answer.
 - Two hosts, and the split matters. `API` is `https://api.claw.speedai.com`
   (catalog, chat); `ACCOUNT` is `https://api.kuaipaper.com` (login, token,
   points, check-in, activities, QR). A probe against the wrong one answers 404.
-- `/v1/codar/models` is **public** — it answers 200 without a token.
+- `/v1/codar/models` is **public** — it answers 200 without a token (measured
+  again 2026-12-07). That is why `scripts/catalog.mjs` runs on a fresh clone:
+  the config is an optional upgrade, and only a *refused* anonymous read asks
+  anyone to sign in.
 - The 403 `client_not_supported` gate is the vendor's policy about which
   clients may use a login credential. It is not a defect and is never worked
   around; the plugin only says so in words the person can act on.
