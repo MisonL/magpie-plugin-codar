@@ -2946,3 +2946,35 @@ test("which transport carried a request is answered per request, not per last wr
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test("a started proxy does not keep the process alive", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: 60_000 }, async () => {
+  // The child is unref'd, but its stderr pipe was not: a readable stream with
+  // a live reader is a handle, so any short-lived consumer of the plugin —
+  // `node scripts/catalog.mjs --check` is the one that matters — printed its
+  // verdict and then hung for as long as the proxy lived (2026-12-06).
+  const dir = mkdtempSync(join(tmpdir(), "codar-native-unref-"))
+  const bin = join(dir, "fake-proxy.mjs")
+  writeFileSync(bin, fakeProxy)
+  chmodSync(bin, 0o755)
+  try {
+    const { spawnSync } = await import("node:child_process")
+    const script = `
+      const { proxyFetch } = await import(${JSON.stringify(new URL("../lib/native.mjs", import.meta.url).href)})
+      await proxyFetch("https://api.claw.speedai.com/v1/codar/models").catch(() => {})
+      console.log("done")
+    `
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+      // FAKE_PROXY_LOG is what the fixture appends its start to; without it the
+      // fixture throws on its first line and no proxy is started at all — the
+      // test then passed with nothing to hang on (2026-12-06).
+      env: { ...process.env, CODAR_PROXY_BIN: bin, FAKE_PROXY_LOG: join(dir, "starts.log") },
+      encoding: "utf8",
+      timeout: 20_000,
+    })
+    assert.ok(existsSync(join(dir, "starts.log")), "the proxy was started")
+    assert.equal(run.status, 0, `the process did not exit on its own (status ${run.status}, signal ${run.signal}): ${run.stderr}`)
+    assert.match(run.stdout, /done/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

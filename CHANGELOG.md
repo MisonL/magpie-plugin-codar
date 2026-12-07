@@ -37,6 +37,7 @@ Nothing yet.
 
 ### Fixed
 
+- Starting the proxy kept the process alive. The child was unref'd, but the stderr pipe added for its failure line was not, and a readable stream with a live reader is a handle — so any short-lived consumer printed its result and then hung for as long as the proxy lived. `node scripts/catalog.mjs --check` was the one that mattered: the only gate CI cannot run printed "up to date" and never returned.
 - A proxy that would not start said only that it would not start. The Go side's own reason — a listen failure, an unreadable ready, a bad address — went to a stderr nobody read, so the sentence a bug report quotes was the one with the diagnosis missing. stderr is kept now, one line, and the reason travels with it.
 - The proxy answered 502 with `err.Error()`, which for a transport failure is Go's `*url.Error` and opens with the whole URL, query string included. Nothing secret is in a query today, but that sentence travels into the card; the inner error says the same thing without the address.
 - The proxy bounded what it sent and not what it received: no cap on handlers running at once, and in unix mode the socket carries no request token, so one local process could hold every upstream slot until the deadline and the plugin's own requests queued behind it. Thirty-two in flight is the bound now, and past it the proxy refuses with 503 rather than queueing.
