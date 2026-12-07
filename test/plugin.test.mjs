@@ -265,6 +265,23 @@ test("a failed renewal hands the host a sentence, not the answer that carried th
   )
 })
 
+test("a renewal the vendor says is early is not a failure", async () => {
+  // Measured 2026-12-07: /v1/token/refresh answers 400 "Token is not close to
+  // expiration" for a token that has not neared its exp. Nothing failed and
+  // nothing rotated, so the same token is the true answer; throwing showed the
+  // host a refusal for a renewal that did not need to happen, which reads as a
+  // broken sign-in.
+  const p = await CodarPlugin()
+  const live = await auth()
+  const given = await withFetch(
+    { "POST /v1/token/refresh": { status: 400, body: { message: "Token is not close to expiration" } } },
+    async () => p.auth.refresh(live),
+  )
+  assert.equal(given.type, "success", "the hook answers with a sign-in result, not an error")
+  assert.equal(given.access, TOKEN, "and hands back the same token it was given")
+  assert.equal(given.expires, expiresAt(TOKEN), "with the expiry it already had")
+})
+
 test("two renewals of one token share a single request", async () => {
   // The host calls the renewal hook from whatever request found the token due,
   // and two of those can arrive together. Whether this vendor retires a token

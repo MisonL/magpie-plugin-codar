@@ -668,6 +668,16 @@ export async function CodarPlugin(input) {
           try {
             next = await refreshToken(token)
           } catch (e) {
+            // Measured 2026-12-07 with the real credential: /v1/token/refresh
+            // answers 400 "Token is not close to expiration" for a token that
+            // has not neared its exp. Nothing failed and nothing rotated, so
+            // the same token is the true answer — an error here would show a
+            // refusal for a renewal that did not need to happen, and would
+            // read as a broken sign-in. The wording is the only signal the
+            // vendor gives (status 400, no business code); if it ever changes,
+            // this falls back to the error path below, which is what happens
+            // today.
+            if (/not close to expiration/i.test(String(e?.message ?? ""))) return renewResult(token)
             // The host keeps a failed renewal's sentence in memory and shows or
             // logs it (host.js's unrenewed, renewed:false), and the request it
             // came from carried the token: cut it here as every card line is

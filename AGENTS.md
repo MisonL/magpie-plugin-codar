@@ -82,8 +82,13 @@ holds three of them to the same answer.
 
 These are measured gaps, not open bugs. Do not "fix" them by guessing:
 
-- Whether a renewed token retires the previous one. Single-flight defends the
-  consequence; the behaviour itself has not been measured.
+- Whether a renewed token retires the previous one. Measured 2026-12-07: the
+  vendor refuses to renew early — `/v1/token/refresh` answered `400 "Token is
+  not close to expiration"` for the live token, which has ~21 days left — so
+  the question can only be answered inside the vendor's own window, near
+  expiry. What that measurement did establish: the early refusal is not a
+  failure (the hook hands the same token back), and a real renewal did not
+  happen, so nothing rotated. Single-flight still defends the consequence.
 - Whether the vendor invalidates an old QR scene when a new one is drawn. The
   page drops an answer for a replaced scene either way.
 - The write paths, as measured on 2026-12-07 with the real credential:
@@ -93,11 +98,13 @@ These are measured gaps, not open bugs. Do not "fix" them by guessing:
   - a chat completion answered `403 {"detail":{"code":"account_restricted"}}`
     ("API access is restricted"), a gate distinct from `client_not_supported`.
     Both are the vendor's account policy; the plugin only translates them.
-  - still unmeasured: **refresh** (whether a renewed token retires the previous
-    one) and the **free-model claim** (no campaign was open). Their offline
-    shape is tested; the vendor's real answers to them are not. A check-in that
-    claims nothing does not reach the claim path, so the two answered above do
-    not cover them.
+  - a token renewal, asked for with a live token, answered `400 "Token is not
+    close to expiration"` — the request shape is accepted and the vendor's
+    window is the limit, not this plugin.
+  - still unmeasured: whether a *renewed* token retires the previous one (only
+    measurable near expiry), and the **free-model claim** (no campaign was
+    open). A check-in that claims nothing does not reach the claim path, so the
+    answers above do not cover them.
 
 ## Traps
 
