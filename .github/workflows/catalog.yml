@@ -1,0 +1,32 @@
+# The catalog follows the vendor, and the vendor moves without telling anyone:
+# gemini-4-neon appeared upstream inside an hour on 2026-12-07. Nothing in the
+# push CI reads it, because the suite is offline by design and a job that goes
+# red when a third party is down teaches people to ignore red. This one runs on
+# a schedule instead, and its failure is the signal that
+# `node scripts/catalog.mjs` needs running — the same check, unchanged, that a
+# maintainer runs by hand before a release.
+name: catalog
+
+on:
+  schedule:
+    # Mondays, 03:17 UTC. Any day is as good; a different minute from the hour
+    # keeps it off the busiest slot on GitHub's queue.
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      # No token and no config: the endpoint is public, which is what makes
+      # this check possible off a maintainer's machine at all.
+      - name: Is the bundled catalog the vendor's catalog?
+        run: node scripts/catalog.mjs --check

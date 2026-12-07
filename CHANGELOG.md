@@ -19,6 +19,7 @@ Nothing yet.
 
 ### Changed
 
+- A weekly workflow runs the catalog check, so vendor drift is found by a schedule rather than during a release. It is not part of the push CI on purpose: the suite is offline, and a job that goes red when a third party is down teaches people to ignore red. `catalog.mjs --check` needed no change to make this possible — it only needed to stop asking for a sign-in it never required.
 - The fallback catalog carries the vendor's `gemini-4-neon`, added upstream within an hour of the previous generation. `scripts/catalog.mjs` said so on its own — a 401/403-free, token-free `--check` that read 23 records against the bundled 22 — which is the first time that gate has caught drift instead of a bug in itself.
 - `README.md` is a landing page again. The proxy's packaging table, its temp directory on each platform, what the sweep can prove, how the binary is found and why the darwin builds are not signed moved to `CONTRIBUTING.md`, where the manual belongs; the README keeps five lines saying what the proxy is and links to the rest. The three references that pointed at the old section now point there, with absolute URLs so they also work on npm. 222 lines to 166.
 - `README.md` said the provider carries 20 models. It carries whatever the vendor serves, and that has moved twice since (23, then 21); the sentence now says so instead of naming a number that goes stale.
