@@ -97,6 +97,24 @@ test("the tree walk finds the files it is meant to guard", READING, () => {
   }
 })
 
+test("every action a workflow uses is pinned to a commit", READING, () => {
+  // A floating tag is a promise the upstream can rewrite: `@v4` moves when the
+  // maintainer pushes a new commit to that tag, and a compromised action
+  // repository is exactly how a workflow starts running someone else's code
+  // with this repository's token. The workflows already pinned every action to
+  // a full sha with the version in a trailing comment; the catalog check was
+  // added with floating tags and broke that without anything noticing
+  // (2026-12-08 review), which is why this is a test and not a habit.
+  const files = walk("", ".yml").filter((f) => /^\.github\/workflows\//.test(f))
+  for (const f of files) {
+    const text = readFileSync(join(root, f), "utf8")
+    for (const [line] of text.matchAll(/^\s*-?\s*uses:\s*\S+.*$/gm)) {
+      const ref = line.replace(/^\s*-?\s*uses:\s*/, "").split(/\s+/)[0]
+      assert.match(ref, /^[^@\s]+@[0-9a-f]{40}$/, `${f}: ${ref} is not pinned to a commit (a tag can be moved under us)`)
+    }
+  }
+})
+
 test("every JSON and YAML text file is LF, with no CR anywhere", READING, () => {
   const config = TEXT.filter((f) => /\.(json|ya?ml)$/.test(f))
   assert.ok(config.length > 0, "the walk found no JSON or YAML files")

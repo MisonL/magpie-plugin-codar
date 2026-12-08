@@ -194,6 +194,7 @@ Nothing yet.
 
 ### Security
 
+- The catalog workflow pins its actions to commits like the rest of the CI. It was added with floating `@v4` tags, and a tag is a promise the upstream can rewrite — a compromised action repository is how a workflow ends up running someone else's code with this repository's token. A test now holds every `uses:` in `.github/workflows` to a 40-character sha, so the next workflow cannot repeat it.
 - The source fingerprint covers every file the compiler can read under `native/cmd` (assembly, `.syso`, an embedded asset), not only `.go`: any of those changes the binary without changing a line of Go.
 - The toolchain's source is pinned and recorded: `GOPROXY` and `GOSUMDB` are the public defaults unless `CODAR_GOPROXY`/`CODAR_GOSUMDB` name others, `GOPRIVATE`/`GONOSUMDB`/`GOINSECURE` are cleared (each is a way to skip the checksum database), and `builds.json` now records which proxy served the toolchain — a private proxy could otherwise serve another toolchain under the pinned version's name, and nothing said so.
 - Builds no longer inherit the releaser's go env file: `GOFLAGS: ""` was treated by `cmd/go` as *unset*, so a `go env -w GOFLAGS=-overlay=…` still applied and a program compiled from other sources kept this tree's marker, its valid build record and a matching `builds.json` (reproduced end to end with Go 1.24.3). `GOENV=off` and `GOWORK=off` are what actually take the environment out of the build.
