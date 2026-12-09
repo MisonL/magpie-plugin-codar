@@ -97,6 +97,56 @@ test("the tree walk finds the files it is meant to guard", READING, () => {
   }
 })
 
+test("a test that lets a child run long allows itself more time", READING, () => {
+  // Bun gives every test 5 s and Node gives none, so a test whose own budget is
+  // missing does not get Node's patience on the runtime magpie actually runs:
+  // the child is killed at the parent's limit and the failure names the child's
+  // SIGTERM instead of the behaviour under test. That is exactly how the
+  // release preflight test failed on a loaded machine, with a message that said
+  // the opposite of what it asserts (2026-12-09 review).
+  //
+  // Line-based on purpose: the rule is about two numbers, and a parser for the
+  // test files is more machinery than the rule is worth. A test's span runs
+  // from its own `test(` line to the next one, so a neighbour's timeout cannot
+  // be read as this one's.
+  const num = (s) => Number(String(s).replace(/_/g, ""))
+  const files = TEXT.filter((f) => f.startsWith("test/") && f.endsWith(".mjs"))
+  const problems = []
+  for (const f of files) {
+    const lines = readFileSync(join(root, f), "utf8").split("\n")
+    const starts = []
+    lines.forEach((line, at) => {
+      if (/^test\(/.test(line)) starts.push(at)
+    })
+    for (let i = 0; i < starts.length; i++) {
+      const from = starts[i]
+      const to = i + 1 < starts.length ? starts[i + 1] : lines.length
+      const span = lines.slice(from, to).join("\n")
+      // Split at the arrow: what is before it is the declaration (where this
+      // test's own budget lives), what is after it is the body (where the
+      // child's does). Reading the whole span counted the test's own number
+      // as a child's, and then demanded a budget larger than itself.
+      const arrow = span.indexOf("=>")
+      if (arrow < 0) continue
+      const heading = span.slice(0, arrow)
+      const body = span.slice(arrow)
+      if (!/execFile\(|spawnSync\(|spawn\(/.test(body)) continue
+      const own = /timeout:\s*([\d_]+)/.exec(heading)
+      const kids = [...body.matchAll(/timeout:\s*([\d_]+)/g)].map((m) => num(m[1]))
+      if (!kids.length) continue
+      const child = Math.max(...kids)
+      // A budget below a second is a unit test's own convention, not a child
+      // that can run long; the rule is about the ones that wait on a process.
+      if (child < 1000) continue
+      const budget = own ? num(own[1]) : null
+      if (budget === null || budget <= child) {
+        problems.push(`${f}:${from + 1} (${lines[from].slice(0, 48)}…) child ${child} vs test ${budget ?? "none"}`)
+      }
+    }
+  }
+  assert.deepEqual(problems, [], "these tests can be killed by their own limit before the child answers")
+})
+
 test("every action a workflow uses is pinned to a commit", READING, () => {
   // A floating tag is a promise the upstream can rewrite: `@v4` moves when the
   // maintainer pushes a new commit to that tag, and a compromised action

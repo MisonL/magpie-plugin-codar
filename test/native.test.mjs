@@ -873,7 +873,7 @@ test("the toolchain override variables are named for the release line", { timeou
   }
 })
 
-test("a release refuses a package without every platform's build", { timeout: 60_000 }, async () => {
+test("a release refuses a package without every platform's build", { timeout: 120_000 }, async () => {
   const empty = mkdtempSync(join(tmpdir(), "codar-native-empty-"))
   const full = mkdtempSync(join(tmpdir(), "codar-native-full-"))
   const stub = mkdtempSync(join(tmpdir(), "codar-native-stub-"))
@@ -1410,7 +1410,7 @@ test("the release digest says the same thing the build manifest does", { skip: p
   }
 })
 
-test("staging refuses an empty build directory before it writes anything", { timeout: 60_000 }, async () => {
+test("staging refuses an empty build directory before it writes anything", { timeout: 120_000 }, async () => {
   // The five platform packages cannot be overwritten once published, so a
   // release that stages (or publishes) stale or missing builds is not
   // recoverable at the same version. The gate runs before staging, and its

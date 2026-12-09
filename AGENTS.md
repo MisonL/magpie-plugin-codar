@@ -147,7 +147,8 @@ so.
   limit. Bun's default is 5 s per test and Node has none, so on Bun the smaller
   budget decides: `execFile(..., { timeout: 15000 })` inside a test with no
   budget is a flake waiting for a loaded machine, and it fails with the child's
-  `SIGTERM` rather than the thing being tested (2026-12-09).
+  `SIGTERM` rather than the thing being tested (2026-12-09). `test/style.test.mjs`
+  enforces this now, so the next one is caught when it is written.
 
 ## Style
 
