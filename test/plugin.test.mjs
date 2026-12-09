@@ -5579,11 +5579,19 @@ test("the generator's fallback fetch does not follow a redirect off the vendor",
   assert.equal(after, null, "nothing was written")
 })
 
-test("the release preflight gives up on a registry that keeps redirecting", async () => {
+test("the release preflight gives up on a registry that keeps redirecting", { timeout: 60000 }, async () => {
   // took() asks the registry in a child process, and that child followed a
   // 301/302 with no count and no clock — a registry pointing at itself (or a
   // connection that never answers) held the publish it stands in front of
   // for ever. The chain is capped and each request has a clock now.
+  //
+  // The child is allowed 15 s below, so this test must allow more than that
+  // or the smaller budget decides the outcome: Bun's default is 5 s per test,
+  // and on a loaded machine (the tarball gate runs this whole suite twice,
+  // with a browser suite in it) the child was killed at SIGTERM and the
+  // failure read as "the preflight did not finish on its own" — the opposite
+  // of what the test is for (2026-12-09 review). Measured: the same chain
+  // finishes in 480 ms on an idle machine.
   const { createServer } = await import("node:http")
   const server = createServer((req, res) => res.writeHead(301, { Location: `http://127.0.0.1:${server.address().port}${req.url}` }).end())
   await new Promise((r) => server.listen(0, "127.0.0.1", r))

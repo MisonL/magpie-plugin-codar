@@ -143,6 +143,11 @@ so.
   the one that fails when another npm run holds the cache.
 - The build's freshness is checked by mtime against the Go sources, so editing
   a `.go` file — even its tests — makes `--check` fail until you rebuild.
+- A test that spawns a child must allow **more** time than the child's own
+  limit. Bun's default is 5 s per test and Node has none, so on Bun the smaller
+  budget decides: `execFile(..., { timeout: 15000 })` inside a test with no
+  budget is a flake waiting for a loaded machine, and it fails with the child's
+  `SIGTERM` rather than the thing being tested (2026-12-09).
 
 ## Style
 
