@@ -115,6 +115,22 @@ These are measured gaps, not open bugs. Do not "fix" them by guessing:
   - still unmeasured: whether a *renewed* token retires the previous one (only
     measurable near expiry), and the claim write itself (no campaign).
 
+## Pending measurements
+
+Two checks are dated rather than done, and neither is a bug. They are here so
+that "we will look at it when the window opens" is a date and a command instead
+of a memory. Nothing in this repository can remind anyone — no timer, no
+watcher — so a check nobody runs is a check that does not exist.
+
+| When | What | How |
+| --- | --- | --- |
+| Monday 2026-12-14, after 03:17 UTC | that the schedule trigger fires at all — the job body is proven by `workflow_dispatch` on 2026-12-07, the trigger is not | `gh run list --workflow=catalog.yml --json event,createdAt,conclusion` and look for one whose `event` is `schedule` |
+| from 2026-12-26, before the token's own expiry (2026-12-28T07:41Z) | whether a renewed sign-in retires the previous token — the vendor refuses to renew early (`400 "Token is not close to expiration"`), so the window is the last day or two of the token's life | back up `~/.config/magpie/plugin-auth.json`, call the refresh hook, then ask the vendor with **both** tokens (check-in is the cheapest read) and note which one answers; write the new token back either way and delete the backup |
+
+If the token is renewed by the desktop before that date, the question answers
+itself: the magpie copy would start refusing with a 401, and the card would say
+so.
+
 ## Traps
 
 - `magpie plugin list` can hang (host side, not this plugin). Verify an install
