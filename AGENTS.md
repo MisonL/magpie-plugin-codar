@@ -155,8 +155,14 @@ window opening and that claim to see it.
   `magpie-page-*` profiles and orphaned `Chrome Helper` processes.
 - `scripts/tarball.mjs` packs and installs; it is the slowest test (~25 s) and
   the one that fails when another npm run holds the cache.
-- The build's freshness is checked by mtime against the Go sources, so editing
-  a `.go` file — even its tests — makes `--check` fail until you rebuild.
+- The build's freshness is checked by mtime against what the compiler reads,
+  so touching anything under `native/cmd` that goes into the build makes
+  `--check` fail until you rebuild — `main.go` measured 2026-12-10: touching
+  it exits 1, restoring its mtime exits 0. `_test.go` is **not** part of that
+  set (`_test.go` is not compiled in, so a test-only change cannot change the
+  binary): `main_test.go` sat newer than every binary all afternoon while
+  `--check` stayed green, and that is correct. An earlier version of this
+  note said the opposite.
 - A test that spawns a child must allow **more** time than the child's own
   limit. Bun's default is 5 s per test and Node has none, so on Bun the smaller
   budget decides: `execFile(..., { timeout: 15000 })` inside a test with no
