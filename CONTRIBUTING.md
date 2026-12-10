@@ -428,6 +428,12 @@ git push origin main && git push origin v<version>   # after the packages are up
 # `npm publish --provenance` (it needs a public repo or paid OIDC), so this
 # comparison is the provenance this project has.
 gh release create v<version> --target <the release commit> --title v<version> --notes "<the CHANGELOG section>"
+# The release closes the issues it answers, in the same breath: a fix that
+# shipped but whose issue is still open reads as a bug that is still there.
+# Both of these have been fixed on main since 0.3.5 was prepared and are held
+# open for this step (2026-12-10): #9 and #10 are the client gate's 403 and 429
+# rewritten into CLIENT_GATED / ACCOUNT_RESTRICTED, pinned by tests.
+gh issue close 9 10 --reason completed --comment "Fixed on main before this release; the sentences now come from the plugin, not the vendor."
 ```
 
 The staging step comes before its check: `--check` reads the staged set, and a
