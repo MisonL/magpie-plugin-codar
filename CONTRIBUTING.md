@@ -412,6 +412,13 @@ node scripts/release-digest.mjs > SHA256SUMS        # the source fingerprint and
 node scripts/native-packages.mjs --publish          # the five platform packages, first
 npm publish                                         # prepublishOnly re-runs the same gates: --strict builds and the fingerprint, --buildinfo, the packed suite and install check (--require-bun --require-builds), the staged set (--check)
 git push origin main && git push origin v<version>   # after the packages are up: a tag pushed before a failed publish would be public alone
+# Verify a download with `sha256sum -c SHA256SUMS` from the directory the
+# binaries are in. It prints exactly one warning — "1 line is improperly
+# formatted" — because the fingerprint on the first line is not a checksum, and
+# a `#` does not silence it (measured: GNU sha256sum and BSD shasum both read a
+# comment line as malformed). All five lines verify and the exit code is 0; the
+# warning is the fingerprint, and comparing it is what the release step is for.
+
 # The tag push runs CI (`release-digest` job), which makes the same SHA256SUMS
 # from the same source and the pinned toolchains. Compare it with the local
 # file: equal digests mean the published binaries came from the commit the tag
