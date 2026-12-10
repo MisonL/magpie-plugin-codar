@@ -112,8 +112,18 @@ These are measured gaps, not open bugs. Do not "fix" them by guessing:
     is measured, not assumed: `GET /api/codar/activities/mine` answered 200
     with zero activities, so `freeModelOf` says not available and the claim
     write cannot be driven until the vendor runs a campaign.
+  - the check-in's "already claimed" is not a wedge in the reader: measured on
+    2026-12-10, the vendor's own sentence and the hook's `until` agree to the
+    minute (22 h 07 m, `until` 2026-12-11T01:32:35Z), and the two days'
+    windows sit exactly 24 h 01 m apart — so the claim is on a 24-hour clock,
+    not a calendar day. The reason this plugin has never seen a *successful*
+    claim is that the desktop claims first, at about 09:32 Beijing each
+    morning; a check at 11:25 finds the window already used. Seeing the success
+    path from here needs a run between the window opening and the desktop's
+    own claim.
   - still unmeasured: whether a *renewed* token retires the previous one (only
-    measurable near expiry), and the claim write itself (no campaign).
+    measurable near expiry), and the claim write itself (no campaign, and the
+    desktop gets there first).
 
 ## Pending measurements
 
@@ -130,6 +140,10 @@ watcher — so a check nobody runs is a check that does not exist.
 If the token is renewed by the desktop before that date, the question answers
 itself: the magpie copy would start refusing with a 401, and the card would say
 so.
+
+A third one has no date, because it is a race: the check-in's success path is
+claimed by the desktop at about 09:32 Beijing, so a run has to land between the
+window opening and that claim to see it.
 
 ## Traps
 
