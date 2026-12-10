@@ -1,9 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
-	"bufio"
 	"errors"
 	"fmt"
 	"io"

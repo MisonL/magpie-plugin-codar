@@ -235,7 +235,12 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "24"
-      - run: cd native && go vet ./... && go test ./...
+      # gofmt is a separate question from vet and test: a file whose imports
+      # were pasted out of order compiles, vets and passes, and shows up as
+      # diff noise in every later change to it. `gofmt -l` exits 0 whatever it
+      # lists, so the check is for an empty list (2026-12-10; main_test.go's
+      # imports had been out of order since the test was written).
+      - run: cd native && test -z "$(gofmt -l .)" && go vet ./... && go test ./...
       # the Windows artifact must come from Go 1.26.7 under a go 1.24 module,
       # as the desktop's Windows sidecar does (its DefaultGODEBUG is the go
       # 1.24 set); the script refuses a build whose defaults are not the
