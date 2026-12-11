@@ -118,9 +118,10 @@ These are measured gaps, not open bugs. Do not "fix" them by guessing:
     windows sit exactly 24 h 01 m apart — so the claim is on a 24-hour clock,
     not a calendar day. The reason this plugin has never seen a *successful*
     claim is that the desktop claims first, at about 09:32 Beijing each
-    morning; a check at 11:25 finds the window already used. Seeing the success
-    path from here needs a run between the window opening and the desktop's
-    own claim.
+    morning; a check at 11:25 finds the window already used. Measured again
+    2026-12-11: the window opened at 09:32:35 Beijing and a run at 09:58
+    already found it used, so that opening-to-claim gap is about three
+    seconds — not a gap a run from here can land in.
   - still unmeasured: whether a *renewed* token retires the previous one (only
     measurable near expiry), and the claim write itself (no campaign, and the
     desktop gets there first).
@@ -141,9 +142,15 @@ If the token is renewed by the desktop before that date, the question answers
 itself: the magpie copy would start refusing with a 401, and the card would say
 so.
 
-A third one has no date, because it is a race: the check-in's success path is
-claimed by the desktop at about 09:32 Beijing, so a run has to land between the
-window opening and that claim to see it.
+A third one is a race that is now measured, so it is no longer a plan: the
+check-in's success path is claimed by the desktop at 09:32:3x Beijing every
+morning, and the gap between the window opening and that claim is about three
+seconds. Two consecutive `until` values (the claim time plus 24 h) were
+2026-12-11T01:32:35.223Z and 2026-12-12T01:32:38.568Z: exactly 24.00 h apart,
+three seconds of drift. A run at 09:58 found the window already used, as every
+earlier run did. Seeing the success path from this machine would mean firing
+inside those three seconds, a day after the desktop — the loss is expected, not
+a defect in the reader, and this is as far as the measurement goes from here.
 
 ## Traps
 
