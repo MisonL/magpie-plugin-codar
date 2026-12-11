@@ -52,6 +52,7 @@ CODAR_OFFLINE=1 node --test test/*.test.mjs   # the suite, a minute or two
                                               # the internal disk (2026-12-11), against
                                               # 333 s for that one file here
 CODAR_OFFLINE=1 bun test                      # the same, on the runtime magpie uses
+cd native && test -z "$(gofmt -l .)"             # the Go tree is formatted (CI runs it too)
 node scripts/build-native.mjs --check --strict   # every binary is from this source
 node scripts/native-packages.mjs --check         # the five staged packages match
 node scripts/tarball.mjs --require-bun --require-builds   # pack, install, run inside
