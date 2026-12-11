@@ -43,7 +43,14 @@ small Go proxy that reproduces the desktop sidecar's HTTP transport.
 ```sh
 CODAR_OFFLINE=1 node --test test/*.test.mjs   # the suite, a minute or two
                                               # (the browser tests are ~40 s of it,
-                                              #  and skip where there is no Chrome)
+                                              #  and skip where there is no Chrome).
+                                              # Six to eight minutes means the volume,
+                                              # not a hang: `plugin.test.mjs` runs
+                                              # `scripts/tarball.mjs` in several tests,
+                                              # which packs and installs — the same
+                                              # suite took 80 s from a packed copy on
+                                              # the internal disk (2026-12-11), against
+                                              # 333 s for that one file here
 CODAR_OFFLINE=1 bun test                      # the same, on the runtime magpie uses
 node scripts/build-native.mjs --check --strict   # every binary is from this source
 node scripts/native-packages.mjs --check         # the five staged packages match
