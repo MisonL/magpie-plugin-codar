@@ -170,6 +170,14 @@ a defect in the reader, and this is as far as the measurement goes from here.
   binary): `main_test.go` sat newer than every binary all afternoon while
   `--check` stayed green, and that is correct. An earlier version of this
   note said the opposite.
+- One `test` run in twelve (2026-12-10T10:22Z, macos-latest, `bun`) was
+  reported red without a failing test: the job was `cancelled` at 10:37:12 by
+  its own 15-minute budget after starting at 10:22:10, and the suite's tests
+  are each budgeted (Bun's default is 5 s), so the process was stuck *after*
+  the tests. GitHub keeps no log for a cancelled job — `BlobNotFound` from the
+  logs API — so nothing named the child. The `bun test` step now has its own
+  8-minute budget, which puts the timeout on that step in the UI. Whether it
+  recurs is the open question; a rerun of the same commit was green.
 - A test that spawns a child must allow **more** time than the child's own
   limit. Bun's default is 5 s per test and Node has none, so on Bun the smaller
   budget decides: `execFile(..., { timeout: 15000 })` inside a test with no

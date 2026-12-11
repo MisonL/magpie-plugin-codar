@@ -61,7 +61,16 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "24"
+      # The suite's own tests are budgeted (Bun's default is 5 s each, and the
+      # slow ones say so), so a run that takes minutes is stuck *after* the
+      # tests — a child holding the event loop open, which is the Chrome
+      # process-group trap below. Measured 2026-12-10 on macos-latest: the job
+      # started 10:22:10 and was cancelled at 10:37:12 by the job's own 15-min
+      # budget, reported as `cancelled`, and GitHub keeps no log for a
+      # cancelled job (`BlobNotFound`), so nothing named what hung. A step
+      # budget puts the timeout on this step in the UI instead of on the job.
       - run: bun test
+        timeout-minutes: 8
 
   # On a tag only: the five builds this run made, as digests, in one file a
   # release can be compared against. The binaries that ship are built on the
