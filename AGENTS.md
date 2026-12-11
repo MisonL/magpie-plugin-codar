@@ -156,7 +156,10 @@ a defect in the reader, and this is as far as the measurement goes from here.
 
 - `magpie plugin list` can hang (host side, not this plugin). Verify an install
   by importing the installed copy instead of asking the CLI.
-- The browser tests spawn Chrome. They must be killed as a **process group**:
+- The browser tests spawn Chrome, but only under Node: `CHROME` is empty when
+  `typeof Bun === "undefined"` is false, so a `bun test` run has no Chrome in it
+  at all and those eight tests report as skipped. They must be killed as a
+  **process group**:
   a plain SIGKILL leaves helpers re-parented to 1 holding the stderr pipe, and
   node then waits on that pipe forever. If a run hangs, look for
   `magpie-page-*` profiles and orphaned `Chrome Helper` processes.
@@ -170,14 +173,18 @@ a defect in the reader, and this is as far as the measurement goes from here.
   binary): `main_test.go` sat newer than every binary all afternoon while
   `--check` stayed green, and that is correct. An earlier version of this
   note said the opposite.
-- One `test` run in twelve (2026-12-10T10:22Z, macos-latest, `bun`) was
-  reported red without a failing test: the job was `cancelled` at 10:37:12 by
-  its own 15-minute budget after starting at 10:22:10, and the suite's tests
-  are each budgeted (Bun's default is 5 s), so the process was stuck *after*
-  the tests. GitHub keeps no log for a cancelled job — `BlobNotFound` from the
-  logs API — so nothing named the child. The `bun test` step now has its own
-  8-minute budget, which puts the timeout on that step in the UI. Whether it
-  recurs is the open question; a rerun of the same commit was green.
+- One `test` run in twelve (2026-12-10T10:22Z, macos-latest, `bun`) went red
+  with no failing test: the job was `cancelled` at 10:37:12 by its own 15-minute
+  budget, where a normal run of that suite is 64 s ("Ran 618 tests across 6
+  files [64.46s]", 2026-12-11). The hour therefore passed *after* every test
+  had reported — a child keeping the process open at exit — and the browser
+  tests are not it, because under Bun they skip by design
+  (`signinpage-ui.test.mjs` drives Chrome only when `typeof Bun ===
+  "undefined"`), leaving only what the native and tarball tests spawn. Which
+  child is unknown and stays unknown: GitHub keeps no log for a cancelled job
+  (`BlobNotFound`), and the same commit rerun was green. An unexplained flake
+  is not a bug to guess at — the step now carries an 8-minute budget so the
+  next one *fails* rather than cancels, and a failed job keeps its log.
 - A test that spawns a child must allow **more** time than the child's own
   limit. Bun's default is 5 s per test and Node has none, so on Bun the smaller
   budget decides: `execFile(..., { timeout: 15000 })` inside a test with no
