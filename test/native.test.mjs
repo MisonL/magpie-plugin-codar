@@ -142,6 +142,21 @@ test("a byte view leaves as its own bytes, whatever kind of view it is", NO_UNIX
 // fakeProxyEcho writes the body it received to FAKE_PROXY_LOG, one hex line
 // per request, so a test can see the bytes that reached the wire.
 const fakeProxyEcho = `#!/usr/bin/env node
+// The real proxy stops when its stdin closes (main.go drains os.Stdin, and the
+// transport spawns it with a pipe for exactly that reason). A stand-in that
+// does not watch stdin outlives every run that starts one: twenty-five of them
+// were still alive on this machine on 2026-12-11, the oldest four days old,
+// each holding two sockets whose peer was gone. So the stand-in keeps the same
+// contract as the thing it stands in for.
+process.stdin.on("end", () => process.exit(0))
+process.stdin.on("error", () => process.exit(0))
+process.stdin.resume()
+// The real proxy stops when its stdin closes (main.go drains os.Stdin, and the
+// transport spawns it with a pipe for exactly that reason). A stand-in that
+// does not watch stdin outlives every run that starts one: twenty-five of them
+// were still alive on this machine on 2026-12-11, the oldest four days old,
+// each holding two sockets whose peer was gone. So the stand-in keeps the same
+// contract as the thing it stands in for.
 import { createServer } from "node:net"
 import { appendFileSync, rmSync, writeFileSync } from "node:fs"
 const argv = process.argv.slice(2)
@@ -1057,6 +1072,21 @@ const INSTALL_MS = 180000
 // protocol and answers every request, logging one line per start so a test
 // can see that a new process was started.
 const fakeProxy = `#!/usr/bin/env node
+// The real proxy stops when its stdin closes (main.go drains os.Stdin, and the
+// transport spawns it with a pipe for exactly that reason). A stand-in that
+// does not watch stdin outlives every run that starts one: twenty-five of them
+// were still alive on this machine on 2026-12-11, the oldest four days old,
+// each holding two sockets whose peer was gone. So the stand-in keeps the same
+// contract as the thing it stands in for.
+process.stdin.on("end", () => process.exit(0))
+process.stdin.on("error", () => process.exit(0))
+process.stdin.resume()
+// The real proxy stops when its stdin closes (main.go drains os.Stdin, and the
+// transport spawns it with a pipe for exactly that reason). A stand-in that
+// does not watch stdin outlives every run that starts one: twenty-five of them
+// were still alive on this machine on 2026-12-11, the oldest four days old,
+// each holding two sockets whose peer was gone. So the stand-in keeps the same
+// contract as the thing it stands in for.
 import { createServer } from "node:net"
 import { appendFileSync, rmSync, writeFileSync } from "node:fs"
 const argv = process.argv.slice(2)
@@ -1251,6 +1281,21 @@ test("a proxy that dies is replaced, not mourned", { skip: process.platform === 
 // is started, and answers like fakeProxy after that: one transient start
 // failure, then a working proxy.
 const fakeProxyFailsOnce = `#!/usr/bin/env node
+// The real proxy stops when its stdin closes (main.go drains os.Stdin, and the
+// transport spawns it with a pipe for exactly that reason). A stand-in that
+// does not watch stdin outlives every run that starts one: twenty-five of them
+// were still alive on this machine on 2026-12-11, the oldest four days old,
+// each holding two sockets whose peer was gone. So the stand-in keeps the same
+// contract as the thing it stands in for.
+process.stdin.on("end", () => process.exit(0))
+process.stdin.on("error", () => process.exit(0))
+process.stdin.resume()
+// The real proxy stops when its stdin closes (main.go drains os.Stdin, and the
+// transport spawns it with a pipe for exactly that reason). A stand-in that
+// does not watch stdin outlives every run that starts one: twenty-five of them
+// were still alive on this machine on 2026-12-11, the oldest four days old,
+// each holding two sockets whose peer was gone. So the stand-in keeps the same
+// contract as the thing it stands in for.
 import { createServer } from "node:net"
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 const argv = process.argv.slice(2)
@@ -1284,6 +1329,21 @@ server.listen(address, () => writeFileSync(ready, JSON.stringify({ transport, ad
 // accepts only that path now — so what the fixture models is a socket nothing
 // is listening on, not a socket the plugin never asked for.
 const fakeProxyDeafTwice = `#!/usr/bin/env node
+// The real proxy stops when its stdin closes (main.go drains os.Stdin, and the
+// transport spawns it with a pipe for exactly that reason). A stand-in that
+// does not watch stdin outlives every run that starts one: twenty-five of them
+// were still alive on this machine on 2026-12-11, the oldest four days old,
+// each holding two sockets whose peer was gone. So the stand-in keeps the same
+// contract as the thing it stands in for.
+process.stdin.on("end", () => process.exit(0))
+process.stdin.on("error", () => process.exit(0))
+process.stdin.resume()
+// The real proxy stops when its stdin closes (main.go drains os.Stdin, and the
+// transport spawns it with a pipe for exactly that reason). A stand-in that
+// does not watch stdin outlives every run that starts one: twenty-five of them
+// were still alive on this machine on 2026-12-11, the oldest four days old,
+// each holding two sockets whose peer was gone. So the stand-in keeps the same
+// contract as the thing it stands in for.
 import { createServer } from "node:net"
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -2943,6 +3003,43 @@ test("which transport carried a request is answered per request, not per last wr
     else process.env.FAKE_PROXY_LOG = saved.log
     globalThis.fetch = savedFetch
     await closeProxy()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("the stand-in proxies stop when their stdin closes, as the real one does", { skip: process.platform === "win32", timeout: 30_000 }, async () => {
+  // main.go drains os.Stdin and the transport spawns the proxy with a pipe for
+  // that reason, so a proxy whose host ends goes with it. The stand-ins the
+  // tests write did not watch stdin at all: every run left one behind, and on
+  // 2026-12-11 twenty-five were still alive here, the oldest four days old,
+  // each holding two sockets whose peer was gone. Removing the drain from a
+  // stand-in must therefore cost this test a red, or the leak comes back
+  // silently (measured: one leftover per run without it, none with it).
+  const dir = mkdtempSync(join(tmpdir(), "codar-native-stdin-"))
+  const bin = join(dir, "fake-proxy.mjs")
+  writeFileSync(bin, fakeProxy)
+  chmodSync(bin, 0o755)
+  let proxy
+  try {
+    const { spawn } = await import("node:child_process")
+    const ready = join(dir, "ready.json")
+    proxy = spawn(process.execPath, [bin, "-listen", "unix", "-address", join(dir, "proxy.sock"), "-ready", ready], {
+      env: { ...process.env, FAKE_PROXY_LOG: join(dir, "starts.log") },
+      stdio: ["pipe", "ignore", "ignore"],
+    })
+    const deadline = Date.now() + 10_000
+    while (!existsSync(ready) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50))
+    assert.ok(existsSync(ready), "the stand-in never wrote its ready file")
+    const exited = new Promise((resolve) => proxy.once("exit", resolve))
+    proxy.stdin.end()
+    const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r("still running"), 10_000))])
+    assert.notEqual(code, "still running", "closing stdin did not stop the stand-in, so every run that starts one leaves it behind")
+  } finally {
+    // A stand-in that ignores stdin keeps this process alive after the
+    // assertion has already failed: measured 2026-12-11, the red test reported
+    // in 10.5 s and the run then never exited. Killing it here keeps a failure
+    // a failure instead of a hang.
+    try { proxy?.kill?.("SIGKILL") } catch {}
     rmSync(dir, { recursive: true, force: true })
   }
 })
