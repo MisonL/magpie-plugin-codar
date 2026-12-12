@@ -1175,6 +1175,19 @@ export async function CodarPlugin(input) {
             ...(signal ? { signal } : {}),
           })
         } catch (e) {
+          // The refusal's own words, cut, and never a sentence that reads as
+          // this attempt's success: the same body arriving as a 4xx (a gateway
+          // rewriting the status is this code's own documented reason to read
+          // the body at all) drew 「签到成功（约 23 小时后可重试）」 over an
+          // outcome of failed, while the 2xx branch's saneCard refused exactly
+          // that line. Declared at the catch's own level, not inside the branch
+          // that reads the body: the non-JSON path answers from here too, and a
+          // block-scoped const left it a ReferenceError whose message became the
+          // card (2026-12-12 review).
+          const failureLine = () => {
+            const said = scrub(whyOf(e), token)
+            return said && !successSaidIn(said) ? said : ""
+          }
           // The host gave up, or this request's own clock ran out, while the
           // write may already have landed: the day is spent either way, so the
           // card says the result is unknown instead of "failed" over a claim
@@ -1249,16 +1262,6 @@ export async function CodarPlugin(input) {
             const wRefused = Boolean(w) && (saidNo(w.success) || refusedCode(wCode) || Boolean(wWord && wWord !== "already_claimed"))
             const wordCode = errorCodeOf(body)
             const deniedFlat = saidNo(body.success) || wRefused || Boolean(wordCode && wordCode !== "already_claimed")
-            // The refusal's own words, cut, and never a sentence that reads as
-            // this attempt's success: the same body arriving as a 4xx (a
-            // gateway rewriting the status is this code's own documented
-            // reason to read the body at all) drew 「签到成功（约 23 小时后可
-            // 重试）」 over an outcome of failed, while the 2xx branch's
-            // saneCard refused exactly that line (2026-12-12 review).
-            const failureLine = () => {
-              const said = scrub(whyOf(e), token)
-              return said && !successSaidIn(said) ? said : ""
-            }
             const successSaid = successSaidIn(words)
             const deep = deepRefusal(body)
             if (deep && deepAlready(deep)) return alreadyAnswer(deepSecs(deep, secs))
