@@ -84,6 +84,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -214,16 +215,7 @@ func main() {
 
 	if *ready != "" {
 		data, _ := json.Marshal(readyInfo(network, addr, os.Getpid(), token))
-		// Written beside the target and renamed into place: a reader polling
-		// the path used to be able to open a half-written file, and the plugin's
-		// tolerance for that (size, retry, deadline) is a repair, not a
-		// guarantee (2026-11-29 review).
-		tmp := *ready + ".part"
-		if err := os.WriteFile(tmp, data, 0o600); err != nil {
-			failStartup("ready file %s: %v", tmp, err)
-		}
-		if err := os.Rename(tmp, *ready); err != nil {
-			_ = os.Remove(tmp)
+		if err := writeReady(*ready, data); err != nil {
 			failStartup("ready file %s: %v", *ready, err)
 		}
 	}
@@ -546,6 +538,47 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 // a dead socket does (measured 2026-11-23) — and, on TCP, the per-run header
 // token. A test pins the shape: a renamed or missing pid would quietly turn
 // the host's sweep into "keep everything", which is safe but never cleans.
+// writeReady publishes data at path: written beside it and renamed, so a
+// reader polling the path cannot open a half-written file (2026-11-29 review).
+//
+// The side file is created with O_EXCL rather than os.WriteFile, which opens
+// with O_TRUNC and follows a symlink: a `.part` planted by another step of the
+// same user received the nonce/pid/token JSON, and rename then published the
+// symlink itself as the ready file, leaving that JSON in the planted target
+// after the proxy exited (measured 2026-12-12). A stale `.part` of our own is
+// the case that must still work, so EEXIST unlinks the name once and retries —
+// removing a planted link, never the file it names.
+func writeReady(path string, data []byte) error {
+	tmp := path + ".part"
+	open := func() (*os.File, error) {
+		return os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
+	}
+	f, err := open()
+	if errors.Is(err, fs.ErrExist) {
+		if rmErr := os.Remove(tmp); rmErr != nil {
+			return rmErr
+		}
+		f, err = open()
+	}
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(data)
+	cerr := f.Close()
+	if werr != nil || cerr != nil {
+		_ = os.Remove(tmp)
+		if werr != nil {
+			return werr
+		}
+		return cerr
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 func readyInfo(network, addr string, pid int, token string) map[string]string {
 	info := map[string]string{"transport": network, "address": addr, "pid": strconv.Itoa(pid)}
 	// nonce echoes the handle the parent made for this spawn. A ready file
@@ -736,6 +769,11 @@ func (f *forwarder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
+	// The head is in hand, so the watchdog's job is done — here, not after
+	// WriteHeader: a timer expiring between Do returning and that later Stop
+	// cancelled the context under a body the vendor had already sent, turning
+	// a complete answer into an aborted connection (2026-12-12 review).
+	idle.Stop()
 
 	// A Connection header names further hop-by-hop fields (RFC 7230 §6.1):
 	// those travel with this hop only, whatever their names are.
@@ -772,7 +810,6 @@ func (f *forwarder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// passes, which cancels this request through r.Context; a second timer
 	// here would have to guess the same number, and the one it had measured
 	// the client's write instead (a slow reader looked like a dead vendor).
-	idle.Stop()
 	if _, err := io.Copy(&flushingWriter{w: w, flush: flush}, resp.Body); err != nil {
 		// The vendor stopped before it said it was done. Go's server would
 		// still close a chunked body with its terminal chunk on the way out,

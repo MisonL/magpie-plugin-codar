@@ -1056,6 +1056,63 @@ func TestReadyInfoPublishesTheAddressItsPidAndTheTCPToken(t *testing.T) {
 	}
 }
 
+// TestWriteReadyNeverWritesThroughAPlantedPartsFile pins the O_EXCL side-file:
+// os.WriteFile opened `.part` with O_TRUNC and followed a symlink, so a link
+// planted there received the nonce/pid/token JSON and rename published the
+// link itself, leaving that JSON behind after the proxy exited (2026-12-12
+// review). The published ready must be a regular file we wrote.
+func TestWriteReadyNeverWritesThroughAPlantedPartsFile(t *testing.T) {
+	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready.json")
+	victim := filepath.Join(dir, "victim.txt")
+	if err := os.WriteFile(victim, []byte("VICTIM-DATA"), 0o644); err != nil {
+		t.Fatalf("victim: %v", err)
+	}
+	if err := os.Symlink(victim, ready+".part"); err != nil {
+		t.Fatalf("plant the link: %v", err)
+	}
+	body := []byte(`{"nonce":"deadbeef","pid":"1","transport":"unix"}`)
+	if err := writeReady(ready, body); err != nil {
+		t.Fatalf("writeReady: %v", err)
+	}
+	if got, err := os.ReadFile(victim); err != nil || string(got) != "VICTIM-DATA" {
+		t.Fatalf("the planted target was written through: %q err=%v", got, err)
+	}
+	info, err := os.Lstat(ready)
+	if err != nil {
+		t.Fatalf("the ready file is missing: %v", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		t.Fatal("the published ready is a symlink, not the file we wrote")
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("the ready file's mode is %v, not 0600", info.Mode().Perm())
+	}
+	if got, _ := os.ReadFile(ready); string(got) != string(body) {
+		t.Fatalf("the ready file holds %q", got)
+	}
+	if _, err := os.Lstat(ready + ".part"); !os.IsNotExist(err) {
+		t.Fatal("the side file was left behind")
+	}
+}
+
+// TestWriteReadyReplacesItsOwnStaleSideFile is the case the retry exists for:
+// a proxy that died between the write and the rename leaves a regular .part,
+// and the next start must publish normally.
+func TestWriteReadyReplacesItsOwnStaleSideFile(t *testing.T) {
+	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready.json")
+	if err := os.WriteFile(ready+".part", []byte("half-written"), 0o600); err != nil {
+		t.Fatalf("stale side file: %v", err)
+	}
+	if err := writeReady(ready, []byte("complete")); err != nil {
+		t.Fatalf("a stale side file of our own blocked the publish: %v", err)
+	}
+	if got, _ := os.ReadFile(ready); string(got) != "complete" {
+		t.Fatalf("the ready file holds %q", got)
+	}
+}
+
 // TestRemoveReadyAndOwnDirKeepsADirectoryThatIsNotOurs pins the prefix rule on
 // the one cleanup path that deletes a directory. "Whatever holds the ready
 // file" is wider than "this process's own directory": removing it once took a
