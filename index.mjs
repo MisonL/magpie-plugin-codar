@@ -1035,7 +1035,13 @@ export async function CodarPlugin(input) {
           // and when the deep node has none, a fallback that itself reads as
           // this attempt's success is no fallback: a failure line that says
           // "签到成功" tells the user the day landed
-          const saidInner = typeof inner?.message === "string" ? scrub(inner.message, token) : ""
+          // The deep node's own sentence gets the same veto the fallback below
+          // already had: `{code:200, message:"签到成功", data:{code:500,
+          // message:"签到成功"}}` drew 「签到成功」 over an outcome of failed
+          // (2026-12-12 review), which is the flat path's 2026-11-27 defect one
+          // wrapper down.
+          const saidInnerRaw = typeof inner?.message === "string" ? scrub(inner.message, token) : ""
+          const saidInner = saidInnerRaw && !successSaidIn(saidInnerRaw) ? saidInnerRaw : ""
           const sane = typeof fallback === "string" && !successSaidIn(fallback) ? fallback : ""
           return { outcome: "failed", message: saidInner || sane || "签到失败" }
         }
@@ -1243,10 +1249,20 @@ export async function CodarPlugin(input) {
             const wRefused = Boolean(w) && (saidNo(w.success) || refusedCode(wCode) || Boolean(wWord && wWord !== "already_claimed"))
             const wordCode = errorCodeOf(body)
             const deniedFlat = saidNo(body.success) || wRefused || Boolean(wordCode && wordCode !== "already_claimed")
+            // The refusal's own words, cut, and never a sentence that reads as
+            // this attempt's success: the same body arriving as a 4xx (a
+            // gateway rewriting the status is this code's own documented
+            // reason to read the body at all) drew 「签到成功（约 23 小时后可
+            // 重试）」 over an outcome of failed, while the 2xx branch's
+            // saneCard refused exactly that line (2026-12-12 review).
+            const failureLine = () => {
+              const said = scrub(whyOf(e), token)
+              return said && !successSaidIn(said) ? said : ""
+            }
             const successSaid = successSaidIn(words)
             const deep = deepRefusal(body)
             if (deep && deepAlready(deep)) return alreadyAnswer(deepSecs(deep, secs))
-            if (deep) return deepAnswer(deep, (secs ? waitIn(scrub(whyOf(e), token), secs) : scrub(whyOf(e), token)) || "签到失败")
+            if (deep) return deepAnswer(deep, secs ? waitIn(failureLine() || "签到失败", secs) : failureLine() || "签到失败")
             // On the error branch a success word is this attempt's claim only
             // when the body also states a business code that can carry one:
             // 200 (the business layer said yes, whatever the hop in front of it
@@ -1282,10 +1298,10 @@ export async function CodarPlugin(input) {
             // `data` or a code in words still vetoes, as it does there.
             const claimStated = claimedWord(words) && !wRefused && !(wordCode && wordCode !== "already_claimed") && (bc === 400 || bc === 200 || Number.isNaN(bc))
             if (claimStated) return alreadyAnswer(secs)
-            if (deniedFlat) return { outcome: "failed", message: (secs ? waitIn(scrub(whyOf(e), token), secs) : scrub(whyOf(e), token)) || "签到失败" }
-            if (secs) return { outcome: "failed", message: waitIn(scrub(whyOf(e), token), secs) }
+            if (deniedFlat) return { outcome: "failed", message: secs ? waitIn(failureLine() || "签到失败", secs) : failureLine() || "签到失败" }
+            if (secs) return { outcome: "failed", message: waitIn(failureLine() || "签到失败", secs) }
           }
-          return { outcome: "failed", message: scrub(whyOf(e), token) || "签到失败" }
+          return { outcome: "failed", message: failureLine() || "签到失败" }
         }
 
         const code = codeOf(r?.code) // an object code must not throw (see pointsOf)

@@ -1918,6 +1918,12 @@ test("a claim the vendor refused is not reported as claimed", async () => {
     ["flat false beside code 200", { code: 200, success: false, message: "系统繁忙" }],
     ["wrapped false", { code: 200, data: { success: false, message: "系统繁忙" } }],
     ["a code in words", { code: "already_claimed" }],
+    // A stated 0 — and the null/false/[] that codeOf folds to it — is this
+    // endpoint's refusal: freeModelOf says so on the read, and the write read
+    // it as a claim, so the card said 已领取免费模型 and latched it against
+    // every later check-in (2026-12-12 review).
+    ["a zero inside data", { code: 200, data: { code: 0, message: "活动已结束" } }],
+    ["a null inside data", { code: 200, data: { code: null } }],
   ]
   for (const [i, [name, answer]] of shapes.entries()) {
     // its own account: the record of claimed campaigns is per account and
@@ -1939,6 +1945,36 @@ test("a claim the vendor refused is not reported as claimed", async () => {
     const again = await call()
     assert.equal(again.writes, 1, `${name}: the campaign was not recorded as claimed`)
   }
+})
+
+test("a failed check-in never draws the vendor's success word, whatever the status", async () => {
+  // The flat 2xx path refuses a failure line that reads as a claim (2026-11-27
+  // review). The same body arriving as a 400 or a 429 — a gateway rewriting the
+  // status is this code's own documented reason to read the body at all — drew
+  // 「签到成功（约 23 小时后可重试）」 over an outcome of failed, and the deep
+  // wrapper drew 「签到成功」 too, so the person was told the day landed while
+  // magpie had settled it as failed (2026-12-12 review).
+  const p = await CodarPlugin()
+  const token = mkToken({ username: "user_failed_line", exp: Math.floor(Date.now() / 1000) + 86400 })
+  const cases = [
+    ["flat 400", 400, { code: 200, message: "签到成功", success: false, data: { retry_after: 82800 } }],
+    ["flat 429", 429, { code: 200, message: "签到成功", success: false, data: { retry_after: 82800 } }],
+    ["deep 200", 200, { code: 200, message: "签到成功", data: { code: 500, message: "签到成功" } }],
+  ]
+  for (const [name, status, body] of cases) {
+    const r = await withFetch({ "POST /v1/daily-sign": { status, body } }, async () => p.auth.checkin(async () => ({ type: "api", key: token })))
+    assert.equal(r.outcome, "failed", `${name}: the outcome is a failure`)
+    assert.doesNotMatch(r.message, /成功/, `${name}: the card does not say the day landed`)
+    assert.match(r.message, /签到失败/, `${name}: it says what happened`)
+  }
+  // a genuine refusal keeps the vendor's own words, and the wait it stated
+  const own = await withFetch(
+    { "POST /v1/daily-sign": { status: 400, body: { code: 200, message: "领取次数已达上限", success: false, data: { retry_after: 3600 } } } },
+    async () => p.auth.checkin(async () => ({ type: "api", key: token })),
+  )
+  assert.equal(own.outcome, "failed", "a refusal is still a failure")
+  assert.match(own.message, /领取次数已达上限/, "its own words are kept")
+  assert.match(own.message, /小时/, "and the wait it stated is still drawn")
 })
 
 test("a second campaign in the same process is claimed, not skipped", async () => {
@@ -3836,6 +3872,29 @@ test("an activity whose model ids spell the token is not drawn", async () => {
       assert.equal(free[0].name, "免费模型 · auto", `${label}: the split costs the activity`)
     }
   }
+})
+
+test("a split written in base64, base64url or hex is the key too", () => {
+  // The split detectors knew base32 and percent but not the two base codings
+  // or hex. Thirty six-character chunks of `base64(token)` therefore served as
+  // model ids, and the pieces reassembled into the whole token on the card and
+  // in the model table — while `scripts/catalog.mjs`'s own gate caught the same
+  // split, which is the shape this repository keeps paying for: one question,
+  // two answers (2026-12-12 review).
+  const token = "eyJhbGciOiJIUzI1NiJ9.eyJ1c2VybmFtZSI6InVzZXJfMTgwMjQxNjI4ODJfOTgwNSIsImV4cCI6MTc5NzAwMDAwMH0.c2lnbmF0dXJlc2lnbmF0dXJl"
+  const bytes = Buffer.from(token, "latin1")
+  const spellings = {
+    plain: token,
+    base64: bytes.toString("base64"),
+    base64url: bytes.toString("base64url"),
+    hex: bytes.toString("hex"),
+  }
+  for (const [label, spelled] of Object.entries(spellings)) {
+    assert.equal(testables.splitFields(spelled.match(/.{1,10}/g), token), true, `${label}: the pieces spell the key`)
+  }
+  const ids = spellings.base64.match(/.{1,6}/g)
+  const body = { data: ids.map((id) => ({ id, display_name: id, protocol: { type: "openai_chat_completions" } })) }
+  assert.equal(catalogOf(body, token), null, "a base64 split of the token is not a model list")
 })
 
 test("vendor strings are cleaned, and an id that needs cleaning is left out", () => {
