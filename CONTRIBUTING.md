@@ -49,9 +49,11 @@ reachable from somewhere: `build-native.mjs` builds and verifies the proxy,
 gates the packed artifact, `check-packed-install.mjs` and
 `check-proxy-start.mjs` are the checks CI runs where the suite cannot (Windows
 and macOS), and `release-digest.mjs` makes the sums a release is compared
-against. `catalog.mjs` writes `lib/catalog.mjs`, and it is the only one neither
-CI nor `prepublishOnly` runs: its `--check` needs the vendor's own token, so it
-sits in the release sequence instead, as the first step. `test/` holds the
+against. `catalog.mjs` writes `lib/catalog.mjs`, and it is the one gate
+`prepublishOnly` does not run: its `--check` reads the vendor's **public**
+endpoint — no token, no config — so CI runs it weekly in
+`.github/workflows/catalog.yml`, and it is the first step of the release
+sequence. `test/` holds the
 suite, and `native/` the Go proxy with its
 per-platform builds. A new module belongs in `lib/` unless it is a tool or a
 test; keep the entry module's imports to one line each so the load path stays
@@ -186,9 +188,9 @@ exit 2 and a misspelt `--require-bun` cannot silently skip the Bun half. `prepub
 before every publish; a bare `npm pack` does not run it, so use
 `node scripts/tarball.mjs` when checking an artifact by hand (add
 `--require-builds` to make a tree without `native/bin` an error rather than a
-named skip). Every CI job has
-a 10–20 minute timeout (15 for most, 20 for the macOS job, 10 for the digest
-one), so a hung vendor or a stalled child process cannot hold a runner for
+named skip). Every CI job but
+`conclusion` has a 10–20 minute timeout (15 for most, 20 for the macOS job, 10
+for the digest one), so a hung vendor or a stalled child process cannot hold a runner for
 hours.
 
 ## The native proxy binaries
@@ -232,7 +234,7 @@ since nothing is ever going to appear in it.
 
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.8–6.6 MB build (2.4–2.8 MB of tarball,
-plus the main package's 0.4 MB) instead of all five: 32.0 MB unpacked became
+plus the main package's 0.54 MB, measured 2026-12-12) instead of all five: 32.0 MB unpacked became
 about 7 MB on disk and a 13.3 MB download became about 3 MB. The `cpu` field is
 npm's spelling — `x64`, never Go's `amd64`, which npm refuses outright with
 `EBADPLATFORM` — while the binary inside keeps the Go-flavoured file name
@@ -244,7 +246,7 @@ what landed was the package manager's decision, and on Apple Silicon an x64
 runtime under Rosetta reports `x64` and needs the x64 build. A working tree
 without those packages falls back to `native/bin`, and an install with no
 platform package at all (an `npm install --omit=optional`, say) falls back to
-the plugin's ordinary fetch — the old fingerprint, see [Notes](#notes).
+the plugin's ordinary fetch — the old fingerprint, see the README's [Notes](https://github.com/MisonL/magpie-plugin-codar/blob/main/README.md#notes).
 
 Nothing runs at install time: there is no postinstall script. That is deliberate
 — Bun blocks postinstall scripts of packages it does not trust (measured on Bun
@@ -390,10 +392,11 @@ one cannot be filled in faithfully after the fact. Then:
 
 ```bash
 node scripts/catalog.mjs --check # the fallback catalog still matches the vendor's answer
-# It needs the desktop's own token (~/.codar/config.json), so it is the one
-# check in this file that neither CI nor prepublishOnly can run — and the one
-# that therefore went four records stale unnoticed, with a context window at
-# twice its real size on the model the fallback serves (2026-12-02 review).
+# It needs no token: the endpoint is public, so this runs on a fresh clone and
+# in CI (weekly, catalog.yml). prepublishOnly does not run it, which is why it
+# is the release sequence's first check — and the one that therefore went four
+# records stale unnoticed once, with a context window at twice its real size on
+# the model the fallback serves (2026-12-02 review).
 # A failed fetch exits 2 and means "ask again"; a green run means the file the
 # next offline user gets is the one the vendor is serving today.
 npm run native:all # the five platform builds, freshly

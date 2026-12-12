@@ -1394,7 +1394,7 @@ Initial release.
   Windows, including a formatting test that pins `.editorconfig`.
 
 [Unreleased]: https://github.com/MisonL/magpie-plugin-codar/compare/v0.3.4...HEAD
-[0.3.5]: https://github.com/MisonL/magpie-plugin-codar/releases/tag/v0.3.5
+[0.3.5]: https://github.com/MisonL/magpie-plugin-codar/compare/v0.3.4...HEAD
 [0.3.4]: https://github.com/MisonL/magpie-plugin-codar/releases/tag/v0.3.4
 [0.3.3]: https://github.com/MisonL/magpie-plugin-codar/releases/tag/v0.3.3
 [0.3.2]: https://github.com/MisonL/magpie-plugin-codar/releases/tag/v0.3.2

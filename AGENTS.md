@@ -41,16 +41,17 @@ small Go proxy that reproduces the desktop sidecar's HTTP transport.
 ## Commands
 
 ```sh
-CODAR_OFFLINE=1 node --test test/*.test.mjs   # the suite, a minute or two
-                                              # (the browser tests are ~40 s of it,
-                                              #  and skip where there is no Chrome).
-                                              # Six to eight minutes means the volume,
-                                              # not a hang: `plugin.test.mjs` runs
-                                              # `scripts/tarball.mjs` in several tests,
-                                              # which packs and installs — the same
-                                              # suite took 80 s from a packed copy on
-                                              # the internal disk (2026-12-11), against
-                                              # 333 s for that one file here
+CODAR_OFFLINE=1 node --test test/*.test.mjs   # the suite: a minute or two on an
+                                              # internal disk, six to eight here —
+                                              # the volume, not a hang, because
+                                              # `plugin.test.mjs` runs
+                                              # `scripts/tarball.mjs` in several
+                                              # tests (pack and install). The same
+                                              # suite ran in 80 s from a packed copy
+                                              # on the internal disk (2026-12-11),
+                                              # against 333 s for that file here.
+                                              # The browser tests are ~40 s of it
+                                              # and skip where there is no Chrome
 CODAR_OFFLINE=1 bun test                      # the same, on the runtime magpie uses
 cd native && test -z "$(gofmt -l .)"             # the Go tree is formatted (CI runs it too)
 node scripts/build-native.mjs --check --strict   # every binary is from this source
@@ -75,8 +76,10 @@ holds three of them to the same answer.
 ## Vendor facts worth not re-deriving
 
 - Two hosts, and the split matters. `API` is `https://api.claw.speedai.com`
-  (catalog, chat); `ACCOUNT` is `https://api.kuaipaper.com` (login, token,
-  points, check-in, activities, QR). A probe against the wrong one answers 404.
+  (catalog, chat, and the activities calls — `activities/mine`, the free-model
+  read and the claim all use `${API}`); `ACCOUNT` is
+  `https://api.kuaipaper.com` (login, token, points, check-in, QR). A probe
+  against the wrong one answers 404.
 - `/v1/codar/models` is **public** — it answers 200 without a token (measured
   again 2026-12-07). That is why `scripts/catalog.mjs` runs on a fresh clone:
   the config is an optional upgrade, and only a *refused* anonymous read asks
@@ -166,13 +169,15 @@ a defect in the reader, and this is as far as the measurement goes from here.
   by importing the installed copy instead of asking the CLI.
 - The browser tests spawn Chrome, but only under Node: `CHROME` is empty when
   `typeof Bun === "undefined"` is false, so a `bun test` run has no Chrome in it
-  at all and those eight tests report as skipped. They must be killed as a
-  **process group**:
+  at all: that file runs 8 tests and skips 6 (measured 2026-12-12). They must
+  be killed as a **process group**:
   a plain SIGKILL leaves helpers re-parented to 1 holding the stderr pipe, and
   node then waits on that pipe forever. If a run hangs, look for
   `magpie-page-*` profiles and orphaned `Chrome Helper` processes.
-- `scripts/tarball.mjs` packs and installs; it is the slowest test (~25 s) and
-  the one that fails when another npm run holds the cache.
+- `scripts/tarball.mjs` packs and installs; it is the slowest test — over 25 s
+  on an idle internal disk, minutes on a loaded or external-disk machine (see
+  the Commands block) — and the one that fails when another npm run holds the
+  cache.
 - The build's freshness is checked by mtime against what the compiler reads,
   so touching anything under `native/cmd` that goes into the build makes
   `--check` fail until you rebuild — `main.go` measured 2026-12-10: touching
