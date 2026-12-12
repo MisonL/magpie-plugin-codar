@@ -1804,11 +1804,23 @@ test("cancelling the page stops the vendor call it had in flight", async () => {
 test("an aborted SMS sign-in stops the page and answers nothing", async () => {
   const { startSignIn } = await import("../lib/signinpage.mjs")
   const sms = await startSignIn({ sendCode: async () => {}, verifyCode: async () => ({ token: TOKEN, username: "user_1" }) })
+  // Prove the URL answers *before* the abort, and require the refusal's reason
+  // after it: a string in assert.rejects' second slot is the assertion's
+  // message and validates nothing, so a page handed a dead address — every
+  // request refused from the first byte — read as "closed with it"
+  // (2026-12-12 review).
+  const live = await fetch(sms.url)
+  assert.equal(live.status, 200, "the page answers while it is open")
+  await live.body?.cancel?.()
   const ctl = new AbortController()
   const waiting = sms.wait(ctl.signal)
   ctl.abort()
   assert.equal(await waiting, null, "an aborted sign-in is no sign-in")
-  await assert.rejects(fetch(sms.url), "the listener is closed with it")
+  await assert.rejects(
+    fetch(sms.url),
+    (e) => /ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed/.test(String(e?.cause?.code ?? e?.code ?? e)),
+    "the listener is closed with it",
+  )
 })
 
 test("the sign-in page is one method the host can open, and it answers the token shape it renews", async () => {
@@ -8989,7 +9001,11 @@ test("the check-in answer's keys are the ones the host reads", async () => {
   )
   for (const key of Object.keys(r)) assert.ok(["outcome", "credit", "streak", "message", "until"].includes(key), `unknown key ${key}`)
   assert.ok(["claimed", "done", "failed"].includes(r.outcome))
-  assert.equal(typeof r.message, "string")
+  // Presence, not just "no unknown keys": forbidding extras alone let a mutant
+  // drop `until` from a claimed answer and stay green (2026-12-12 review), and
+  // `until` is the field the host re-asks on.
+  for (const key of ["outcome", "message", "until"]) assert.ok(key in r, `the host reads ${key} and the answer has no such key`)
+  assert.equal(typeof r.until, "number", "the stated window is a number")
 })
 
 test("the body's wait wins over the header's, on both the 2xx and the error path", async () => {
@@ -11077,6 +11093,29 @@ test("a client gate on the chat path reads the way the card reads it", async () 
   // a 403 that is not the gate keeps its bytes
   const plain = await answers.plain.json()
   assert.equal(plain.message, "forbidden", "an ordinary 403 was rewritten")
+})
+
+test("a streamed answer that names the gate is handed back as the stream it was", async () => {
+  // gatedChat reads a body only to decide, and the source says a streamed answer
+  // is left alone — but every chat route a test stubs answers JSON, so dropping
+  // the event-stream carve-out buffered a live stream and the suite stayed green
+  // (2026-12-12 review). Handing back the very Response the vendor produced is
+  // what "left alone" means.
+  const p = await CodarPlugin()
+  const opts = await p.auth.loader(async () => ({ type: "api", key: TOKEN }))
+  const original = new Response(
+    new ReadableStream({
+      start(c) {
+        c.enqueue(new TextEncoder().encode('data: {"code":"client_not_supported","message":"restricted"}\n\n'))
+      },
+    }),
+    { status: 403, headers: { "content-type": "text/event-stream" } },
+  )
+  const res = await withFetch({ "POST /v1/chat/stream": () => original }, async () =>
+    opts.fetch("https://api.kuaipaper.com/v1/chat/stream", { method: "POST", body: "{}" }),
+  )
+  assert.equal(res, original, "a streamed answer is not read to the end to judge it")
+  assert.equal(res.status, 403, "and it keeps the vendor's status")
 })
 
 test("the same gate on a 429 is the card's sentence too, and stays a 429", async () => {
