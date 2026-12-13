@@ -515,6 +515,40 @@ test("a refusal the page shows has what the page knows cut out of it", async () 
   }
 })
 
+test("a vendor sentence carrying a credential is cut before the page sees it", async () => {
+  // know() only scrubbed the values the person had typed, so on the QR path —
+  // where nothing has been typed yet — it was the identity, and a vendor
+  // sentence quoting the token reached the page whole, into a DOM that runs the
+  // vendor's own captcha script (2026-12-13 review). The shape pass now runs
+  // whatever was remembered.
+  const { startSignIn } = await import("../lib/signinpage.mjs")
+  const jwt = "eyJhbGciOiJIUzI1NiJ9." + Buffer.from(JSON.stringify({ username: "user_1" })).toString("base64url") + "." + "x".repeat(32)
+  const page = await startSignIn({
+    qrcode: async () => {
+      throw new Error(`生成失败 token=${jwt} Bearer ${jwt}`)
+    },
+    status: async () => ({ state: "waiting" }),
+    sendCode: async () => {},
+    verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
+    // Wired as index.mjs wires it: it cuts what the page already knows (the
+    // phone and the code), and no shape pass — that pass is know()'s job, and
+    // the case under test is the QR path where nothing has been typed yet.
+    clean: (said, body) => {
+      let out = String(said ?? "")
+      for (const v of [body?.phone, body?.code]) if (typeof v === "string" && v) out = testables.scrubLine(out, v)
+      return testables.cut(out, 400)
+    },
+  })
+  try {
+    const said = await (await pageFetch(`${page.url}qr`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()
+    assert.ok(said.error, "the failure is still reported")
+    assert.equal(/eyJ/.test(JSON.stringify(said)), false, `a credential reached the page: ${JSON.stringify(said).slice(0, 120)}`)
+    assert.equal(/eyJ/.test(String(page.state?.error ?? "")), false, "nor into the state the page paints")
+  } finally {
+    page.close()
+  }
+})
+
 test("a captcha that failed to load can be asked for again from the tab", async () => {
   // The page script sets capReady before the async load and never put it
   // back, so one failed ct4.js left the SMS tab with a disabled button and
@@ -668,6 +702,18 @@ test("a refusal in error.code or detail.code is a refusal, not a sign-in", async
   // read after it would fail for a name the token cannot supply
   const nameless = "eyJhbGciOiJIUzI1NiJ9." + Buffer.from(JSON.stringify({ sub: "u", exp: 9999999999 })).toString("base64url") + ".sig"
   assert.equal(wechatStatusOf({ code: 200, data: { status: "SUCCESS", token: nameless } }).state, "error", "a token with no account name finished the page")
+
+  // This endpoint states 200 on its own answers: measured 2026-12-13,
+  // {"code":200,"message":"生成成功"} for the scene and {"code":200,"message":
+  // "查询成功","data":{"status":"pending"}} for the poll. A stated code that is
+  // not 200 is therefore no answer, whatever stale SUCCESS body rides beside
+  // it — the shared refusal walk skips a stated 0 on purpose, because the
+  // catalog and the check-in use 0 as their success word (2026-12-12 review).
+  const signed = (code) => wechatStatusOf({ ...(code === undefined ? {} : { code }), data: { status: "SUCCESS", token: TOKEN } }).state
+  assert.equal(signed(200), "done", "the vendor's own code is a sign-in")
+  assert.equal(signed(undefined), "done", "and so is an answer that states none")
+  for (const code of [0, null, false, [], 500, "0"]) assert.equal(signed(code), "error", `code ${JSON.stringify(code)} beside SUCCESS finished the page`)
+  assert.equal(wechatStatusOf({ code: 200, message: "查询成功", success: true, data: { status: "pending", token: null, username: null } }).state, "waiting", "the measured pending shape still waits")
 })
 
 test("the sign-in page refuses to be framed, re-based or navigated, and leaks no referrer", async () => {
@@ -2041,6 +2087,47 @@ test("a check-in the vendor answers in a shape nobody expected still answers", a
   assert.ok(typeof r?.message === "string" && r.message.length > 0, "and the person is told something")
 })
 
+test("a check-in joined by a renewed credential does not inherit the old one's expiry", async () => {
+  // The single-flight entry is keyed by account, and its answer is about the
+  // credential it carried. The host can renew the token while that write is
+  // open: the second caller then waited for a write it never asked for and was
+  // told 登录已过期 about a token that was never sent (2026-12-13 review). One
+  // write at a time still holds; an expiry that belongs to someone else's
+  // credential is not this caller's answer.
+  const p = await CodarPlugin()
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url")
+  const mk = (jti) =>
+    b64({ alg: "HS256" }) + "." + b64({ username: "user_rotated", exp: Math.floor(Date.now() / 1000) + 86400, jti }) + "." + "x".repeat(32 - jti.length)
+  const old = mk("aaaa")
+  const live = mk("bbbb")
+  assert.notEqual(old, live, "the two credentials differ")
+  let posts = 0
+  const seen = []
+  const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } })
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async (url, init) => {
+    const u = String(url instanceof Request ? url.url : url)
+    const headers = url instanceof Request ? url.headers : new Headers(init?.headers ?? {})
+    if (!u.includes("daily-sign")) return json({ code: 200 })
+    posts += 1
+    const auth = String(headers.get("authorization") ?? "")
+    seen.push(auth.includes(old) ? "old" : auth.includes(live) ? "live" : "?")
+    if (auth.includes(old)) return json({ code: 401, message: "Token has expired" })
+    return json({ code: 200, message: "领取成功", data: { points: 10 } })
+  }
+  try {
+    const [a, b] = await Promise.all([
+      p.auth.checkin(async () => ({ type: "oauth", access: old })),
+      p.auth.checkin(async () => ({ type: "oauth", access: live })),
+    ])
+    assert.deepEqual(seen, ["old", "live"], "the second caller sent its own credential")
+    assert.equal(a.outcome, "failed", "the retired credential's write failed")
+    assert.equal(b.outcome, "claimed", "and the live one was not told to sign in again")
+  } finally {
+    globalThis.fetch = realFetch
+  }
+})
+
 test("two check-ins at once post the day once, and both are told the same thing", async () => {
   // POST /v1/daily-sign is not idempotent, and the host asks from more than one
   // place (the card and the scheduler, or two host windows). Without a
@@ -3061,6 +3148,19 @@ test("the config hook hands the config back, and a frozen one is left alone", as
   assert.equal(back, cfg, "the config it edited is the one it hands back")
   assert.ok(cfg.provider.codar, "and the entry is on it")
 
+  // Every shape a frozen or sealed config can arrive in, not only the one whose
+  // chain is already usable: normalising onto the host's object rejected the
+  // hook with a TypeError for the rest (2026-12-13 review).
+  for (const [label, cfg] of [
+    ["frozen empty", Object.freeze({})],
+    ["sealed empty", Object.seal({})],
+    ["frozen with a number for provider", Object.freeze({ provider: 5 })],
+    ["frozen provider", Object.freeze({ provider: Object.freeze({}) })],
+  ]) {
+    const out = await p.config(cfg)
+    assert.ok(out?.provider?.codar, `${label}: the hook answered no provider entry`)
+    assert.equal("codar" in (cfg.provider && typeof cfg.provider === "object" ? cfg.provider : {}), false, `${label}: the host's own object was written to`)
+  }
   const frozen = Object.freeze({ provider: Object.freeze({ other: Object.freeze({ name: "别的" }) }) })
   await assert.doesNotReject(async () => p.config(frozen), "a frozen config does not throw")
   assert.equal(frozen.provider.codar, undefined, "and nothing was written onto it")

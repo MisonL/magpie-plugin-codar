@@ -97,8 +97,12 @@ jobs:
         run: |
           set -e
           # the same script the releasing machine runs before it publishes, so
-          # the two outputs are comparable line for line
-          node scripts/release-digest.mjs | tee SHA256SUMS
+          # the two outputs are comparable line for line.
+          # Written with a redirection, not `| tee`: `set -e` does not apply to
+          # the left side of a pipeline, so a failing gate exited the step 0 and
+          # uploaded an empty SHA256SUMS, which `if-no-files-found: error`
+          # accepts because a 0-byte file is a file (2026-12-13 review).
+          node scripts/release-digest.mjs > SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-digest
@@ -253,7 +257,16 @@ jobs:
       # diff noise in every later change to it. `gofmt -l` exits 0 whatever it
       # lists, so the check is for an empty list (2026-12-10; main_test.go's
       # imports had been out of order since the test was written).
-      - run: cd native && test -z "$(gofmt -l .)" && go vet ./... && go test ./...
+      - run: |
+          cd native
+          # Captured, not substituted: `gofmt` exits 2 with an empty stdout
+          # when it cannot parse a file (a tools.go behind `//go:build ignore`
+          # never reaches vet or test), and `test -z "$(…)"` read that as "no
+          # files listed" (2026-12-13 review).
+          out=$(gofmt -l .) || exit 1
+          if [ -n "$out" ]; then echo "not gofmt:"; echo "$out"; exit 1; fi
+          go vet ./...
+          go test ./...
       # the Windows artifact must come from Go 1.26.7 under a go 1.24 module,
       # as the desktop's Windows sidecar does (its DefaultGODEBUG is the go
       # 1.24 set); the script refuses a build whose defaults are not the

@@ -272,6 +272,14 @@ function main(argv) {
     console.error(`native-packages: unrecognized argument ${unknown.join(" ")} (try --check, --stage or --publish)`)
     return 2
   }
+  // One action per call. `--publish --check` published nothing and exited 0 —
+  // the worst verdict of the lot, since the next step ships a main package
+  // whose optionalDependencies name platform packages nothing uploaded
+  // (2026-12-13 review).
+  if (args.size > 1) {
+    console.error(`native-packages: one of --check, --stage or --publish per call (got ${[...args].join(" ")})`)
+    return 2
+  }
   const manifest = JSON.parse(readFileSync(join(pkgRoot, "package.json"), "utf8"))
   // The manifest is part of what "ready to publish" means: a package.json
   // whose optionalDependencies no longer name a platform package installs
@@ -326,7 +334,7 @@ function main(argv) {
   const unverified = verifyArtifacts(buildDir(pkgRoot))
   if (unverified.length) {
     console.error(`native-packages: ${unverified.join("; ")}`)
-    return unverified.some((why) => /\bgo\b is not on PATH/.test(why)) ? 2 : 1
+    return unverified.some((why) => /is not on PATH/.test(why)) ? 2 : 1
   }
   const wrote = stageFromTree()
   for (const p of wrote) console.log(`staged ${p.name}@${manifest.version} -> ${p.dir}`)

@@ -802,18 +802,31 @@ export async function CodarPlugin(input) {
         const held0 = checkinInFlight.get(owner)
         if (held0) {
           const detach = join(held0)
+          let answer
           try {
-            return await held0.promise
+            answer = await held0.promise
           } finally {
             detach()
           }
+          // The entry's answer is about the credential the entry carried. The
+          // host can renew the token while that write is open, and then this
+          // caller holds a different one: returning "登录已过期" to it tells a
+          // person to sign in again on a token that was never sent, and the
+          // vendor may well have retired the old one (the renewal question
+          // AGENTS.md still lists as unmeasured). So the join still means one
+          // write at a time — the caller waited for it — but an expiry answer
+          // about someone else's credential is not this caller's answer: it
+          // runs its own write below (2026-12-13 review).
+          const aboutThisToken = held0.token === held
+          const expiry = answer?.outcome === "failed" && /登录已过期|登录已失效/.test(String(answer?.message ?? ""))
+          if (aboutThisToken || !expiry) return answer
         }
         // The body parses a few hundred lines of the vendor's answer, and a
         // shape it did not expect used to throw out of this hook: the host
         // logs it and the person sees nothing at all, not even "签到失败"
         // (2026-11-29 review). Everything the body does is inside this one
         // await, so one catch makes a throw an answer.
-        const entry = { waiters: 0, ctl: new AbortController(), promise: null }
+        const entry = { waiters: 0, ctl: new AbortController(), promise: null, token: held }
         // The body reads its cancellation from whichever argument carries it,
         // so the shared run is handed this entry's controller instead of the
         // first caller's signal: the callers' own cancellations are counted
@@ -2157,7 +2170,15 @@ export async function CodarPlugin(input) {
       // requests: the address must be read from this config, not from what
       // the host passes the loader.
       if (!config || typeof config !== "object" || Array.isArray(config)) config = {}
-      if (!config.provider || typeof config.provider !== "object" || Array.isArray(config.provider)) config.provider = {}
+      // A frozen or sealed config is copied before anything is written: the
+      // hook writes into the object the host hands over (that is how the host
+      // reads it back), and assigning onto a frozen one rejected with a
+      // TypeError one line before the try that exists for exactly that risk
+      // (2026-12-13 review). An extensible one keeps the in-place write.
+      if (!Object.isExtensible(config)) config = { ...config }
+      const provider = config.provider
+      if (!provider || typeof provider !== "object" || Array.isArray(provider)) config.provider = {}
+      else if (!Object.isExtensible(provider)) config.provider = { ...provider }
       // Same for the provider entry: an array is also an "object", but named
       // fields written onto it are dropped by JSON.stringify, while index
       // keys ("0", "1") would stay in the user's config file.

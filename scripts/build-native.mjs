@@ -426,6 +426,12 @@ export const manifestProblems = (dir, t, hash = sourceHash()) => {
   if (entry.goproxy && entry.goproxy !== (process.env.CODAR_GOPROXY || "https://proxy.golang.org,direct")) {
     return [`${name} was built through ${entry.goproxy}, not this environment's`]
   }
+  // The other half of that argument, and it was recorded but never compared: a
+  // build made with GOSUMDB=off fetched its toolchain unverified and passed
+  // here (2026-12-13 review).
+  if (entry.gosumdb && entry.gosumdb !== (process.env.CODAR_GOSUMDB || "sum.golang.org")) {
+    return [`${name} was built with GOSUMDB=${entry.gosumdb}, not this environment's`]
+  }
   return []
 }
 
@@ -472,6 +478,21 @@ function build(argv) {
   // --buildinfo is its own pass and its own flag: it needs a Go toolchain to
   // read the record, which --check (a file's shape) does not, and a machine
   // that has the builds but not Go should learn that rather than fail silently.
+  // --strict is a modifier of --check, and alone it used to fall through to the
+  // build path: a caller who wrote "check everything" and dropped the --check
+  // got a *repair* and exit 0, which is the mistake the check itself was fixed
+  // for on 2026-11-27 (2026-12-13 review).
+  if (args.has("--strict") && !args.has("--check")) {
+    console.error("build-native: --strict changes --check and means nothing alone (try --check --strict)")
+    return 2
+  }
+  // Two passes that answer different questions, in one call: --buildinfo
+  // returns before --check's freshness walk, so a tree with a stale build went
+  // green. Refused rather than silently half-run (2026-12-13 review).
+  if (args.has("--buildinfo") && args.has("--check")) {
+    console.error("build-native: run --check and --buildinfo as two calls; they answer different questions (2026-12-13)")
+    return 2
+  }
   if (args.has("--buildinfo")) {
     let bad = 0
     let sawGo = true
