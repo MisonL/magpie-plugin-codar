@@ -1844,6 +1844,14 @@ export async function CodarPlugin(input) {
           // host's 32 MiB line.
           const shown = running.slice(0, MAX_ACTIVITY_WINDOWS)
           const named = []
+          // The split-echo guard reads every id an activity lists, and both
+          // dimensions are the vendor's: 20 activities of 512 ids measured
+          // 373 ms of CPU on one card refresh (2026-12-13 review). A split
+          // needs at most a few hundred fields in list order — the token is
+          // ~130 characters and an encoding three times that — so the scan
+          // stops after this many ids in total and the rest are only counted,
+          // which is what the card shows anyway.
+          let scanBudget = 2048
           for (const a of shown) {
             // The token is cut out of the raw id before cleanText truncates
             // it (a 134-character token became 120 characters on the card when
@@ -1866,7 +1874,9 @@ export async function CodarPlugin(input) {
             // The split is the first few hundred ids at most: the token has
             // ~130 characters, and an encoding of it is at most three times
             // that long, so no split reaches past 512 fields in list order.
-            const pieces = rawIds.slice(0, 512).filter((x) => !echoesKey(x, token))
+            const room = Math.max(0, Math.min(512, scanBudget))
+            scanBudget -= room
+            const pieces = rawIds.slice(0, room).filter((x) => !echoesKey(x, token))
             if (token && pieces.length > 1 && (splitAcross(pieces.join(""), token) || splitFields(pieces, token))) continue
             const ids = rawIds.slice(0, 2).map((x) => {
               const cutId = cutKey(x, token)
