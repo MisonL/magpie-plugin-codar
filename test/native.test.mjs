@@ -1106,7 +1106,22 @@ const server = createServer((socket) => {
     socket.end("HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: " + Buffer.byteLength(body) + "\\r\\n\\r\\n" + body)
   })
 })
-server.listen(address, () => writeFileSync(ready, JSON.stringify({ transport, address, pid: String(process.pid), ...(process.env.CODAR_PROXY_NONCE ? { nonce: process.env.CODAR_PROXY_NONCE } : {}) })))
+// The nonce arrives on stdin, the way the real proxy reads it (main.go): the
+// environment is only the hand-run fallback now, and a stand-in that kept
+// reading it answered a ready the plugin no longer recognises (2026-12-14).
+let handshake = ""
+const heard = new Promise((resolve) => {
+  process.stdin.setEncoding("utf8")
+  process.stdin.on("data", (d) => {
+    handshake += d
+    const nl = handshake.indexOf("\\n")
+    if (nl >= 0) resolve(handshake.slice(0, nl))
+  })
+  setTimeout(() => resolve(""), 300)
+})
+heard.then((nonce) => {
+  server.listen(address, () => writeFileSync(ready, JSON.stringify({ transport, address, pid: String(process.pid), ...(nonce || process.env.CODAR_PROXY_NONCE ? { nonce: nonce || process.env.CODAR_PROXY_NONCE } : {}) })))
+})
 `
 
 // Windows is left out: npm's `.cmd` shims launch through a shell whose setup
@@ -1412,6 +1427,46 @@ async function withProxyEnv(files, body) {
 }
 
 const later = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// A packed tarball ships no native/bin, so this is one of the tests that skip
+// in a fresh clone and inside the gate's own run.
+const shippedProxy = join(dirname(fileURLToPath(import.meta.url)), "..", "native", "bin", binaryFile(process.platform, process.arch === "x64" ? "amd64" : process.arch))
+
+test("the shipped proxy's ready is recognised, which is what the stdin nonce buys", { skip: process.platform === "win32" || !existsSync(shippedProxy), timeout: 60_000 }, async () => {
+  // The nonce used to travel in the child's environment, where a same-user
+  // process on Linux can read it from /proc/<pid>/environ — the very adversary
+  // a planted ready file defends against (2026-12-14 review). It goes down the
+  // child's stdin now, and this is the test that would notice if it stopped:
+  // without the nonce the ready is not this start's, the plugin waits out its
+  // deadline and falls back, and transportOf says "fetch".
+  //
+  // Real binary, no CODAR_PROXY_BIN: the fixture path keeps the environment,
+  // so a fixture-based test cannot see this.
+  const native = await import("../lib/native.mjs")
+  // The skip above is the tree's answer, not this test's: the first cut asked
+  // native.buildDir (which is not exported) and returned early on every
+  // machine, so the test passed with its own subject deleted.
+  assert.ok(existsSync(shippedProxy), "this test runs only where the shipped build is")
+  const saved = process.env.CODAR_PROXY_BIN
+  delete process.env.CODAR_PROXY_BIN
+  // From a clean slot: a proxy another test left running answers without a
+  // handshake at all, and that is what made the first cut of this test pass
+  // with its subject deleted.
+  await native.closeProxy?.()
+  try {
+    const started = Date.now()
+    const res = await native.chatFetch("https://api.claw.speedai.com/v1/codar/models", { method: "GET" })
+    await res.body?.cancel?.()
+    const took = Date.now() - started
+    assert.equal(native.chatFetch.transportOf(res), "proxy", "the shipped proxy's ready was not recognised")
+    // A ready that is not this start's costs the five-second deadline before
+    // the fallback, so the time says which happened even if the label did not.
+    assert.ok(took < 3000, `a start this test could not recognise took ${took} ms`)
+  } finally {
+    if (saved !== undefined) process.env.CODAR_PROXY_BIN = saved
+    await native.closeProxy?.()
+  }
+})
 
 test("a proxy that ignores SIGTERM is escalated rather than left running", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: 60_000 }, async () => {
   // The real binary honours both signals, so this only bites a wedged or

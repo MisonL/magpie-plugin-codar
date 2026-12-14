@@ -1031,7 +1031,7 @@ func TestReadyInfoPublishesTheAddressItsPidAndTheTCPToken(t *testing.T) {
 	// The host's sweep asks the pid to tell a live proxy from a dead shell;
 	// a renamed or dropped key would quietly turn it into "keep everything"
 	// — safe, but a shell that never goes. Pin the shape exactly.
-	unix := readyInfo("unix", "/tmp/x/proxy.sock", 4242, "")
+	unix := readyInfo("unix", "/tmp/x/proxy.sock", 4242, "", "")
 	want := map[string]string{"transport": "unix", "address": "/tmp/x/proxy.sock", "pid": "4242"}
 	if ns := pidNamespaceID(); ns != "" {
 		want["nsid"] = ns
@@ -1039,13 +1039,13 @@ func TestReadyInfoPublishesTheAddressItsPidAndTheTCPToken(t *testing.T) {
 	if !reflect.DeepEqual(unix, want) {
 		t.Fatalf("unix ready = %v, want %v", unix, want)
 	}
-	tcp := readyInfo("tcp", "127.0.0.1:5000", 4242, "ab12")
+	tcp := readyInfo("tcp", "127.0.0.1:5000", 4242, "ab12", "")
 	wantTCP := map[string]string{"transport": "tcp", "address": "127.0.0.1:5000", "pid": "4242", "token": "ab12"}
 	if ns := pidNamespaceID(); ns != "" {
 		// Linux: the mark travels with the pid, so a host in another PID
 		// namespace cannot read this pid's ESRCH as death.
 		wantTCP["nsid"] = ns
-		if unix := readyInfo("unix", "/tmp/x/proxy.sock", 4242, ""); unix["nsid"] != ns {
+		if unix := readyInfo("unix", "/tmp/x/proxy.sock", 4242, "", ""); unix["nsid"] != ns {
 			t.Fatalf("unix ready nsid = %q, want %q", unix["nsid"], ns)
 		}
 	} else if _, ok := tcp["nsid"]; ok {
@@ -1269,13 +1269,17 @@ func TestTheHostCheckedIsTheHostDialled(t *testing.T) {
 }
 
 // TestTheReadyCarriesTheParentsNonce pins the handshake both sides rely on:
-// the child echoes CODAR_PROXY_NONCE, and says nothing when there is none. A
-// deleted echo passes every other test — the parent then reads every real
-// start as a planted one, waits out the deadline and silently drops to plain
-// fetch (2026-12-05 review).
+// the child echoes the nonce its parent wrote to stdin, and says nothing when
+// it was given none. A deleted echo passes every other test — the parent then
+// reads every real start as a planted one, waits out the deadline and silently
+// drops to plain fetch (2026-12-05 review).
+//
+// The nonce is a parameter, not an environment read: on Linux a same-user
+// process can read /proc/<pid>/environ, so a secret in there is one the process
+// this defends against could read too (2026-12-14 review). The environment is
+// still honoured for a hand-run, but only in main, never here.
 func TestTheReadyCarriesTheParentsNonce(t *testing.T) {
-	t.Setenv("CODAR_PROXY_NONCE", "0123456789abcdef")
-	got := readyInfo("unix", "/tmp/x/proxy.sock", 4242, "")
+	got := readyInfo("unix", "/tmp/x/proxy.sock", 4242, "", "0123456789abcdef")
 	if got["nonce"] != "0123456789abcdef" {
 		t.Fatalf("the parent's nonce was not echoed: %v", got)
 	}
@@ -1283,9 +1287,14 @@ func TestTheReadyCarriesTheParentsNonce(t *testing.T) {
 		t.Fatalf("the rest of the ready moved: %v", got)
 	}
 
-	os.Unsetenv("CODAR_PROXY_NONCE")
-	if _, there := readyInfo("unix", "/tmp/x/proxy.sock", 4242, "")["nonce"]; there {
+	if _, there := readyInfo("unix", "/tmp/x/proxy.sock", 4242, "", "")["nonce"]; there {
 		t.Fatal("a hand-run proxy claimed a nonce it was never given")
+	}
+	// and the environment is not a second way in: a planted CODAR_PROXY_NONCE
+	// must not reach the ready through this function
+	t.Setenv("CODAR_PROXY_NONCE", "planted")
+	if _, there := readyInfo("unix", "/tmp/x/proxy.sock", 4242, "", "")["nonce"]; there {
+		t.Fatal("the ready took the nonce from the environment")
 	}
 }
 

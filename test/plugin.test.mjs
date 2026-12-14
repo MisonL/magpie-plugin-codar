@@ -520,6 +520,45 @@ test("a refusal the page shows has what the page knows cut out of it", async () 
   }
 })
 
+test("a success with no token behind it is refused, not painted", async () => {
+  // The page reported success on the HTTP status alone, so a vendor answer that
+  // carried no token reached 登录成功 while wait() answered null and the host
+  // said the sign-in was cancelled (2026-12-13 review). A sign-in this page
+  // cannot hand over is not one it may call done.
+  const { startSignIn } = await import("../lib/signinpage.mjs")
+  const phone = { phone: "13800138000", code: "123456" }
+  const verify = await startSignIn({
+    sendCode: async () => {},
+    verifyCode: async () => ({}),
+    qrcode: async () => ({ scene: "s-1", qrUrl: "https://codar-web.speedai.com/qr.png" }),
+    status: async () => ({ state: "waiting" }),
+  })
+  try {
+    const res = await pageFetch(`${verify.url}verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(phone) })
+    const said = await res.json()
+    assert.equal(res.status, 400, `a tokenless verify answered ${res.status}: ${JSON.stringify(said)}`)
+    assert.match(String(said.error), /没有返回令牌/, "and says what is missing")
+    assert.equal(verify.state?.stage === "done", false, "the page is not on its success screen")
+  } finally {
+    verify.close()
+  }
+  const poll = await startSignIn({
+    sendCode: async () => {},
+    verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
+    qrcode: async () => ({ scene: "s-2", qrUrl: "https://codar-web.speedai.com/qr.png" }),
+    status: async () => ({ state: "done", token: "" }),
+  })
+  try {
+    const res = await pageFetch(`${poll.url}status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scene: "s-2" }) })
+    const said = await res.json()
+    assert.equal(said.state, "error", `a tokenless done answered ${JSON.stringify(said)}`)
+    const answer = await Promise.race([poll.wait(), new Promise((r) => setTimeout(() => r("pending"), 800))])
+    assert.equal(/没有返回令牌/.test(String(answer?.error)), true, `the host was told: ${JSON.stringify(answer)}`)
+  } finally {
+    poll.close()
+  }
+})
+
 test("a spent attempt budget ends the sign-in with a road that works", async () => {
   // The sentence used to say 请重新打开登录页, and reloading bought nothing: the
   // counters live in the listener's closure, so the page was served again and
