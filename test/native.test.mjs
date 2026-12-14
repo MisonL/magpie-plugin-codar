@@ -2843,7 +2843,12 @@ test("a fallback answer that stalls after its head still ends", async () => {
       if (args[0] === "abort") listeners--
       return originalOff(...args)
     }
-    const ans = await chatFetch(url, { method: "POST", body: '{"stream":true}', stream: true, timeoutMs: 300, signal: ctl.signal })
+    // 2000 ms, not 300: the same deadline covers the head and then the silence,
+    // and 300 left under a third of a millisecond for a loaded machine to accept
+    // the connection and send the first chunk — the flake was a head deadline
+    // firing before the head, not the idle bound this test is about
+    // (2026-12-14, 2 of 3 runs red on a quiet machine).
+    const ans = await chatFetch(url, { method: "POST", body: '{"stream":true}', stream: true, timeoutMs: 2000, signal: ctl.signal })
     const reader = ans.body.getReader()
     await reader.read()
     const rest = (async () => {
@@ -2852,7 +2857,7 @@ test("a fallback answer that stalls after its head still ends", async () => {
         if (done) return "done"
       }
     })().then(() => "done", (e) => `threw:${e?.code ?? e?.name}`)
-    const settled = await Promise.race([rest, new Promise((r) => setTimeout(() => r("hung"), 3000))])
+    const settled = await Promise.race([rest, new Promise((r) => setTimeout(() => r("hung"), 6000))])
     assert.equal(settled, "threw:no_answer", `the stalled body ended as ${settled}, not on its deadline`)
     assert.equal(listeners, 0, "the deadline released the caller's abort listener")
   } finally {

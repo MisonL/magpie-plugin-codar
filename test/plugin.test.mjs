@@ -472,7 +472,12 @@ test("the verify page's send button retries a captcha that never loaded", async 
   })
   try {
     const html = await (await fetch(sms.url)).text()
-    assert.match(html, /if \(!cap\) \{ ensureCaptcha\(\); return \}/, "a click without a widget asks for it again")
+    // The string that used to be asserted here was "if (!cap) { ensureCaptcha(); return }".
+    // The block now also answers a click that arrives while the script is still
+    // in flight, so the assertion names the behaviour: no widget means a new
+    // ask, and an in-flight one is said out loud rather than swallowed.
+    assert.match(html, /if \(!cap\) \{[\s\S]{0,700}?ensureCaptcha\(\)\s*return\s*\}/, "a click without a widget asks for it again")
+    assert.match(html, /人机验证正在加载/, "and a click during the load is answered in words")
   } finally {
     sms.close()
   }
@@ -510,6 +515,38 @@ test("a refusal the page shows has what the page knows cut out of it", async () 
     assert.equal(seen[0]?.[1], "13800138000", "the cleaner was not given what the page sent")
     assert.equal(/13800138000/.test(said.error), false, `the number reached the page: ${said.error}`)
     assert.match(said.error, /已被拒绝/)
+  } finally {
+    page.close()
+  }
+})
+
+test("a spent attempt budget ends the sign-in with a road that works", async () => {
+  // The sentence used to say 请重新打开登录页, and reloading bought nothing: the
+  // counters live in the listener's closure, so the page was served again and
+  // the next correct code was refused — and nothing settled, so magpie sat on
+  // the block for the whole TTL (2026-12-13 review).
+  const { startSignIn } = await import("../lib/signinpage.mjs")
+  const page = await startSignIn({
+    sendCode: async () => {},
+    verifyCode: async () => {
+      throw Object.assign(new Error("验证码错误"), { reply: 400 })
+    },
+    qrcode: async () => ({ scene: "s-1", qrUrl: "https://codar-web.speedai.com/qr.png" }),
+    status: async () => ({ state: "waiting" }),
+  })
+  try {
+    const body = JSON.stringify({ phone: "13800138000", code: "000000" })
+    let last
+    for (let i = 0; i < 8; i++) {
+      const res = await pageFetch(`${page.url}verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body })
+      last = await res.json()
+      if (res.status === 429) break
+    }
+    assert.match(String(last.error), /次数过多/, "the budget is what ran out")
+    assert.equal(/重新打开登录页/.test(String(last.error)), false, "the page does not name a reload that cannot help")
+    assert.match(String(last.error), /回到 magpie 重新发起登录/, "it names the road that works")
+    const answer = await Promise.race([page.wait(), new Promise((r) => setTimeout(() => r("pending"), 800))])
+    assert.equal(typeof answer === "object" && /次数过多/.test(String(answer?.error)), true, `the host was told: ${JSON.stringify(answer)}`)
   } finally {
     page.close()
   }
@@ -4479,7 +4516,11 @@ test("the models hook is handed and answers the top-level catalog shape", async 
   assert.equal(fresh[Symbol.for("magpie.fellBack")], undefined, "and is not marked as a fallback")
 })
 
-test("a catalog larger than the wire allows is cut, not handed to the host", async () => {
+test("a catalog larger than the wire allows is cut, not handed to the host", { timeout: 120_000 }, async () => {
+  // The budget is the point: 5000 vendor records through catalogOf is real work
+  // (measured 846 ms before the readings memo came back, 278 ms after), and
+  // Bun's 5 s default ran out under a machine packing tarballs at the same time
+  // (2026-12-14). The bound here is the test's own, not the code's.
   // The host passes a hook's answer to Go as one JSON line and kills the
   // whole plugin host past 32 MiB (host.go maxWireLine) — every plugin in
   // it, not just this one. A vendor answering with an unbounded list must

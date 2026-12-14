@@ -676,6 +676,34 @@ test("a poll's state is written to its own side, and only the current side is sh
   assert.match(html, /written into its own slot; only the current side's slot is shown/, "both sides keep their own state")
 })
 
+test("a captcha request that never answers is bounded, and a click during it says so", async () => {
+  // A connection that neither loads nor errors (a dropped link, a captive
+  // portal, a proxy holding the socket) fired neither handler, so the SMS tab —
+  // the only way in for an IP-check account — was dead and said nothing
+  // (2026-12-13 review, reproduced in a real browser with the request held
+  // open). The rule is lifted out of the page's own script and run here, with
+  // the page's own constant shortened so the test does not wait 20 s.
+  const html = await pageScript()
+  const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? ""
+  assert.match(script, /const CAPTCHA_MS = 20000/, "the page carries the bound it promises")
+  const at = script.indexOf("const CAPTCHA_MS")
+  const end = script.indexOf("\n})", at)
+  assert.ok(at >= 0 && end > at, "the loader is in the page")
+  const source = script.slice(at, end + 3).replace("const CAPTCHA_MS = 20000", "const CAPTCHA_MS = 60")
+  const run = new Function("document", "window", "setTimeout", "clearTimeout", `${source}\nreturn loadCaptcha`)
+  // A document whose script never answers: appendChild records the element and
+  // fires nothing, which is the case the page could not see.
+  const appended = []
+  const document = { createElement: () => ({ set onload(_v) {}, set onerror(_v) {}, src: "" }), head: { appendChild: (el) => appended.push(el) } }
+  const loadCaptcha = run(document, { initAlicom4: undefined }, setTimeout, clearTimeout)
+  const started = Date.now()
+  await assert.rejects(loadCaptcha(), /验证码脚本加载超时/, "the wait is bounded and says why")
+  assert.ok(Date.now() - started < 5000, "and it does not wait the page's full life for it")
+  assert.equal(appended.length, 1, "the script was still asked for")
+  // and the click during a load says something instead of returning silently
+  assert.match(script, /if \(capLoading\) say\("人机验证正在加载/, "a click during the load is answered in words")
+})
+
 test("a failed captcha load puts the flag back and frees the button", async () => {
   const html = await pageScript()
   // the catch of the load, not the `let capReady = false` three lines above it:

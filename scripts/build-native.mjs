@@ -553,6 +553,34 @@ function build(argv) {
   }
   if (args.has("--check")) {
     const rows = checkTargets(out)
+    // A build whose header and fingerprint marker survive a truncation reads as
+    // present: an interrupted copy (ENOSPC, a killed job) leaves a file that
+    // starts right and is short, and --check --strict passed it while
+    // --buildinfo refused the same file (2026-12-13 review). Where the manifest
+    // is there to say what the bytes should be, the bytes are compared; a tree
+    // that was never built has no manifest, and that is the build's own step,
+    // not this one's answer.
+    const manifestPath = join(out, BUILD_MANIFEST)
+    if (existsSync(manifestPath)) {
+      let recorded = {}
+      try {
+        recorded = JSON.parse(readFileSync(manifestPath, "utf8"))?.builds ?? {}
+      } catch {
+        recorded = {}
+      }
+      for (const r of rows) {
+        const want = recorded[r.name]?.sha256
+        if (r.state !== "present" || !want) continue
+        const got = sha256Of(join(out, r.name))
+        if (got !== want) {
+          r.state = "broken"
+          r.reason = `its bytes differ from ${BUILD_MANIFEST} (${got.slice(0, 12)}… vs ${want.slice(0, 12)}…); rebuild it`
+        }
+      }
+    }
+    // Printed after the comparison: a truncated build read as "present" on the
+    // line above the refusal that named it (2026-12-13, the review's own
+    // measurement had that shape).
     for (const r of rows) {
       console.log(r.state === "present" ? `present ${r.name}` : r.state === "missing" ? `missing ${r.name}` : `broken ${r.name}: ${r.reason}`)
     }
@@ -672,7 +700,13 @@ function build(argv) {
         // where the toolchain came from, so a release can be asked later
         goproxy: env.GOPROXY,
         gosumdb: env.GOSUMDB,
-      })
+      // The hash the binary itself carries, computed before the loop: without
+      // it recordBuild hashed the tree again from inside the block that has
+      // go.mod patched to this target's directive, so the manifest named a
+      // source the tree does not have and the gate that reads it refused a
+      // build made from that very tree (2026-12-13 review; dormant while every
+      // target's directive equals go.mod's own).
+      }, hash)
     } finally {
       if (patched) writeFileSync(original, originalText)
     }

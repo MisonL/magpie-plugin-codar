@@ -25,9 +25,11 @@ import { pathToFileURL } from "node:url"
 const require = createRequire(import.meta.url)
 const pkgRoot = join(require.resolve("../package.json"), "..")
 
+// fail throws instead of calling process.exit: an exit inside the try skipped
+// the finally that removes the scratch tree, so every failure left a packed
+// npm install behind in the temp directory (2026-12-13 review).
 const fail = (code, message) => {
-  console.error(`check-packed-install: ${message}`)
-  process.exit(code)
+  throw Object.assign(new Error(`check-packed-install: ${message}`), { exitCode: code, quiet: true })
 }
 
 const { buildDir } = await import("./build-native.mjs")
@@ -35,7 +37,7 @@ const bin = buildDir(pkgRoot)
 if (!existsSync(bin)) fail(2, `no builds in ${bin}; this check needs them (run \`npm run native:all\` first)`)
 
 const { packageName } = await import("../native/binary-name.mjs")
-const { packedPackage } = await import("./tarball.mjs")
+const { packedPackage, quoteArg, shellSafe } = await import("./tarball.mjs")
 const platform = packageName(process.platform, process.arch)
 const platformDir = join(pkgRoot, "native", "packages", platform)
 // native/packages is generated, not checked in: a fresh clone (and CI) has
@@ -127,8 +129,18 @@ try {
   // gate's own run() does, or the spawn cannot find it at all.
   const npmArgs = ["install", "--no-audit", "--no-fund", "--ignore-scripts", ...tarballs]
   const shell = process.platform === "win32"
+  if (shell) {
+    // shellSafe throws its refusal (a path a cmd.exe line cannot carry, e.g.
+    // one holding %): one rule for both Windows gates instead of this file's
+    // weaker private copy (2026-12-13 review).
+    try {
+      shellSafe(npmArgs, true)
+    } catch (e) {
+      fail(2, e.message)
+    }
+  }
   const out = shell
-    ? spawnSync(["npm", ...npmArgs.map((a) => (/[\s"]/.test(a) ? `"${a}"` : a))].join(" "), { cwd: project, encoding: "utf8", shell: true })
+    ? spawnSync(["npm", ...npmArgs.map((a) => quoteArg(a, true))].join(" "), { cwd: project, encoding: "utf8", shell: true })
     : spawnSync("npm", npmArgs, { cwd: project, encoding: "utf8" })
   if (out.status !== 0) fail(1, `npm could not install the packed pair (exit ${out.status}): ${out.stderr || out.stdout}`)
 
@@ -170,6 +182,17 @@ try {
   const started = await starts(file, join(work, "start"))
   if (!started.ok) fail(1, `the installed proxy did not start: ${started.why}`)
   console.log(`check-packed-install: ${platform} installed, ran and started (${said.trim()})`)
+} catch (e) {
+  // The one place an exit code is set now that fail() throws: the scratch tree
+  // is gone by then, and an unexpected error still exits non-zero with its
+  // stack rather than reading as a pass.
+  if (e?.quiet) {
+    console.error(e.message)
+    process.exitCode = e.exitCode ?? 1
+  } else {
+    process.exitCode = 1
+    throw e
+  }
 } finally {
   // Windows keeps a handle on a file its child just closed; retry, and never
   // let cleanup decide the result.
