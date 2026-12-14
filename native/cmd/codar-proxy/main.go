@@ -234,6 +234,19 @@ func main() {
 		stop()
 	}()
 	nonce := ""
+	var nonceMu sync.Mutex
+	publish := func() {
+		if *ready == "" {
+			return
+		}
+		nonceMu.Lock()
+		nonce := nonce
+		nonceMu.Unlock()
+		data, _ := json.Marshal(readyInfo(network, addr, os.Getpid(), token, nonce))
+		if err := writeReady(*ready, data); err != nil {
+			failStartup("ready file %s: %v", *ready, err)
+		}
+	}
 	// The nonce comes from the parent through stdin, not the environment: on
 	// Linux a same-user process can read /proc/<pid>/environ, so a secret in
 	// there is a secret the process it protects from could read too — and the
@@ -250,7 +263,25 @@ func main() {
 		// the first cut of this blocked every such start (2026-12-14).
 		go func() {
 			said, err := stdin.ReadString('\n')
-			line <- strings.TrimRight(said, "\r\n")
+			late := strings.TrimRight(said, "\r\n")
+			// A line that arrives after the grace below has already published
+			// a ready without it: rewritten here, because a ready the parent
+			// cannot recognise costs it the whole deadline and is reported as
+			// "another start" — the wrong reason, and a start that worked
+			// downgraded to plain fetch (2026-12-15 review, measured with the
+			// line written 400 ms late).
+			if late != "" {
+				nonceMu.Lock()
+				first := nonce == ""
+				if first {
+					nonce = late
+				}
+				nonceMu.Unlock()
+				if first {
+					publish()
+				}
+			}
+			line <- late
 			if err == nil {
 				_, _ = io.Copy(io.Discard, stdin)
 			}
@@ -259,19 +290,17 @@ func main() {
 		}()
 		select {
 		case nonce = <-line:
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(time.Second):
+			// a second, not 200 ms: a child descheduled between creating this
+			// goroutine and reaching the select would otherwise publish a
+			// ready with no nonce in it.
 		}
-		if nonce == "" {
-			nonce = os.Getenv("CODAR_PROXY_NONCE")
-		}
+		nonceMu.Lock()
+		nonce = nonceOf(nonce, os.Getenv)
+		nonceMu.Unlock()
 	}
 	// Written after the nonce is read: the ready is what carries it.
-	if *ready != "" {
-		data, _ := json.Marshal(readyInfo(network, addr, os.Getpid(), token, nonce))
-		if err := writeReady(*ready, data); err != nil {
-			failStartup("ready file %s: %v", *ready, err)
-		}
-	}
+	publish()
 
 	err = server.Serve(ln)
 	// A stop mid-stream used to close the socket first: the plugin saw a cut
@@ -603,6 +632,18 @@ func writeReady(path string, data []byte) error {
 		return err
 	}
 	return nil
+}
+
+// nonceOf is which secret this start publishes: the line its parent wrote,
+// and only when there is none, the environment. Split out from main so the
+// rule can be asked directly — the test that "the environment is not a second
+// way in" used to assert on readyInfo, which takes the nonce as a parameter and
+// therefore passed whatever main did (2026-12-15 review).
+func nonceOf(line string, getenv func(string) string) string {
+	if line != "" {
+		return line
+	}
+	return getenv("CODAR_PROXY_NONCE")
 }
 
 func readyInfo(network, addr string, pid int, token, nonce string) map[string]string {

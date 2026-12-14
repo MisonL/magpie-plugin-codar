@@ -673,7 +673,11 @@ test("a poll's state is written to its own side, and only the current side is sh
   // answering while the SMS tab is open cannot overwrite what is being typed
   // (2026-11-27 review)
   assert.match(html, /if \(current === side\) \{/, "a side's state is shown only while that side is current")
-  assert.match(html, /written into its own slot; only the current side's slot is shown/, "both sides keep their own state")
+  // The rule, not the prose about it: the second assertion here used to match
+  // a comment inside the page's script, which travels with the template and
+  // therefore survived deleting the code it described (2026-12-15 review).
+  assert.match(html, /statusOf\[side\] = \{ text: m, cls: cls \|\| "" \}/, "a side's state is kept in its own slot")
+  assert.match(html, /if \(side !== current\) return/, "and a side that is not current writes nothing to the screen")
 })
 
 test("a captcha request that never answers is bounded, and a click during it says so", async () => {

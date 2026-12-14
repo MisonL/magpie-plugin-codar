@@ -630,12 +630,16 @@ test("a signal already aborted rejects as an abort before anything is sent", NO_
 // bound is 5 s — under load the transfer alone ran past it and the failure
 // looked like a bug in the transport. The size is the point (it is over the
 // 8 MiB buffered cap), so the bound is what gives.
-test("a streamed answer is measured against the streaming cap, not the buffered one", { ...NO_UNIX, timeout: 60_000 }, async () => {
-  // A chat request streams, and its cap is STREAM_ANSWER_BYTES (64 MiB). The
-  // stated-length precheck compared against the buffered cap (8 MiB), so a 9
-  // MiB event stream failed with a message about a bound it never reached. The
-  // head resolves the request before the precheck runs, so the refusal shows
-  // up on the stream: the test reads it to the end.
+test("a streamed answer is bounded by the smaller of its own cap and the caller's", { ...NO_UNIX, timeout: 60_000 }, async () => {
+  // A chat request streams, and its own ceiling is STREAM_ANSWER_BYTES (64 MiB).
+  // The stated-length precheck compared against the buffered cap (8 MiB), so a
+  // 9 MiB event stream failed with a message about a bound it never reached.
+  // The other half of the same rule: a caller's maxBytes is a ceiling for a
+  // stream too, and the sentence used to name the minimum while the checks
+  // used the streaming ceiling — a 1 KB caller read up to 64 MiB and was told
+  // about a 1000-byte bound that had not been applied (2026-12-15 review).
+  // This case passes the streaming ceiling explicitly, which is how a caller
+  // asks for a long stream.
   const size = 9 * 1024 * 1024
   const s = await listen((r, socket) => {
     socket.on("error", () => {})
@@ -643,7 +647,7 @@ test("a streamed answer is measured against the streaming cap, not the buffered 
     socket.write(Buffer.alloc(size, 97))
   })
   try {
-    const ans = await request(s.path, { stream: true })
+    const ans = await request(s.path, { stream: true, maxBytes: 64 * 1024 * 1024 })
     assert.equal(ans.status, 200)
     const reader = ans.body.getReader()
     let total = 0
@@ -652,7 +656,32 @@ test("a streamed answer is measured against the streaming cap, not the buffered 
       if (done) break
       total += value.byteLength
     }
-    assert.equal(total, size, "a 9 MiB stream is within the 64 MiB stream cap and must arrive whole")
+    assert.equal(total, size, "a 9 MiB stream is within the 64 MiB ceiling it was given and must arrive whole")
+  } finally {
+    await s.close()
+  }
+})
+
+test("a caller's ceiling cuts a stream, and the sentence names that ceiling", { ...NO_UNIX, timeout: 30_000 }, async () => {
+  // The other direction of the rule above: `request()` passes an 8 MiB default,
+  // and a card-shaped caller passes its own. A stream was read to 64 MiB
+  // regardless, so the ceiling a caller set was advice (2026-12-15 review).
+  const size = 5000
+  const s = await listen((r, socket) => {
+    socket.on("error", () => {})
+    socket.write(`HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: ${size}\r\n\r\n`)
+    socket.write(Buffer.alloc(size, 97))
+  })
+  try {
+    const e = await request(s.path, { stream: true, maxBytes: 1000 }).then(
+      (ans) => ans.body.getReader().read().then(() => null, (x) => x).then((x) => x ?? ans),
+      (x) => x,
+    )
+    const why = await Promise.resolve(e).catch((x) => x)
+    // the refusal arrives through the stream the head already handed out
+    const err = why && why.code ? why : why?.body?.getReader ? await why.body.getReader().read().catch((x) => x) : why
+    assert.equal(err?.code, "answer_too_large", `a 5000-byte stream under a 1000-byte ceiling answered ${JSON.stringify(err?.code ?? err)}`)
+    assert.match(String(err.message), /1000 字节/, "the sentence names the bound that was applied")
   } finally {
     await s.close()
   }
@@ -1968,16 +1997,15 @@ test("a ready that is a link, a directory or oversized is no ready at all", { sk
   }
 })
 
-test("a socket path past the unix limit says so instead of waiting it out", { skip: process.platform === "win32" }, async () => {
+test("a socket path past the unix limit says so instead of waiting it out", { skip: process.platform === "win32" || !existsSync(shippedProxy), timeout: 60_000 }, async () => {
   // 104 bytes on macOS, 108 on Linux: the proxy exits before listening, and the
   // plugin used to wait the whole ready deadline and fall back with no reason.
   // A machine with a long TMPDIR would lose the transport and have nothing to
   // report (2026-11-29 review).
   const nat = await import("../lib/native.mjs")
-  const bin = nat.binaryPath()
-  // startProxy is not exported (the host runs every export as a hook); the
-  // start is reached the way the plugin reaches it.
-  if (!existsSync(bin)) return
+  // The skip above is the tree's answer. This used to `return` here instead,
+  // which passed with nothing asserted on every machine without builds — the
+  // shape this repository keeps finding (2026-12-15 review).
   const deep = mkdtempSync(join(tmpdir(), "codar-plugin-"))
   try {
     const longRoot = join(deep, "x".repeat(80))
@@ -1986,9 +2014,15 @@ test("a socket path past the unix limit says so instead of waiting it out", { sk
     process.env.TMPDIR = longRoot
     try {
       const before = Date.now()
-      const got = await nat.proxy()
+      // The refusal's reason, not only its occurrence: the test is named for
+      // the sentence, and asserting `proxy() === null` left the words free to
+      // be replaced by any other failure (2026-12-15 review).
+      const said = await nat.proxyFetch("https://api.claw.speedai.com/v1/codar/models").then(
+        () => "(started)",
+        (e) => String(e?.message ?? e),
+      )
       const took = Date.now() - before
-      assert.equal(got, null, "a path past the limit does not start")
+      assert.match(said, /socket path is too long for a unix socket: \d+ bytes/, `the refusal named: ${said}`)
       // what is being ruled out is waiting the 5 s deadline out, not a slow
       // runner: a 30 s ceiling still tells those apart (2026-12-05)
       assert.ok(took < 30_000, `it answered in ${took} ms rather than waiting the deadline out`)
@@ -2446,7 +2480,13 @@ test("a release ships each build as its own package, and the main package names 
   // a wrong answer. A network failure skips these three reads with a note; an
   // assertion failure is still a failure.
   if (process.env.CODAR_OFFLINE !== "1") {
-    const unreachable = /socket disconnected|socket hang up|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|ECONNREFUSED|certificate|Client network/i
+    // A registry that answers with a refusal is not a wrong answer about the
+    // version either: 429 is the rate limit a shared CI runner meets, and 5xx
+    // is the registry having a bad minute. Both used to read as "the preflight
+    // is broken" and turned a job red for a third party — the thing
+    // catalog.yml's header was written to avoid (2026-12-15 review).
+    const unreachable =
+      /socket disconnected|socket hang up|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|ECONNREFUSED|certificate|Client network|the registry answered (?:429|5\d\d)|the registry at \S+ (?:did not answer|could not be asked)/i
     try {
       assert.deepEqual(took([{ name: "magpie-plugin-codar-darwin-x64" }], "0.3.0"), ["magpie-plugin-codar-darwin-x64"], "a taken version was not seen as taken")
       assert.deepEqual(took([{ name: "magpie-plugin-codar-darwin-x64" }], "9.9.99"), [], "an unpublished version was seen as taken")

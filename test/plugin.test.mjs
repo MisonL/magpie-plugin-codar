@@ -559,35 +559,96 @@ test("a success with no token behind it is refused, not painted", async () => {
   }
 })
 
-test("a spent attempt budget ends the sign-in with a road that works", async () => {
+test("a spent attempt budget ends the sign-in only where no other road is left", async () => {
   // The sentence used to say 请重新打开登录页, and reloading bought nothing: the
   // counters live in the listener's closure, so the page was served again and
   // the next correct code was refused — and nothing settled, so magpie sat on
   // the block for the whole TTL (2026-12-13 review).
+  //
+  // The other half, measured 2026-12-15: in the two-tab page a spent SMS budget
+  // still has the QR side, and settling there ended the sign-in under a code
+  // that still worked (/qr answered 200 after wait() had failed).
   const { startSignIn } = await import("../lib/signinpage.mjs")
-  const page = await startSignIn({
+  const wrong = async () => {
+    throw Object.assign(new Error("验证码错误"), { reply: 400 })
+  }
+  const body = JSON.stringify({ phone: "13800138000", code: "000000" })
+  const ask = async (page, route, b) => {
+    const res = await pageFetch(`${page.url}${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: b })
+    return { status: res.status, said: await res.json() }
+  }
+
+  // the verify page: no QR, so the budget is the last road and it settles
+  const verify = await startSignIn({ verify: { sendCode: async () => {}, verifyCode: wrong, phone: "13800138000" }, maxSubmits: 1 })
+  try {
+    await ask(verify, "verify", body)
+    const spent = await ask(verify, "verify", body)
+    assert.equal(spent.status, 429, "the budget is what ran out")
+    assert.equal(/重新打开登录页/.test(String(spent.said.error)), false, "the page does not name a reload that cannot help")
+    assert.match(String(spent.said.error), /回到 magpie 重新发起登录/, "it names the road that works")
+    const answer = await Promise.race([verify.wait(), new Promise((r) => setTimeout(() => r("pending"), 800))])
+    assert.equal(/次数过多/.test(String(answer?.error)), true, `the host was told: ${JSON.stringify(answer)}`)
+  } finally {
+    verify.close()
+  }
+
+  // the two-tab page: the QR side is still a way in, so the host is not told
+  const tabs = await startSignIn({
     sendCode: async () => {},
-    verifyCode: async () => {
-      throw Object.assign(new Error("验证码错误"), { reply: 400 })
-    },
+    verifyCode: wrong,
+    qrcode: async () => ({ scene: "s-1", qrUrl: "https://codar-web.speedai.com/qr.png" }),
+    status: async () => ({ state: "waiting" }),
+    maxSubmits: 1,
+  })
+  try {
+    await ask(tabs, "verify", body)
+    const spent = await ask(tabs, "verify", body)
+    assert.equal(spent.status, 429, "the SMS budget is spent here too")
+    const drawn = await ask(tabs, "qr", JSON.stringify({}))
+    assert.equal(drawn.status, 200, `the QR side still works: ${JSON.stringify(drawn)}`)
+    const answer = await Promise.race([tabs.wait(), new Promise((r) => setTimeout(() => r("pending"), 500))])
+    assert.equal(answer, "pending", `the sign-in was ended under a code that still works: ${JSON.stringify(answer)}`)
+  } finally {
+    tabs.close()
+  }
+})
+
+test("a success with no token behind it is refused, not painted", async () => {
+  // The page reported success on the HTTP status alone, so a vendor answer that
+  // carried no token reached 登录成功 while wait() answered null and the host
+  // said the sign-in was cancelled (2026-12-13 review). A sign-in this page
+  // cannot hand over is not one it may call done.
+  const { startSignIn } = await import("../lib/signinpage.mjs")
+  const phone = { phone: "13800138000", code: "123456" }
+  const verify = await startSignIn({
+    sendCode: async () => {},
+    verifyCode: async () => ({}),
     qrcode: async () => ({ scene: "s-1", qrUrl: "https://codar-web.speedai.com/qr.png" }),
     status: async () => ({ state: "waiting" }),
   })
   try {
-    const body = JSON.stringify({ phone: "13800138000", code: "000000" })
-    let last
-    for (let i = 0; i < 8; i++) {
-      const res = await pageFetch(`${page.url}verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body })
-      last = await res.json()
-      if (res.status === 429) break
-    }
-    assert.match(String(last.error), /次数过多/, "the budget is what ran out")
-    assert.equal(/重新打开登录页/.test(String(last.error)), false, "the page does not name a reload that cannot help")
-    assert.match(String(last.error), /回到 magpie 重新发起登录/, "it names the road that works")
-    const answer = await Promise.race([page.wait(), new Promise((r) => setTimeout(() => r("pending"), 800))])
-    assert.equal(typeof answer === "object" && /次数过多/.test(String(answer?.error)), true, `the host was told: ${JSON.stringify(answer)}`)
+    const res = await pageFetch(`${verify.url}verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(phone) })
+    const said = await res.json()
+    assert.equal(res.status, 400, `a tokenless verify answered ${res.status}: ${JSON.stringify(said)}`)
+    assert.match(String(said.error), /没有返回令牌/, "and says what is missing")
+    assert.equal(verify.state?.stage === "done", false, "the page is not on its success screen")
   } finally {
-    page.close()
+    verify.close()
+  }
+  const poll = await startSignIn({
+    sendCode: async () => {},
+    verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
+    qrcode: async () => ({ scene: "s-2", qrUrl: "https://codar-web.speedai.com/qr.png" }),
+    status: async () => ({ state: "done", token: "" }),
+  })
+  try {
+    const res = await pageFetch(`${poll.url}status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scene: "s-2" }) })
+    const said = await res.json()
+    assert.equal(said.state, "error", `a tokenless done answered ${JSON.stringify(said)}`)
+    const answer = await Promise.race([poll.wait(), new Promise((r) => setTimeout(() => r("pending"), 800))])
+    assert.equal(/没有返回令牌/.test(String(answer?.error)), true, `the host was told: ${JSON.stringify(answer)}`)
+  } finally {
+    poll.close()
   }
 })
 
@@ -11134,12 +11195,56 @@ test("a poll for a code the page replaced does not finish the sign-in", async ()
     await post("qr", {})
     release()
     const answered = await stale
-    assert.equal((await answered.json()).state, "waiting", "the replaced code's answer was acted on")
+    assert.equal((await answered.json()).state, "superseded", "the replaced code's answer was acted on")
     const waited = await Promise.race([page.wait(), new Promise((r) => setTimeout(() => r({ state: "pending" }), 500))])
     assert.equal(String(waited?.token ?? "").includes("OLD-CODE"), false, `the old code's token was handed over: ${JSON.stringify(waited)}`)
   } finally {
     page.close()
   }
+})
+
+test("a code replaced by another draw tells the page so, instead of waiting forever", async () => {
+  // Anything holding the page URL can spend one /qr, and that draw retires the
+  // code on the person's screen (the rule the test above pins: the retired
+  // code's answer must not be used). Until now the listener answered the
+  // person's polls with "waiting" for a scene it would never ask the vendor
+  // about again, so scanning the right code reached nothing: wait() stayed
+  // pending for the whole TTL and the host said the sign-in was cancelled
+  // (2026-12-15 review). The listener now says the code was replaced, and the
+  // page draws its own.
+  const { startSignIn } = await import("../lib/signinpage.mjs")
+  let count = 0
+  const asked = []
+  const page = await startSignIn({
+    qrcode: async () => {
+      count += 1
+      return { scene: `scene-${count}`, qrUrl: `https://api.kuaipaper.com/qr/${count}` }
+    },
+    status: async (scene) => {
+      asked.push(scene)
+      return { state: "waiting" }
+    },
+  })
+  const post = (path, body) =>
+    pageFetch(`${page.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+  try {
+    await post("qr", {})
+    assert.equal((await (await post("status", { scene: "scene-1" })).json()).state, "waiting", "the live code answers normally")
+    await post("qr", {}) // the script's draw
+    const answer = await (await post("status", { scene: "scene-1" })).json()
+    assert.equal(answer.state, "superseded", `a retired code answered ${JSON.stringify(answer)}`)
+    assert.equal(asked.filter((x) => x === "scene-1").length, 1, "and the vendor is not asked about it again")
+    const fresh = await (await post("status", { scene: "scene-2" })).json()
+    assert.equal(fresh.state, "waiting", "the new code polls normally")
+  } finally {
+    page.close()
+  }
+  // and the page does something about it: the state has its own branch, which
+  // redraws rather than painting a sentence
+  const html = await (await startSignIn({ qrcode: async () => ({ scene: "s", qrUrl: "https://x/y.png" }), status: async () => ({ state: "waiting" }) })).url
+  const text = await (await fetch(html)).text()
+  assert.match(text, /got\.state === "superseded"[\s\S]{0,1200}drawQr\(/, "the page redraws when its code was replaced")
+  assert.match(text, /superseded > 3/, "and gives up after a bounded number of replaces")
 })
 
 test("a credential spelled in character references is cut too", async () => {

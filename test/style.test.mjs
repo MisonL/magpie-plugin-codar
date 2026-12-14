@@ -25,6 +25,7 @@
 // on Windows.
 
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import { test } from "node:test"
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
@@ -382,5 +383,21 @@ test("the one required check reads every job, and lets only the tag job be skipp
   }
   // and "skipped" is green only for the job that is meant to skip
   const step = text.slice(text.indexOf("every job that was asked to run"))
-  assert.match(step, /const maySkip = new Set\(\["release-digest"\]\)/, "only the tag job may report skipped as green")
+  // and "skipped" is green only for the job that is meant to skip — asked of
+  // the step itself, not of its text: this check is the one status a branch
+  // rule can require, and inverting its filter or dropping the guard left the
+  // words in place and the test green (2026-12-15 review).
+  const script = /node -e '([\s\S]*?)\n {10}'/.exec(step)?.[1]
+  assert.ok(script && script.includes("JSON.parse(process.env.RESULTS"), "the step carries the program this test runs")
+  const runs = (results) => {
+    const out = spawnSync(process.execPath, ["-e", script], { env: { ...process.env, RESULTS: JSON.stringify(results) }, encoding: "utf8" })
+    return { status: out.status, said: `${out.stdout}${out.stderr}` }
+  }
+  const green = Object.fromEntries(jobs.filter((j) => j !== "conclusion").map((j) => [j, { result: j === "release-digest" ? "skipped" : "success" }]))
+  assert.equal(runs(green).status, 0, "an all-green run with the tag job skipped was refused")
+  const failed = runs({ ...green, test: { result: "failure" } })
+  assert.notEqual(failed.status, 0, "a failed job was not caught")
+  assert.match(failed.said, /test failure/, "and the step names it")
+  assert.notEqual(runs({ ...green, macos: { result: "cancelled" } }).status, 0, "a cancelled job was not caught")
+  assert.notEqual(runs({ ...green, windows: { result: "skipped" } }).status, 0, "a job that did not run was read as green")
 })

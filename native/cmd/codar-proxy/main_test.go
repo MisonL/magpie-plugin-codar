@@ -1290,11 +1290,23 @@ func TestTheReadyCarriesTheParentsNonce(t *testing.T) {
 	if _, there := readyInfo("unix", "/tmp/x/proxy.sock", 4242, "", "")["nonce"]; there {
 		t.Fatal("a hand-run proxy claimed a nonce it was never given")
 	}
-	// and the environment is not a second way in: a planted CODAR_PROXY_NONCE
-	// must not reach the ready through this function
-	t.Setenv("CODAR_PROXY_NONCE", "planted")
-	if _, there := readyInfo("unix", "/tmp/x/proxy.sock", 4242, "", "")["nonce"]; there {
-		t.Fatal("the ready took the nonce from the environment")
+	// and the environment is not a second way in. Asked of the function main
+	// actually uses: asserting on readyInfo (which takes the nonce as a
+	// parameter) was true by construction and could not fail (2026-12-15).
+	planted := func(k string) string {
+		if k == "CODAR_PROXY_NONCE" {
+			return "planted"
+		}
+		return ""
+	}
+	if got := nonceOf("", planted); got != "planted" {
+		t.Fatalf("a hand-run with no line lost its environment fallback: %q", got)
+	}
+	if got := nonceOf("from-stdin", planted); got != "from-stdin" {
+		t.Fatalf("the environment overruled the parent's line: %q", got)
+	}
+	if got := nonceOf("", func(string) string { return "" }); got != "" {
+		t.Fatalf("a start with neither claimed a nonce: %q", got)
 	}
 }
 

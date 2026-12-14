@@ -18,7 +18,19 @@ import { binaryName, buildDir, buildTargets, sha256Of, sourceHash } from "./buil
 // review). The source line is this tree's; the digests are the directory's, so
 // a directory that is not the one the gates checked says so rather than pairing
 // two different trees.
-const dir = resolve(process.argv[2] ?? buildDir())
+// One argument at most, and no flags: every other gate here refuses an
+// argument it does not know (build-native, native-packages, tarball,
+// check-packed-install), because a flag the caller believes narrows the check
+// and does not is a check that cannot fail. This one took argv[2] as a
+// directory and ignored anything after it, so
+// `release-digest.mjs native/bin --check` exited 0 with a full list
+// (2026-12-15 review).
+const args = process.argv.slice(2)
+if (args.length > 1 || (args[0] ?? "").startsWith("-")) {
+  console.error(`release-digest: takes at most one directory and no flags (got: ${args.join(" ") || "nothing"})`)
+  process.exit(2)
+}
+const dir = resolve(args[0] ?? buildDir())
 if (!existsSync(dir)) {
   console.error(`release-digest: no builds in ${dir} (run \`npm run native:all\` first)`)
   process.exit(2)

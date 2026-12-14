@@ -411,12 +411,12 @@ npm version <patch|minor|major> --no-git-tag-version # package.json's version on
 # fresh empty [Unreleased] above it: the release commit's notes are that
 # section, and prepublishOnly cannot tell whether they were written
 git add -u && git add CHANGELOG.md && git commit -m "release: v<version>"
-node scripts/build-native.mjs --check --strict      # the five builds are real — headers, bits, no stub, newer than the proxy's source — before any of them is staged, published, or shipped
+node scripts/build-native.mjs --check --strict      # the five builds are real — headers, bits, no stub, newer than the proxy's source, and (where builds.json is there) bytes matching the sha256 it recorded, which is what catches a truncated copy — before any of them is staged, published, or shipped
 node scripts/native-packages.mjs                    # stage the five from native/bin at this version
 node scripts/native-packages.mjs --check            # the five stage at this version, and the manifest reaches them
 node scripts/build-native.mjs --buildinfo           # each build's own record says it is this repo's proxy, for this platform, by the pinned toolchain, and its bytes are the ones the build recorded
 node scripts/check-packed-install.mjs               # the packed pair installs with npm and the proxy runs (Windows CI does this)
-node scripts/tarball.mjs --require-bun --require-builds  # every gate first: the packed suite, the install check, Bun
+node scripts/tarball.mjs --require-bun --require-builds  # every gate first: the packed suite, the install check, Bun and npm both present on PATH (a missing manager is exit 2 under this spelling, not a quieter check)
 # Tag only once every gate has passed: a tag made before them names a commit
 # nothing verified, and an interrupted release leaves it behind.
 git tag -a v<version> -m "v<version>"               # annotated: --follow-tags pushes annotated tags only
