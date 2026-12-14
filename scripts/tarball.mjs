@@ -446,6 +446,15 @@ const main = async () => {
         }
       })
       if (!managers.length) throw usage("neither bun nor npm is on PATH; the install check needs one")
+      // A manager that is there but not on PATH halves the check silently: the
+      // filter above drops it, the run goes on with the other, and the only
+      // trace was one install: line instead of two. Required when the caller
+      // asked for the release spelling (--require-bun, --require-builds).
+      const missing = ["bun", "npm"].filter((m) => !managers.includes(m))
+      if (missing.length && (requireBun || requireBuilds)) {
+        throw usage(`the install check needs both managers and this machine has no ${missing.join(" or ")} on PATH`)
+      }
+      if (missing.length) console.error(`tarball: install check is running with ${managers.join(" and ")} only (no ${missing.join(" or ")} on PATH)`)
       // This machine's own package, by the same naming rule the staged set was.
       const mine = platformPackages().find((p) => p.os === process.platform && p.cpu === process.arch)
       // A machine the build table does not name (a platform npm can run on and

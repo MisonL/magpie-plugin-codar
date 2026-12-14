@@ -14,6 +14,16 @@
 import { spawnSync } from "node:child_process"
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
+
+// An argument this script does not know is exit 2, the same answer the other
+// gates give: a flag someone believes narrows the check and does not is a check
+// that cannot fail (2026-12-13 review).
+const unknown = process.argv.slice(2)
+if (unknown.length) {
+  console.error(`check-proxy-start: unrecognized argument ${unknown.join(" ")} (this check takes none)`)
+  process.exit(2)
+}
+
 import { join } from "node:path"
 
 const FIXTURE = `#!/usr/bin/env node

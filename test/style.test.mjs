@@ -355,3 +355,32 @@ test("every script is wired into something that runs it", READING, (t) => {
   })
   assert.deepEqual(unwired, [], `these scripts are referenced nowhere: ${unwired.join(", ")}`)
 })
+
+test("the one required check reads every job, and lets only the tag job be skipped", async () => {
+  // The conclusion job is the single status a branch rule can require, so a job
+  // it does not list is a gate nobody requires (2026-12-13 review). Parsed out
+  // of the workflow text rather than a YAML library: this repository has no
+  // runtime dependencies, and the shape here is two lines deep.
+  // A packed tarball ships no .github/, and the gate runs this file inside one:
+  // the same guard the script-wiring test uses a few tests above.
+  if (!existsSync(join(root, ".github", "workflows", "test.yml"))) return
+  const text = readFileSync(join(root, ".github", "workflows", "test.yml"), "utf8")
+  // Only the jobs block: `on:` also has two-space keys (push, schedule), and
+  // the first version of this counted them as jobs.
+  // `jobs:` is the last top-level key in this file, so slicing from it keeps
+  // the `on:` block's two-space keys (push, schedule) out of the list.
+  const scope = text.slice(text.indexOf("\njobs:"))
+  const jobs = [...scope.matchAll(/^ {2}([a-z][a-z0-9-]*):$/gm)].map((m) => m[1])
+  assert.ok(jobs.includes("conclusion"), "the workflow has the job this is about")
+  const at = text.indexOf("\n  conclusion:")
+  assert.ok(at > 0, "and it is where this reads it")
+  const needs = /needs: \[([^\]]+)\]/.exec(text.slice(at))?.[1] ?? ""
+  const listed = needs.split(",").map((x) => x.trim())
+  for (const job of jobs) {
+    if (job === "conclusion") continue
+    assert.ok(listed.includes(job), `${job} is not in conclusion.needs, so nothing requires it`)
+  }
+  // and "skipped" is green only for the job that is meant to skip
+  const step = text.slice(text.indexOf("every job that was asked to run"))
+  assert.match(step, /const maySkip = new Set\(\["release-digest"\]\)/, "only the tag job may report skipped as green")
+})

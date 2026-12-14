@@ -23,6 +23,16 @@ import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
 const require = createRequire(import.meta.url)
+
+// An argument this script does not know is exit 2, the same answer the other
+// gates give: a flag someone believes narrows the check and does not is a check
+// that cannot fail (2026-12-13 review).
+const unknown = process.argv.slice(2)
+if (unknown.length) {
+  console.error(`check-packed-install: unrecognized argument ${unknown.join(" ")} (this check takes none)`)
+  process.exit(2)
+}
+
 const pkgRoot = join(require.resolve("../package.json"), "..")
 
 // fail throws instead of calling process.exit: an exit inside the try skipped

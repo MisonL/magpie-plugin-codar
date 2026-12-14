@@ -1413,6 +1413,57 @@ async function withProxyEnv(files, body) {
 
 const later = (ms) => new Promise((r) => setTimeout(r, ms))
 
+test("a proxy that ignores SIGTERM is escalated rather than left running", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: 60_000 }, async () => {
+  // The real binary honours both signals, so this only bites a wedged or
+  // replaced one — which is exactly when closeProxy runs. Before the escalation
+  // the plugin removed the directory and forgot the child, leaving a process
+  // unreachable and unreapable for the life of the machine, one per start
+  // (2026-12-13 review, measured with a fixture that traps SIGTERM).
+  const trapping = `#!/usr/bin/env node
+import { createServer } from "node:net"
+import { writeFileSync } from "node:fs"
+process.on("SIGTERM", () => {})
+const argv = process.argv.slice(2)
+const arg = (n) => argv[argv.indexOf(n) + 1]
+const address = arg("-address")
+const ready = arg("-ready")
+// It answers, so the start succeeds and closeProxy is the caller that stops
+// it: a fixture that only binds left the request to time out on a machine with
+// no network, and the test hung on the fetch instead of the signal.
+const server = createServer((socket) => {
+  socket.on("error", () => {})
+  socket.on("data", () => {
+    if (socket.headersSent) return
+    socket.headersSent = true
+    socket.end("HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: 2\\r\\nConnection: close\\r\\n\\r\\n{}")
+  })
+})
+server.listen(address, () => {
+  // the log withProxyEnv reads to find the pid it cleans up
+  if (process.env.FAKE_PROXY_LOG) writeFileSync(process.env.FAKE_PROXY_LOG, String(process.pid) + "\\n", { flag: "a" })
+  writeFileSync(ready, JSON.stringify({ transport: "unix", address, pid: String(process.pid), ...(process.env.CODAR_PROXY_NONCE ? { nonce: process.env.CODAR_PROXY_NONCE } : {}) }))
+})
+setInterval(() => {}, 1000)
+`
+  await withProxyEnv(trapping, async ({ starts }) => {
+    await proxyFetch("https://api.claw.speedai.com/v1/codar/models").catch(() => {})
+    const pid = starts()[0]
+    assert.ok(pid, "the fixture started")
+    await closeProxy()
+    let alive = true
+    for (let i = 0; i < 40; i++) {
+      await later(100)
+      try {
+        process.kill(pid, 0)
+      } catch {
+        alive = false
+        break
+      }
+    }
+    assert.equal(alive, false, `the child (pid ${pid}) survived closeProxy`)
+  })
+})
+
 test("a start that failed is tried again after a pause, not remembered for the process's life", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: 60_000 }, async () => {
   // One transient failure (a spawn error, the five-second ready deadline, a
   // machine resuming from sleep) used to be cached as "there is no proxy" for
