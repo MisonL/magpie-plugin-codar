@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed
+
+- The bundled catalog is regenerated from the vendor: `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra` and `kimi-k3.1-pro` are new, `deepseek-v4-flash` (renamed `deepseek-v4-pro`), `glm-5.2`, `gpt-5.6-sol` and `gpt-6-sol` are gone. It is only the fallback — a signed-in magpie refreshes the live list — but an offline start now shows the models the account actually has.
+
+### Fixed
+
+- `scripts/catalog.mjs` no longer stops on an expired token. The endpoint is public, so a credential with no life left is strictly worse than none, and refusing it made the drift gate fail on a machine whose Codar sign-in had lapsed — with the public read never attempted, for a reason that has nothing to do with drift (measured 2026-12-15: exit 2 and "could not check" on the maintenance machine, so both the weekly job and the release step were dark). The note still says to open Codar; a config whose token cannot go in a header, or names no account, is still a failure to fix.
 
 ## [0.3.5] - unreleased
 

@@ -252,12 +252,41 @@ export const main = async ({ argv = process.argv, env = process.env, out = OUT_P
   // NUL or anything else that is not visible ASCII cannot go in a header, and
   // fetch refuses one by quoting the whole header -- the token -- in its error,
   // which this script would then print. Refused here, before it is sent.
-  const sent = anonymous ? "" : rules.tokenOf({ type: "api", key: token })
+  //
+  // A config that cannot supply a usable token falls back to the anonymous
+  // read instead of stopping: the endpoint is public, so an expired or
+  // malformed credential is strictly worse than none, and refusing here made
+  // this gate fail on a maintainer's machine for a reason that has nothing to
+  // do with drift (measured 2026-12-15: a `~/.codar/config.json` whose token
+  // had run out answered exit 2 and "could not check", with the public read
+  // never attempted). The note says what was skipped so a dead Codar sign-in is
+  // still visible; if the vendor ever refuses the anonymous read, the message
+  // below still asks for a sign-in.
+  let sent = anonymous ? "" : rules.tokenOf({ type: "api", key: token })
   if (!anonymous && !sent) return fail(`the token in ${shown} has spaces, newlines or non-ASCII characters and cannot be sent: open Codar and sign in again`)
-  // a token that names no account or has run out cannot fetch a list either;
-  // said here, before the request, as the sign-in itself says it.
+  // a token that names no account is a config that is wrong, and stays a
+  // failure: the sweep below would be looking for a credential this script
+  // never had
   if (sent && !rules.usernameOf(sent)) return fail(`the token in ${shown} has no account name: open Codar and sign in again`)
-  if (sent && rules.expired(sent)) return fail(`the token in ${shown} has expired: open Codar to let it renew, then try again`)
+  // An expired one is different: the config is well formed and the credential
+  // has simply run out, while the endpoint answers 200 without any token. An
+  // expired credential is strictly worse than none, so this falls back to the
+  // anonymous read instead of stopping the gate (measured 2026-12-15: a
+  // maintainer's machine answered exit 2 "could not check", with the public
+  // read never attempted, for a reason that has nothing to do with drift).
+  const unusable = sent && rules.expired(sent) ? "has expired" : ""
+  if (unusable) {
+    // the injected logger, like every other sentence this script says: a
+    // direct console.error here is invisible to main()'s caller (2026-12-15)
+    log.error(`catalog: the token in ${shown} ${unusable}, so this read is anonymous; open Codar and sign in again to check with it`)
+    // both, not just `sent`: `anonymous` is what gives a refused read the
+    // "sign in once" sentence below, and it is what the credential sweep reads
+    // when it decides there is nothing to look for. Setting one of the two left
+    // the sweep throwing "windowsOf returned no windows" over a read that
+    // carried no credential (2026-12-15, found by running it).
+    sent = ""
+    anonymous = true
+  }
 
   let body
   try {

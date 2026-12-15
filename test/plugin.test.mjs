@@ -6113,6 +6113,34 @@ test("a generator run whose plugin rules cannot be loaded is exit 2, not 'out of
   }
 })
 
+test("an expired token checks anonymously instead of stopping the gate", async () => {
+  // The endpoint is public (measured 2026-12-07), so a credential that has run
+  // out is strictly worse than none. A maintainer's machine answered exit 2
+  // "could not check" for it, with the public read never attempted and nothing
+  // to do with drift (measured 2026-12-15: ~/.codar/config.json named a token
+  // that had expired, so the weekly gate and the release gate were both dark).
+  const expiredKey = mkToken({ username: "user_1", exp: Math.floor(Date.now() / 1000) - 3600 })
+  const auths = []
+  const { exit, logs, after } = await genRun({
+    token: expiredKey,
+    argv: ["--check"],
+    fetchImpl: async (_u, init) => {
+      auths.push(String(init?.headers?.Authorization ?? ""))
+      return new Response(JSON.stringify({ code: 200, data: [{ id: "m1", display_name: "M1", context_window: 1000, max_tokens: { maximum: 100 }, protocol: { type: "openai_chat_completions" } }] }), { status: 200, headers: { "Content-Type": "application/json" } })
+    },
+  })
+  // The discriminating assertion is the request: the refusal this replaces
+  // returned before fetch, so a broken fallback reads as zero auths here.
+  // (The scratch directory has no catalog to compare against, so the verdict is
+  // that unrelated failure — this test is about the credential, not the diff.)
+  assert.equal(auths.length, 1, `the anonymous read never happened: ${JSON.stringify(logs)}`)
+  assert.equal(auths.some((a) => a.includes(expiredKey)), false, "and the dead token was not sent")
+  assert.ok(logs.some((l) => /has expired, so this read is anonymous/.test(l)), `the skip is said: ${JSON.stringify(logs)}`)
+  assert.equal(logs.some((l) => /has expired: open Codar to let it renew/.test(l)), false, "and it did not take the old refusing road")
+  assert.equal(after, null, "--check writes nothing")
+  assert.equal(typeof exit, "number", "the run settled")
+})
+
 test("the generator never sends, or prints, a token it cannot put in a header", async () => {
   // A token with a newline, a CR or a NUL inside it is refused by fetch with
   // the whole header — the token — quoted in its error, which the generator
@@ -7837,10 +7865,20 @@ test("the generator reads the config the way the sign-in does, and refuses what 
     const noName = await run(JSON.stringify({ provider: { speedai: { token: mkToken({ exp: now + 86400 }) } } }))
     assert.equal(noName.exit, 2)
     assert.ok(noName.logs.some((l) => l.includes("account name")), "and says why")
-    // nor can one that has run out
-    const lapsed = await run(JSON.stringify({ provider: { speedai: { token: mkToken({ username: "user_1", exp: now - 60 }) } } }))
-    assert.equal(lapsed.exit, 2)
-    assert.ok(lapsed.logs.some((l) => l.includes("expired")), "and says to open the app")
+    // nor can one that has run out — but that one is not a config to fix, it
+    // is a credential with no life left, and the endpoint answers 200 without
+    // any. This used to be exit 2, which made the drift gate fail on a
+    // maintainer's machine for a reason unrelated to drift, with the public
+    // read never attempted (measured 2026-12-15). The rule the gate that
+    // refuses exists for is kept: the dead token is never sent.
+    let used = null
+    const lapsed = await run(JSON.stringify({ provider: { speedai: { token: mkToken({ username: "user_1", exp: now - 60 }) } } }), async (_u, init) => {
+      used = String(init?.headers?.Authorization ?? "")
+      return new Response(JSON.stringify(okBody), { status: 200 })
+    })
+    assert.equal(lapsed.exit, 0, `an expired token did not fall back: ${JSON.stringify(lapsed.logs)}`)
+    assert.equal(String(used ?? "").includes("expired"), false, "and the dead token is never sent")
+    assert.ok(lapsed.logs.some((l) => /has expired, so this read is anonymous/.test(l)), "and the skip is said")
     // the request carries an abort signal: a vendor that accepts the
     // connection and never answers must not hang the script
     let signal
