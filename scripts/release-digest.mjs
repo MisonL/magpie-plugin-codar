@@ -7,9 +7,9 @@
 // review).
 //
 // Usage: node scripts/release-digest.mjs [dir]   (dir defaults to native/bin)
-import { existsSync, readdirSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
-import { binaryName, buildDir, buildTargets, sha256Of, sourceHash } from "./build-native.mjs"
+import { binaryName, BUILD_MANIFEST, buildDir, buildTargets, sha256Of, sourceHash } from "./build-native.mjs"
 
 // The five names are the table's, not "whatever starts with codar-proxy-":
 // a directory holding four of them, an extra one, or a directory named like a
@@ -35,7 +35,27 @@ if (!existsSync(dir)) {
   console.error(`release-digest: no builds in ${dir} (run \`npm run native:all\` first)`)
   process.exit(2)
 }
-console.log(`source ${sourceHash()}`)
+// The directory's own record decides whether its digests may be printed beside
+// this tree's source line. Without this the header's claim — "a directory that
+// is not the one the gates checked says so rather than pairing two different
+// trees" — was only true of a directory with files missing or extra: another
+// tree's five builds, all named right, exited 0 and produced a SHA256SUMS that
+// stated this source over those bytes (measured 2026-12-16 on a copy of
+// native/bin whose manifest named a different source).
+const manifestPath = join(dir, BUILD_MANIFEST)
+let recorded = null
+try {
+  recorded = JSON.parse(readFileSync(manifestPath, "utf8"))
+} catch (e) {
+  console.error(`release-digest: ${dir} carries no usable ${BUILD_MANIFEST} (${e?.code ?? e.message}): these bytes cannot say which source produced them`)
+  process.exit(2)
+}
+const mine = sourceHash()
+if (recorded?.sourceHash !== mine) {
+  console.error(`release-digest: ${dir} was built from another source (${String(recorded?.sourceHash ?? "none").slice(0, 12)}…, this tree is ${mine.slice(0, 12)}…)`)
+  process.exit(2)
+}
+console.log(`source ${mine}`)
 const expected = buildTargets.map(binaryName)
 const present = new Set(readdirSync(dir).filter((n) => n.startsWith("codar-proxy-")))
 const problems = []
@@ -49,7 +69,15 @@ for (const name of expected) {
     problems.push(`${name} is not a file`)
     continue
   }
-  if (!sha256Of(file)) problems.push(`${name} cannot be read`)
+  const got = sha256Of(file)
+  if (!got) {
+    problems.push(`${name} cannot be read`)
+    continue
+  }
+  // the manifest's own digest, so a mixed directory (a fresh build beside last
+  // week's manifest) is caught here and not only by build-native --check
+  const want = recorded?.builds?.[name]?.sha256
+  if (want && got !== want) problems.push(`${name} is not the build ${BUILD_MANIFEST} recorded (${got.slice(0, 12)}… vs ${want.slice(0, 12)}…)`)
 }
 for (const name of present) if (!expected.includes(name)) problems.push(`${name} is not one of the five`)
 if (problems.length) {

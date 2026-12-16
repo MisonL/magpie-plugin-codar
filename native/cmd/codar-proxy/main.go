@@ -137,7 +137,15 @@ var forwarded = []string{"Authorization", "Content-Type", "X-Api-Key", "Anthropi
 // requestTimeout bounds the wait for a response head. After the head the body
 // is not timed here: the plugin keeps its own silence bound and destroys the
 // socket when it passes, and r.Context carries that to this request.
-const requestTimeout = 2 * time.Minute
+//
+// Twenty seconds longer than the plugin's own two minutes (lib/native.mjs's
+// NO_ANSWER_MS) on purpose: both used to be two minutes and started within
+// milliseconds of each other, so a silent vendor could surface either as the
+// plugin's "no answer in time" or as this proxy's 504 — two different sentences,
+// and a card written for the first (2026-12-16 review). This bound is the
+// backstop for a caller that names none (a hand-run curl), so the plugin always
+// decides.
+const requestTimeout = 2*time.Minute + 20*time.Second
 
 // headTimeout is requestTimeout for one handler. A variable so a test can
 // drive the head bound without waiting two minutes for it.

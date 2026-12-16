@@ -16,6 +16,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { binaryPath, chatFetch, closeProxy, hosts, officialURL, proxyFetch, sendVia } from "../lib/native.mjs"
 import { binaryFile } from "../native/binary-name.mjs"
+import { sha256Of } from "../scripts/build-native.mjs"
 import { binaryName as builtName, buildDir, buildTargets, inspectTarget, missingTargets, newestSourceMtime, sourceHash, SOURCE_MARKER, toolchainFor } from "../scripts/build-native.mjs"
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -1605,6 +1606,58 @@ test("the release digest says the same thing the build manifest does", { skip: p
   }
 })
 
+test("a digest directory built from another source says so instead of passing", { skip: process.platform === "win32" || !existsSync(join(here, "..", "native", "bin", "builds.json")), timeout: 60_000 }, async () => {
+  // The header promised this and the code did not do it: a copy of another
+  // tree's builds, all five named right, exited 0 and produced a SHA256SUMS
+  // stating this source over those bytes — measured 2026-12-16 on a copy of
+  // native/bin whose manifest named a different source. The bytes are tiny
+  // stand-ins here because the manifest gate runs before any of them is read.
+  const { spawnSync } = await import("node:child_process")
+  const root = join(here, "..")
+  const real = JSON.parse(readFileSync(join(root, "native", "bin", "builds.json"), "utf8"))
+  const names = Object.keys(real.builds)
+  const make = (manifest, tamper = null) => {
+    const dir = mkdtempSync(join(tmpdir(), "codar-digest-"))
+    for (const name of names) writeFileSync(join(dir, name), `stand-in for ${name}\n`)
+    if (manifest) writeFileSync(join(dir, "builds.json"), JSON.stringify(manifest))
+    if (tamper) writeFileSync(join(dir, tamper), "changed after the manifest\n")
+    return dir
+  }
+  const digest = (dir) => spawnSync(process.execPath, [join(root, "scripts", "release-digest.mjs"), dir], { encoding: "utf8" })
+  const record = (sourceHash, sizes) => ({
+    sourceHash,
+    builds: Object.fromEntries(names.map((n) => [n, { ...real.builds[n], sha256: sizes[n] }])),
+  })
+  const tiny = Object.fromEntries(names.map((n) => [n, sha256Of(join(root, "native", "bin", n))]))
+  const created = []
+  try {
+    // another tree's manifest, same five names
+    const foreign = make(record("0".repeat(64), tiny))
+    created.push(foreign)
+    const said = digest(foreign)
+    assert.equal(said.status, 2, `a foreign directory passed: ${said.stdout}${said.stderr}`)
+    assert.match(said.stderr, /built from another source/, "and names the reason")
+    assert.equal(said.stdout.includes("source "), false, "no source line was printed for it")
+
+    // no manifest at all: the bytes cannot say where they came from
+    const bare = make(null)
+    created.push(bare)
+    const noManifest = digest(bare)
+    assert.equal(noManifest.status, 2, `a directory with no manifest passed: ${noManifest.stdout}${noManifest.stderr}`)
+    assert.match(noManifest.stderr, /builds\.json/, "and says which file is missing")
+
+    // this tree's source, but a file that changed after the manifest was written
+    const right = { ...tiny }
+    const dir = make(record(real.sourceHash, right), names[0])
+    created.push(dir)
+    const mixed = digest(dir)
+    assert.equal(mixed.status, 2, `a mixed directory passed: ${mixed.stdout}${mixed.stderr}`)
+    assert.match(mixed.stderr, /is not the build builds\.json recorded/, "and names the file")
+  } finally {
+    for (const dir of created) rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("staging refuses an empty build directory before it writes anything", { timeout: 120_000 }, async () => {
   // The five platform packages cannot be overwritten once published, so a
   // release that stages (or publishes) stale or missing builds is not
@@ -1628,6 +1681,32 @@ test("staging refuses an empty build directory before it writes anything", { tim
   } finally {
     rmSync(empty, { recursive: true, force: true })
   }
+})
+
+test("the proxy's head bound is longer than the plugin's, so one sentence decides", async () => {
+  // The two live in different languages and nothing at runtime compares them,
+  // which is how both came to be two minutes: a silent vendor could then
+  // surface as either the plugin's "no answer in time" or the proxy's 504, and
+  // the card is worded for the first (2026-12-16 review). Read from the two
+  // files, because this is the only place the pair is visible at all.
+  const go = readFileSync(join(here, "..", "native", "cmd", "codar-proxy", "main.go"), "utf8")
+  const js = readFileSync(join(here, "..", "lib", "native.mjs"), "utf8")
+  const goLine = /const requestTimeout = ([^\n]+)/.exec(go)?.[1] ?? ""
+  const jsLine = /const NO_ANSWER_MS = ([^\n]+)/.exec(js)?.[1] ?? ""
+  assert.ok(goLine && jsLine, `both bounds are where this reads them: ${JSON.stringify([goLine, jsLine])}`)
+  const secs = (text) => {
+    // "2*time.Minute + 20*time.Second" and "2 * 60 * 1000"
+    let ms = 0
+    for (const m of text.matchAll(/(\d+)\s*\*\s*(60)?\s*\*?\s*1000|(\d+)\s*\*\s*time\.(Minute|Second)/g)) {
+      if (m[1]) ms += Number(m[1]) * (m[2] ? 60 : 1) * 1000
+      else ms += Number(m[3]) * (m[4] === "Minute" ? 60000 : 1000)
+    }
+    return ms
+  }
+  const proxyMs = secs(goLine)
+  const pluginMs = secs(jsLine)
+  assert.ok(pluginMs > 0 && proxyMs > 0, `both parsed: proxy=${proxyMs} plugin=${pluginMs}`)
+  assert.ok(proxyMs > pluginMs, `the proxy's ${proxyMs} ms bound does not outlast the plugin's ${pluginMs} ms one`)
 })
 
 test("a shared temp directory is not one a tcp token may travel in", async () => {

@@ -198,6 +198,10 @@ a defect in the reader, and this is as far as the measurement goes from here.
   (`BlobNotFound`), and the same commit rerun was green. An unexplained flake
   is not a bug to guess at — the step now carries an 8-minute budget so the
   next one *fails* rather than cancels, and a failed job keeps its log.
+- Bun's `server.close()` does end an in-flight request (measured 2026-12-16):
+  with a status poll held open inside the vendor stub, `page.close()` returned
+  and the pending fetch failed with `ECONNRESET` 9 ms later. The first cut of
+  the probe used a request with no `Origin` and got a 403, which proved nothing.
 - A test that spawns a child must allow **more** time than the child's own
   limit. Bun's default is 5 s per test and Node has none, so on Bun the smaller
   budget decides: `execFile(..., { timeout: 15000 })` inside a test with no

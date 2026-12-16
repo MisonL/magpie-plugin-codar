@@ -520,6 +520,52 @@ test("a refusal the page shows has what the page knows cut out of it", async () 
   }
 })
 
+test("a request body that never arrives is answered, not held open", async () => {
+  // readJson had no bound: a client that sent its headers and stopped left the
+  // promise pending until the runtime's own five-minute request timeout, with
+  // one socket and one handler per connection and nothing saying why (measured
+  // 2026-12-16: a POST naming Content-Length and sending half the body answered
+  // nothing for as long as it was watched). The budget is the page's own.
+  const { connect } = await import("node:net")
+  const { startSignIn } = await import("../lib/signinpage.mjs")
+  const page = await startSignIn({
+    sendCode: async () => {},
+    verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
+    qrcode: async () => ({ scene: "s-1", qrUrl: "https://codar-web.speedai.com/qr.png" }),
+    status: async () => ({ state: "waiting" }),
+    bodyMs: 300,
+  })
+  const u = new URL(page.url)
+  try {
+    const said = await new Promise((resolve, reject) => {
+      const sock = connect(Number(u.port), "127.0.0.1", () => {
+        sock.write(`POST ${u.pathname}verify HTTP/1.1\r\nHost: ${u.host}\r\nContent-Type: application/json\r\nContent-Length: 100\r\nOrigin: http://${u.host}\r\n\r\n{"phone":`)
+      })
+      let got = ""
+      const timer = setTimeout(() => {
+        sock.destroy()
+        resolve(null)
+      }, 4000)
+      sock.on("data", (d) => {
+        got += d.toString()
+        if (!got.includes("\r\n\r\n") || got.length < 60) return
+        clearTimeout(timer)
+        sock.destroy()
+        resolve(got)
+      })
+      sock.on("error", reject)
+    })
+    assert.ok(said, "the half-sent body was held open past its budget")
+    assert.match(said, /^HTTP\/1\.1 408 /, `the answer was: ${String(said).slice(0, 40)}`)
+    assert.match(said, /请求内容没有读完/, "and says what happened")
+    // the listener is not wedged by the abandoned request
+    const after = await pageFetch(`${page.url}qr`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+    assert.equal(after.status, 200, "a later request still answers")
+  } finally {
+    page.close()
+  }
+})
+
 test("a success with no token behind it is refused, not painted", async () => {
   // The page reported success on the HTTP status alone, so a vendor answer that
   // carried no token reached 登录成功 while wait() answered null and the host
