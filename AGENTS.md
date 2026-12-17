@@ -186,6 +186,16 @@ a defect in the reader, and this is as far as the measurement goes from here.
   binary): `main_test.go` sat newer than every binary all afternoon while
   `--check` stayed green, and that is correct. An earlier version of this
   note said the opposite.
+- A cancelled `bun (macos-latest)` job is not always this plugin. Measured
+  2026-12-17 (run 50034871748, attempt 1): the job ran 10:46:26 to 11:01:28 —
+  its full 15-minute budget — with **no steps at all** and an empty log, and the
+  check-run annotations said why: "The job was not acquired by Runner of type
+  hosted even after multiple attempts", beside GitHub's notice that macOS arm64
+  jobs may queue for a long time. So the 8-minute step budget never had a step
+  to fail. The way to tell the two apart is the job's `steps` array: empty plus
+  those annotations is the hosted runner never arriving, and the answer is
+  `gh run rerun --failed`, not a change here. The case below is the other one —
+  steps that ran, a suite that reported, and a process that would not exit.
 - One `test` run in twelve (2026-12-10T10:22Z, macos-latest, `bun`) went red
   with no failing test: the job was `cancelled` at 10:37:12 by its own 15-minute
   budget, where a normal run of that suite is 64 s ("Ran 618 tests across 6
