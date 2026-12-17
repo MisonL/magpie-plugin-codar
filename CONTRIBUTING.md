@@ -192,10 +192,23 @@ exit 2 and a misspelt `--require-bun` cannot silently skip the Bun half. `prepub
 before every publish; a bare `npm pack` does not run it, so use
 `node scripts/tarball.mjs` when checking an artifact by hand (add
 `--require-builds` to make a tree without `native/bin` an error rather than a
-named skip). Every CI job but
-`conclusion` has a 10–20 minute timeout (15 for most, 20 for the macOS job, 10
-for the digest one), so a hung vendor or a stalled child process cannot hold a runner for
-hours.
+named skip). Every job in the workflow carries a timeout, so a hung vendor or a
+stalled child process cannot hold a runner for hours — but the two numbers
+mean different things, and the workflow says which is which. A **step**'s
+timeout is the work: it is small (8 minutes for the suite), and a step that
+outruns it *fails*, which keeps the log that says what happened. A **job**'s
+timeout is the queue as well as the work, because GitHub counts it from the
+moment the job is queued rather than from the moment a runner picks it up: a
+job whose budget equals its work is cancelled by the wait. That is not a
+theory — twice a `bun (macos-latest)` job was cancelled after its full 15
+minutes with **zero steps** and no log at all, because the hosted macOS arm64
+runner was never acquired (runs 48524257911 and 50034871748, 2026-12-10 and
+2026-12-17; the annotations say "The job was not acquired by Runner of type
+hosted even after multiple attempts"). The attempt that finally got a runner
+had waited 25 minutes, so the macOS jobs now carry 45 and the rest 10–15, and
+`test/style.test.mjs` holds the relation: a job's budget must be above its
+steps', and a job that can land on a macOS runner must have room for the
+queue.
 
 ## The native proxy binaries
 

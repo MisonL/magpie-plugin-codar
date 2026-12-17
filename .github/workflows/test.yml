@@ -35,7 +35,24 @@ jobs:
       - run: node --test
 
   bun:
-    timeout-minutes: 15
+    # The job's budget has to cover the wait for a runner as well as the
+    # work: GitHub counts it from the moment the job is queued, so a macOS
+    # arm64 runner that takes a while to arrive spends the job's whole
+    # budget before the first step runs (measured 2026-12-17: two runs of
+    # this workflow had their `bun (macos-latest)` job cancelled after 15
+    # minutes with **zero steps** and an empty log, and the check-run
+    # annotations said why — "The job was not acquired by Runner of type
+    # hosted even after multiple attempts", beside GitHub's notice that
+    # macOS arm64 jobs may queue for a long time). A budget of 15 was the
+    # queue time, not the work time.
+    #
+    # The step below carries its own budget (8 minutes), so a suite that
+    # runs and hangs still fails with a log rather than being cancelled
+    # without one — the job's budget is generous, the step's is the real
+    # one. 45 minutes is about the longest queue a macOS arm64 job was
+    # seen to sit through before a runner arrived (attempt 3 of run
+    # 50034871748 got one after 25 minutes of waiting and passed in 2).
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -61,18 +78,18 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "24"
-      # Measured 2026-12-10 on macos-latest: the job started 10:22:10 and was
-      # cancelled at 10:37:12 by the job's own 15-minute budget. A normal run
-      # of this suite is 64 s (2026-12-11: "Ran 618 tests across 6 files
-      # [64.46s]"), so the hour went after the tests had all passed — a child
-      # keeping the process open at exit. It is not the browser tests: under
-      # Bun they skip by design (signinpage-ui.test.mjs drives Chrome only
-      # when `typeof Bun === "undefined"`), so on this runner the only children
-      # are the ones the native and tarball tests spawn. GitHub keeps no log
-      # for a cancelled job (`BlobNotFound` from the logs API), which is why
-      # nothing named what hung; a step timeout fails the job instead, and a
-      # failed job keeps its log. So: a budget of its own, several times what
-      # the suite takes, which turns the next occurrence into evidence.
+      # The step's own budget, several times what the suite takes (a normal
+      # run is 64 s: "Ran 618 tests across 6 files [64.46s]", 2026-12-11), so
+      # a suite that runs and hangs fails with a log rather than being
+      # cancelled without one — a step timeout fails the job, and a failed job
+      # keeps its log, while a cancelled one has none (`BlobNotFound` from
+      # the logs API). This is the budget that says something about the work;
+      # the job's own budget above is about the queue.
+      #
+      # A cancelled macOS job was read once as "a child keeping the process
+      # open at exit", from the shape of the timing alone. The annotations
+      # said otherwise, twice (2026-12-10 and 2026-12-17): the job never got
+      # a runner, so it never ran a step at all.
       - run: bun test
         timeout-minutes: 8
 
@@ -211,7 +228,11 @@ jobs:
   macos:
     needs: native
     runs-on: macos-latest
-    timeout-minutes: 20
+    # The same queue as the Bun job's macOS leg, so the same budget: GitHub
+    # counts a job's timeout from the moment it is queued, and a macOS arm64
+    # runner can take a while to arrive (measured 2026-12-17, see the bun job
+    # above). The work here is a few minutes; the wait can be half an hour.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
@@ -296,6 +317,9 @@ jobs:
     if: always()
     needs: [test, bun, release-digest, tarball, windows, macos, native]
     runs-on: ubuntu-latest
+    # a few seconds of node; the budget is here so that no job in this file
+    # is the one without one
+    timeout-minutes: 5
     steps:
       - name: every job that was asked to run must have succeeded
         env:

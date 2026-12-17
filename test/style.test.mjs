@@ -357,6 +357,47 @@ test("every script is wired into something that runs it", READING, (t) => {
   assert.deepEqual(unwired, [], `these scripts are referenced nowhere: ${unwired.join(", ")}`)
 })
 
+test("every CI job has a budget, and the step's is the one that speaks", async () => {
+  // GitHub counts a job's `timeout-minutes` from the moment it is queued, not
+  // from the moment a runner picks it up, so a job whose budget equals its
+  // work is cancelled by the queue. That is not a theory here: twice a
+  // `bun (macos-latest)` job was cancelled after its full 15 minutes with
+  // zero steps and no log at all, because the hosted macOS arm64 runner was
+  // never acquired (runs 48524257911 and 50034871748, 2026-12-10 and
+  // 2026-12-17 — the annotations say "The job was not acquired by Runner of
+  // type hosted even after multiple attempts"). The attempt that finally got
+  // a runner had waited 25 minutes.
+  //
+  // So the two numbers mean different things and this pins the relation:
+  // the job's budget must cover the wait, and the step's budget must be the
+  // smaller one, because a step that times out *fails* — and a failed job
+  // keeps its log, where a cancelled one has none to read.
+  if (!existsSync(join(root, ".github", "workflows", "test.yml"))) return
+  const text = readFileSync(join(root, ".github", "workflows", "test.yml"), "utf8")
+  const scope = text.slice(text.indexOf("\njobs:"))
+  const blocks = scope.split(/^ {2}(?=[a-z][a-z0-9-]*:$)/m).slice(1)
+  assert.ok(blocks.length >= 6, `the workflow parsed into ${blocks.length} jobs, not the jobs it has`)
+  for (const block of blocks) {
+    const name = /^([a-z][a-z0-9-]*):/m.exec(block)?.[1] ?? "?"
+    const job = / {4}timeout-minutes: (\d+)/.exec(block)?.[1]
+    assert.ok(job, `${name} has no timeout-minutes: a job with no budget hangs to the platform default`)
+    const steps = [...block.matchAll(/ {6,}timeout-minutes: (\d+)/g)].map((m) => Number(m[1]))
+    for (const step of steps) {
+      assert.ok(Number(job) > step, `${name}'s job budget (${job}) is not above its step budget (${step}): the queue would cancel it before the step's own limit ever speaks`)
+    }
+    // A macOS runner is the scarce one; a job that can land on it needs room
+    // for the wait, not only for the work. Asked of the runner labels rather
+    // than of any word in the block: the Windows job's comments name macOS.
+    const runners = [
+      ...[...block.matchAll(/^ {4}runs-on: (.+)$/gm)].map((m) => m[1]),
+      ...[...block.matchAll(/^ {8}os: \[([^\]]+)\]/gm)].flatMap((m) => m[1].split(",").map((x) => x.trim())),
+    ].join(" ")
+    if (runners.includes("macos")) {
+      assert.ok(Number(job) >= 30, `${name} can run on a macOS runner but carries a ${job}-minute budget: the queue alone was measured at 25 minutes`)
+    }
+  }
+})
+
 test("the one required check reads every job, and lets only the tag job be skipped", async () => {
   // The conclusion job is the single status a branch rule can require, so a job
   // it does not list is a gate nobody requires (2026-12-13 review). Parsed out

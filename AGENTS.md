@@ -186,28 +186,23 @@ a defect in the reader, and this is as far as the measurement goes from here.
   binary): `main_test.go` sat newer than every binary all afternoon while
   `--check` stayed green, and that is correct. An earlier version of this
   note said the opposite.
-- A cancelled `bun (macos-latest)` job is not always this plugin. Measured
-  2026-12-17 (run 50034871748, attempt 1): the job ran 10:46:26 to 11:01:28 —
-  its full 15-minute budget — with **no steps at all** and an empty log, and the
-  check-run annotations said why: "The job was not acquired by Runner of type
-  hosted even after multiple attempts", beside GitHub's notice that macOS arm64
-  jobs may queue for a long time. So the 8-minute step budget never had a step
-  to fail. The way to tell the two apart is the job's `steps` array: empty plus
-  those annotations is the hosted runner never arriving, and the answer is
-  `gh run rerun --failed`, not a change here. The case below is the other one —
-  steps that ran, a suite that reported, and a process that would not exit.
-- One `test` run in twelve (2026-12-10T10:22Z, macos-latest, `bun`) went red
-  with no failing test: the job was `cancelled` at 10:37:12 by its own 15-minute
-  budget, where a normal run of that suite is 64 s ("Ran 618 tests across 6
-  files [64.46s]", 2026-12-11). The hour therefore passed *after* every test
-  had reported — a child keeping the process open at exit — and the browser
-  tests are not it, because under Bun they skip by design
-  (`signinpage-ui.test.mjs` drives Chrome only when `typeof Bun ===
-  "undefined"`), leaving only what the native and tarball tests spawn. Which
-  child is unknown and stays unknown: GitHub keeps no log for a cancelled job
-  (`BlobNotFound`), and the same commit rerun was green. An unexplained flake
-  is not a bug to guess at — the step now carries an 8-minute budget so the
-  next one *fails* rather than cancels, and a failed job keeps its log.
+- A `bun (macos-latest)` job that was cancelled without a log was **not** a
+  suite that hung, and the earlier note here said so wrongly (corrected
+  2026-12-17). The check-run annotations name the cause: "The job was not
+  acquired by Runner of type hosted even after multiple attempts", beside
+  GitHub's notice that macOS arm64 jobs may queue for a long time. Measured
+  twice with the same evidence — 2026-12-10 (run 48524257911, 10:22:10 to
+  10:37:12, **zero steps**, annotations as above) and 2026-12-17 (run
+  50034871748, attempts 1 and 2, 15 minutes each, zero steps, same
+  annotations). The job's own 15-minute budget runs while it is still queued
+  for a runner, so a machine that never arrives is cancelled before the
+  first step — which is why there is no log and no `steps`, and why the
+  8-minute step budget never had anything to stop. The tell is the job's
+  `steps` array being empty; a job that ran and hung has steps and a
+  timeout message. The answer is `gh run rerun --failed`; attempt 3 of the
+  same run got a runner and passed (measured 2026-12-17). The old note
+  guessed "a child keeping the process open at exit" from the shape of the
+  timing alone; the annotations were there to be read.
 - magpie's plugin panel runs a local-rule scan of the installed plugin, and it
   flagged this package (measured 2026-12-17). Every flag was a fixture, not a
   finding: the "向外发送数据" lines in `main_test.go` build requests against
