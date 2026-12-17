@@ -4662,6 +4662,47 @@ test("the models hook is handed and answers the top-level catalog shape", async 
   assert.equal(fresh[Symbol.for("magpie.fellBack")], undefined, "and is not marked as a fallback")
 })
 
+test("a scan of a thousand records builds the key's views once, not once per field", async () => {
+  // The derived views of the key (its folded form, its windows, its encodings)
+  // are what every scrubber asks for, and a catalog scan asks ten times per
+  // record. The memo that answers them was written on 2026-12-13 for exactly
+  // this — and it was dead code from the start: the `return` that built the
+  // views sat above the assignment that stored them, so nothing was ever
+  // stored and every field rebuilt them (measured 2026-12-17: 500 records
+  // cost 528 ms before the fix and 299 ms after, and the 2000-record ceiling
+  // 1 588 ms against 713 ms). No test measured it, so it stayed broken for
+  // four days, and the shape of the cost says why a number belongs in the
+  // test: a scan asks per field, so the loss grows with the vendor's list (min
+  // of fifteen runs, 2026-12-17: 500 records 250 ms -> 148 ms, the
+  // 2000-record ceiling 904 ms -> 462 ms, 23 records 12 ms -> 8 ms).
+  //
+  // The counter is what makes this checkable: it counts the builds, not the
+  // asks, so a scan that asks ten thousand times and builds once is
+  // distinguishable from one that rebuilds every time. It also pins the
+  // memory's lifetime: the views are dropped when the turn ends, so the next
+  // scan builds them again rather than keeping the key alive in the module.
+  const { readingsBuilt } = testables
+  const rows = Array.from({ length: 1000 }, (_, i) => ({
+    id: `model-${i}-chat`,
+    display_name: `Model ${i} for translation and rewriting`,
+    context_window: 1000000,
+    protocol: { type: "openai_chat_completions" },
+  }))
+  const before = readingsBuilt()
+  catalogOf({ code: 200, data: rows }, TOKEN)
+  const first = readingsBuilt() - before
+  assert.equal(first, 1, `a scan of a thousand records built the views ${first} times`)
+  // the same turn: the second scan reads the same views
+  const again = readingsBuilt()
+  catalogOf({ code: 200, data: rows }, TOKEN)
+  assert.equal(readingsBuilt() - again, 0, "a second scan in the same turn rebuilt them")
+  // the next turn: they are dropped, so the key does not live in the module
+  await new Promise((resolve) => setImmediate(resolve))
+  const after = readingsBuilt()
+  catalogOf({ code: 200, data: rows }, TOKEN)
+  assert.equal(readingsBuilt() - after, 1, "the views outlived the turn that built them")
+})
+
 test("a catalog larger than the wire allows is cut, not handed to the host", { timeout: 120_000 }, async () => {
   // The budget is the point: 5000 vendor records through catalogOf is real work
   // (measured 846 ms before the readings memo came back, 278 ms after), and
