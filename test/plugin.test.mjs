@@ -8225,6 +8225,39 @@ test("the gate fails a release run without builds, and skips the check otherwise
   }
 })
 
+test("a tree with no suite to copy is exit 2, not a suite that passed nothing", { skip: process.platform === "win32" || Boolean(process.env.CODAR_TARBALL_GATE), timeout: 180000 }, async () => {
+  // The published package ships no tests, so the gate brings the checkout's
+  // `test/` to the unpacked package. A tree where that copy cannot happen must
+  // refuse the run: `node --test` in a directory with no test files finds
+  // nothing and exits 0, which would report a packed suite that never ran.
+  const { cpSync, mkdirSync, mkdtempSync, rmSync } = await import("node:fs")
+  const { spawnSync } = await import("node:child_process")
+  const { fileURLToPath } = await import("node:url")
+  const here = fileURLToPath(new URL("..", import.meta.url))
+  const tree = mkdtempSync(join(tmpdir(), "codar-notest-"))
+  try {
+    for (const f of ["package.json", "CHANGELOG.md", "README.md", "LICENSE", "index.mjs"]) cpSync(join(here, f), join(tree, f))
+    // everything but the suite: the same copy the no-builds test makes, minus
+    // the test directory this gate depends on
+    for (const d of ["lib", "scripts", "native"]) {
+      mkdirSync(join(tree, d), { recursive: true })
+      cpSync(join(here, d), join(tree, d), { recursive: true })
+    }
+    rmSync(join(tree, "native", "bin"), { recursive: true, force: true })
+    rmSync(join(tree, "native", "packages"), { recursive: true, force: true })
+    const { CODAR_TARBALL_GATE: _packed, ...env } = process.env
+    // It refuses before running anything, so the bound is a pack's, not a
+    // suite's — and it stays below the test's own budget, which is the rule
+    // `test/style.test.mjs` enforces (a child killed by the parent's limit
+    // reports the SIGTERM instead of the thing under test).
+    const run = spawnSync(process.execPath, [join(tree, "scripts", "tarball.mjs")], { env, encoding: "utf8", timeout: 120000 })
+    assert.equal(run.status, 2, `a tree with no suite to copy is "could not run": ${run.stdout}${run.stderr}`)
+    assert.match(run.stdout + run.stderr, /no test\/ directory/, `and it says which part is missing: ${run.stdout}${run.stderr}`)
+  } finally {
+    rmSync(tree, { recursive: true, force: true })
+  }
+})
+
 test("every file the package ships is one the gate would notice missing", async () => {
   // `files` decides what ships and the gate's required list decides what it
   // refuses to run without. A shipped file the list leaves out can vanish
@@ -8237,6 +8270,13 @@ test("every file the package ships is one the gate would notice missing", async 
   const shipped = JSON.parse(readFileSync(join(here, "package.json"), "utf8")).files
   const missing = shipped.filter((f) => f !== "LICENSE" && !requiredFiles.includes(f))
   assert.deepEqual(missing, [], "a shipped file the gate does not require")
+  // And the other half of the same list: the suite is a checkout's tool, not a
+  // user's. It was 52% of the unpacked package before 2026-12-17, and the
+  // tarball gate now copies it in from the checkout to run it, so nothing has
+  // to ship it. A test/ entry reappearing here would go unnoticed by the check
+  // above (the gate's own list would simply grow with it).
+  const tests = shipped.filter((f) => f === "test" || f.startsWith("test/") || f.endsWith("_test.go"))
+  assert.deepEqual(tests, [], "test code is in the published package")
 })
 
 test("the build script refuses an argument it does not know", async () => {
@@ -10788,7 +10828,13 @@ test("a base32 or percent-encoded copy of the token is cut from the card and the
   assert.match(logs.join("\n"), /part of the account token|could not be cut/)
 })
 
-test("a base32 or percent split across model fields is no catalog", async () => {
+// Twelve full catalog passes over lists of a hundred records and more, each
+// one a credential scan of every field: this sits near Bun's five-second
+// default and crossed it inside the tarball gate, where the suite runs after
+// a pack and an install (measured 2026-12-17: 5.3 s under that load, 1.8 s
+// alone). The timeout is the run's, not the machine's — the same budget the
+// next test carries.
+test("a base32 or percent split across model fields is no catalog", { timeout: 60000 }, async () => {
   // The pieces are shorter than any window, and each field is a plain piece
   // of the encoding (or a piece with prose beside it): the token is there
   // once the pieces are put back together and decoded. The percent splits are

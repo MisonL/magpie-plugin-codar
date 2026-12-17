@@ -181,7 +181,8 @@ whatever architecture the `macos` runner is — arm64 on the current images, so
 `macos-latest` is what executes `magpie-plugin-codar-darwin-arm64`. The other
 two builds (darwin-x64, linux-arm64) have no runner in this repository's plan,
 so those are verified locally with `node scripts/check-packed-install.mjs`
-before a release. A `tarball` job packs the artifact and runs the
+before a release. A `tarball` job packs the artifact, copies the checkout's
+`test/` into the unpacked package (the package ships no tests) and runs the
 suite inside it on both runtimes
 (`node scripts/tarball.mjs --require-bun`): `files` decides what ships, and a
 test that references a file outside it passes in a checkout and fails for
@@ -504,9 +505,14 @@ Node's architecture and the binary inside keeps Go's.
 
 `npm pack --dry-run` lists what ships: the plugin modules, the catalog and
 its generator, the tarball gate, the build script and the platform-package
-stager, the Go proxy with its own tests, the six test files, the README, the
-changelog and the licence — and no `native/bin`: the builds travel in the
-platform packages, and a main package carrying them again is five builds
-shipped twice. The tarball gate ships because `test:tarball` is in
-`package.json`: a script entry that points at a file outside `files` is a
-command that fails for everyone who installs the package.
+stager, the Go proxy's source, the README, the changelog and the licence — and
+no `native/bin`: the builds travel in the platform packages, and a main
+package carrying them again is five builds shipped twice. Nor does it ship
+the test suite (`test/` and `main_test.go`): those were 52% of the unpacked
+package (2026-12-17 review) and no user imports them. The tarball gate copies
+the checkout's `test/` directory into the unpacked package before it runs the
+suite, so what the suite proves is unchanged — the packed runtime files are
+complete — and `files` stays the list of what users receive; the gate refuses a
+tarball that carries test code back. The tarball gate ships because
+`test:tarball` is in `package.json`: a script entry that points at a file
+outside `files` is a command that fails for everyone who installs the package.

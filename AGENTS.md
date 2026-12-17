@@ -198,9 +198,9 @@ a defect in the reader, and this is as far as the measurement goes from here.
   (`BlobNotFound`), and the same commit rerun was green. An unexplained flake
   is not a bug to guess at — the step now carries an 8-minute budget so the
   next one *fails* rather than cancels, and a failed job keeps its log.
-- magpie's plugin panel runs a local-rule scan and will flag this package
-  (measured 2026-12-17). Every flag checked so far is a fixture, not a finding:
-  the "向外发送数据" lines in `main_test.go` build requests against
+- magpie's plugin panel runs a local-rule scan of the installed plugin, and it
+  flagged this package (measured 2026-12-17). Every flag was a fixture, not a
+  finding: the "向外发送数据" lines in `main_test.go` build requests against
   `httptest.NewServer` on loopback (`front.URL`), and the "隐藏文字" lines in
   `test/plugin.test.mjs` are the text cleaner's own fixtures — `U+202E`,
   `U+200B`, `U+2066` and friends planted so `cleanText` can be proven to strip
@@ -208,11 +208,15 @@ a defect in the reader, and this is as far as the measurement goes from here.
   shipped runtime files carry none of them (scripted scan, 0 hits). Do not
   obfuscate the fixtures to quiet the scanner; that is the attack the fixtures
   defend against. The panel itself says to verify against the source and report
-  misjudgments on GitHub — do that instead. The "更新于 1985-10-26" date is
-  `npm pack`'s reproducibility timestamp (uid, gid and mtime are normalised;
-  measured on a scratch package), which magpie shows because it reads the
-  installed file's mtime; touching the installed copy changes the display and
-  nothing else, and it regresses at the next install.
+  misjudgments on GitHub — do that instead. The package no longer ships the
+  suite at all (2026-12-17: `test/` and `main_test.go` were 52% of the
+  unpacked package), so an install from this version carries neither set of
+  fixtures; the fixtures stay in the repository, where the panel does not
+  read them. The "更新于 1985-10-26" date is `npm pack`'s reproducibility
+  timestamp (uid, gid and mtime are normalised; measured on a scratch
+  package), which magpie shows because it reads the installed file's mtime;
+  touching the installed copy changes the display and nothing else, and it
+  regresses at the next install.
 - Bun's `server.close()` does end an in-flight request (measured 2026-12-16):
   with a status poll held open inside the vendor stub, `page.close()` returned
   and the pending fetch failed with `ECONNRESET` 9 ms later. The first cut of

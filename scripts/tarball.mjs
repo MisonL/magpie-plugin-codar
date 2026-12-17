@@ -1,8 +1,10 @@
-// The suite as a fresh npm tarball carries it: pack, unpack into a scratch
-// directory, and run `node --test` inside the unpacked package. The
-// `package.json` `files` list is the only thing that decides what ships, so a
-// test that references a file outside it (as the style test once did with
-// CONTRIBUTING.md) can pass in a checkout and fail only inside the tarball.
+// The suite against a fresh npm tarball: pack, unpack into a scratch
+// directory, put the checkout's `test/` beside the unpacked files, and run
+// `node --test` there. The `package.json` `files` list is the only thing that
+// decides what ships, so a test that reaches for a file outside it (as the
+// style test once did with CONTRIBUTING.md) can pass in a checkout and fail
+// only inside the tarball. The tests are copied in rather than shipped: the
+// published package carries the plugin, not its suite (see requiredFiles).
 // This is that check, as a command a release run and CI both call.
 //
 // It runs the packed suite on Bun too: that is the runtime magpie actually
@@ -29,7 +31,7 @@
 
 import { execFileSync, spawn } from "node:child_process"
 import { createServer } from "node:http"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -143,6 +145,21 @@ export const requireNativeBin = (unpacked) => {
   if (existsSync(join(unpacked, "native", "bin")) && readdirSync(join(unpacked, "native", "bin")).length) {
     throw new Error("the tarball carries native/bin: the builds ship as platform packages, and the main package must not repeat them")
   }
+  return 0
+}
+
+// requireNoTests refuses a main package that carries test code: the suite
+// (test/ and *_test.go) is a checkout's tool, not a user's, and shipping it
+// was 52% of the unpacked size. A tree that re-adds either path to `files`
+// fails here rather than silently growing the package again.
+export const requireNoTests = (unpacked) => {
+  const found = []
+  if (existsSync(join(unpacked, "test"))) found.push("test/")
+  const goDir = join(unpacked, "native", "cmd", "codar-proxy")
+  if (existsSync(goDir)) {
+    for (const n of readdirSync(goDir)) if (n.endsWith("_test.go")) found.push(`native/cmd/codar-proxy/${n}`)
+  }
+  if (found.length) throw new Error(`the tarball carries test code (${found.join(", ")}): the published package ships the plugin, not its suite`)
   return 0
 }
 
@@ -314,13 +331,19 @@ console.log(JSON.stringify(out))
   return { manager, installed, ...JSON.parse(said.trim().split("\n").at(-1)) }
 }
 
-// requiredFiles is every packed file the suite loads: the test files import
-// the plugin, the generator script, both tests' helpers and the docs the
-// style test reads; the Go sources are what the native job's `go test` reads
-// in the checkout and what a reader of the tarball needs to rebuild. A file
+// requiredFiles is every packed file the suite loads: the plugin, the
+// generator script, the gates some of its tests drive, the Go source a reader
+// of the tarball needs to rebuild, and the docs the style test reads. A file
 // dropped from `files` fails here with this message rather than deep inside
 // the suite as "node --test failed". Exported so the suite can keep it the
 // same size as `files` (LICENSE aside: nothing installs it).
+//
+// The test suite itself is not in `files`: it was 1 MB of a 1.9 MB unpacked
+// package (2026-12-17 review) and no user imports it. The gate copies the
+// checkout's `test/` directory into the unpacked package before it runs the
+// suite (see suiteFiles), so the suite still runs against the packed runtime
+// files — which is the thing the gate proves — and `files` stays the list of
+// what users receive.
 export const requiredFiles = [
   "index.mjs",
   "lib/internal.mjs",
@@ -335,15 +358,22 @@ export const requiredFiles = [
   "scripts/native-packages.mjs",
   "native/go.mod",
   "native/cmd/codar-proxy/main.go",
-  "native/cmd/codar-proxy/main_test.go",
+  "README.md",
+  "CHANGELOG.md",
+]
+
+// suiteFiles is the test suite the gate runs inside the unpacked package. It
+// comes from the checkout rather than the tarball (the published package
+// ships no tests): the gate still requires every file here to exist after the
+// copy, so a missing suite is a refusal rather than a `node --test` that finds
+// nothing to run and exits 0.
+export const suiteFiles = [
   "test/plugin.test.mjs",
   "test/style.test.mjs",
   "test/native.test.mjs",
   "test/guarded.test.mjs",
   "test/token-rules.test.mjs",
   "test/signinpage-ui.test.mjs",
-  "README.md",
-  "CHANGELOG.md",
 ]
 
 const main = async () => {
@@ -383,7 +413,17 @@ const main = async () => {
     // The main package must not carry the builds: each is its own platform
     // package, and five builds shipped twice is the 32 MB this replaced.
     requireNativeBin(pkg)
+    requireNoTests(pkg)
     console.log("native/bin: absent from the main package (the builds are platform packages)")
+    // The suite is not shipped (see requiredFiles): put the checkout's tests
+    // beside the packed runtime files, which is what the run below proves.
+    // A tree without them cannot run the check at all, and that is 2 — the
+    // same answer a missing tool gets, not a suite that passed nothing.
+    if (!existsSync(join(pkgRoot, "test"))) throw usage(`no test/ directory in ${pkgRoot}: the packed suite has nothing to run`)
+    cpSync(join(pkgRoot, "test"), join(pkg, "test"), { recursive: true })
+    for (const file of suiteFiles) {
+      if (!existsSync(join(pkg, file))) throw new Error(`the checkout has no ${file} to run against the packed package`)
+    }
     // With the source tree's builds, the whole install path is checked: the
     // five packages stage from them, a package manager installs the main
     // package from the tarball above against those packages as a registry, and

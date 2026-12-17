@@ -1095,6 +1095,29 @@ test("the tarball gate refuses a main package that carries the builds", { timeou
   }
 })
 
+test("the gate refuses a package that carries the test suite", { timeout: 60_000 }, async () => {
+  // The published package ships no tests (2026-12-17 review: they were 52% of
+  // the unpacked bytes, and the panel's file scan read the suite's own
+  // fixtures — loopback httptest servers, planted bidi characters — as findings
+  // about the plugin). The gate is what keeps them out: it refuses a `test/`
+  // directory or a Go test file in the unpacked package.
+  const { requireNoTests } = await import("../scripts/tarball.mjs")
+  const bare = mkdtempSync(join(tmpdir(), "codar-gate-notests-"))
+  const withJs = mkdtempSync(join(tmpdir(), "codar-gate-withjs-"))
+  const withGo = mkdtempSync(join(tmpdir(), "codar-gate-withgo-"))
+  try {
+    assert.equal(requireNoTests(bare), 0, "a package with no test code was refused")
+    mkdirSync(join(withJs, "test"), { recursive: true })
+    writeFileSync(join(withJs, "test", "plugin.test.mjs"), "// shipped by mistake\n")
+    assert.throws(() => requireNoTests(withJs), /carries test code/, "a shipped test/ passed the gate")
+    mkdirSync(join(withGo, "native", "cmd", "codar-proxy"), { recursive: true })
+    writeFileSync(join(withGo, "native", "cmd", "codar-proxy", "main_test.go"), "package main\n")
+    assert.throws(() => requireNoTests(withGo), /main_test\.go/, "a shipped Go test passed the gate")
+  } finally {
+    for (const dir of [bare, withJs, withGo]) rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 // A real install through the package manager and a started child per
 // manager: well past the runners' default five-second test bound.
 const INSTALL_MS = 180000
