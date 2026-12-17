@@ -231,6 +231,15 @@ a defect in the reader, and this is as far as the measurement goes from here.
   with a status poll held open inside the vendor stub, `page.close()` returned
   and the pending fetch failed with `ECONNRESET` 9 ms later. The first cut of
   the probe used a request with no `Origin` and got a 403, which proved nothing.
+- An optimisation with no number behind it is a comment, not a change. The
+  memo that keeps the key's derived views for one turn (2026-12-13) was dead
+  code from the day it landed: the `return` that built the views sat above the
+  assignment that stored them, so nothing was stored and every field rebuilt
+  them. Found 2026-12-17 by profiling a card refresh — the rebuild and its
+  window sets were 38% of the time — four days later, because no test read a
+  number. A performance change wants a test that fails when the change is
+  undone (`a scan of a thousand records builds the key's views once`), not a
+  note in a commit message.
 - A test that spawns a child must allow **more** time than the child's own
   limit. Bun's default is 5 s per test and Node has none, so on Bun the smaller
   budget decides: `execFile(..., { timeout: 15000 })` inside a test with no
