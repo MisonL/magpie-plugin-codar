@@ -1514,7 +1514,10 @@ test("the shipped proxy's ready is recognised, which is what the stdin nonce buy
     assert.equal(native.chatFetch.transportOf(res), "proxy", "the shipped proxy's ready was not recognised")
     // A ready that is not this start's costs the five-second deadline before
     // the fallback, so the time says which happened even if the label did not.
-    assert.ok(took < 3000, `a start this test could not recognise took ${took} ms`)
+    // The bound is that deadline, not a tight latency target: on a loaded
+    // machine (load average 539, 2026-12-18) a recognised start was seen at
+    // 3.6 s, and the unrecognised path still has to wait out the full 5 s.
+    assert.ok(took < 5000, `a start this test could not recognise took ${took} ms`)
   } finally {
     if (saved !== undefined) process.env.CODAR_PROXY_BIN = saved
     await native.closeProxy?.()
@@ -2724,7 +2727,7 @@ test("no ready at all is never death: nothing recorded can prove the proxy gone"
   }
 })
 
-test("a ready without a pid, or in a shape the sweep does not know, leaves the shell alone", async () => {
+test("a ready without a pid, or in a shape the sweep does not know, leaves the shell alone", { timeout: 60000 }, async () => {
   // Every ready that cannot prove death is kept: an older build's (no pid),
   // an unreadable line, a FIFO, an oversized file. The sweep never deletes
   // what it could not judge.

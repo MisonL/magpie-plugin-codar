@@ -30,3 +30,4 @@ jobs:
       # this check possible off a maintainer's machine at all.
       - name: Is the bundled catalog the vendor's catalog?
         run: node scripts/catalog.mjs --check
+        timeout-minutes: 5

@@ -34,6 +34,8 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: node --test
         timeout-minutes: 12
+        env:
+          CODAR_OFFLINE: "1"
 
   bun:
     # A `bun (macos-latest)` job can be cancelled with **zero steps** and an
@@ -84,7 +86,7 @@ jobs:
       # cancelled without one — a step timeout fails the job, and a failed job
       # keeps its log, while a cancelled one has none (`BlobNotFound` from
       # the logs API). This is the budget that says something about the work;
-      # the job's own budget above is about the queue.
+      # the job's own budget above only has to outlast its steps'.
       #
       # A cancelled macOS job was read once as "a child keeping the process
       # open at exit", from the shape of the timing alone. The annotations
@@ -92,6 +94,8 @@ jobs:
       # a runner, so it never ran a step at all.
       - run: bun test
         timeout-minutes: 8
+        env:
+          CODAR_OFFLINE: "1"
 
   # On a tag only: the five builds this run made, as digests, in one file a
   # release can be compared against. The binaries that ship are built on the
@@ -106,6 +110,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      # pinned like every other job, so the digests are not whatever node the
+      # image carries this month
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "24"
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: native-bin
@@ -120,6 +129,7 @@ jobs:
           # uploaded an empty SHA256SUMS, which `if-no-files-found: error`
           # accepts because a 0-byte file is a file (2026-12-13 review).
           node scripts/release-digest.mjs > SHA256SUMS
+        timeout-minutes: 5
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-digest
@@ -135,7 +145,9 @@ jobs:
   tarball:
     needs: native
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # the budgets of its steps sum to 30; the job's is larger, so the step's
+    # own limit is always the one that speaks
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
@@ -165,6 +177,7 @@ jobs:
       # back read-only, and the gate rightly refuses a package whose proxy
       # cannot be run. A local build leaves them executable; restore that.
       - run: chmod +x native/bin/*
+        timeout-minutes: 2
       # -check reads a file's shape and mtime; --buildinfo reads its own build
       # record (this repo's proxy, the platform, the toolchain, the sidecar's
       # DefaultGODEBUG) and the manifest's sha256 for the bytes. This is the
@@ -172,12 +185,16 @@ jobs:
       # both: a linux build copied under five names passed --buildinfo alone
       # (2026-11-27 review).
       - run: node scripts/build-native.mjs --check --strict
+        timeout-minutes: 3
       - run: node scripts/build-native.mjs --buildinfo
+        timeout-minutes: 3
       # The pins are part of the gate, not only of the Windows install path:
       # a range or a missing platform package is refused here rather than at
       # prepublishOnly, so a green CI means the metadata can ship.
       - run: node scripts/native-packages.mjs --stage
+        timeout-minutes: 5
       - run: node scripts/native-packages.mjs --check
+        timeout-minutes: 5
       - run: node scripts/tarball.mjs --require-bun
         timeout-minutes: 12
 
@@ -188,20 +205,27 @@ jobs:
     # makes; nothing else in this job depends on it
     needs: native
     runs-on: windows-latest
-    timeout-minutes: 15
+    # the budgets of its steps sum to 37; the job must outlast their sum,
+    # or the job budget cancels before the step's own limit can speak
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0 # the CHANGELOG's tag check needs the tags
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "24"
       - run: node --test
         timeout-minutes: 12
+        env:
+          CODAR_OFFLINE: "1"
       # The suite skips every test that starts a proxy on Windows (there is no
       # native/bin here), so the win32 half of the start path — the tcp ready,
       # its `127.0.0.1:<port>` check, the pid comparison against the child —
       # would never run anywhere. This drives it with a fixture proxy that
       # binds the way the Windows Go build does.
       - run: node scripts/check-proxy-start.mjs
+        timeout-minutes: 5
       # The suite's packed-install test is skipped on Windows (npm is a .cmd
       # shim and that check's own local registry cannot be reached through it),
       # so npm's tarball install of the two packages — optionalDependencies,
@@ -214,6 +238,7 @@ jobs:
           name: native-bin
           path: native/bin-win
       - run: node scripts/check-packed-install.mjs
+        timeout-minutes: 8
         env:
           CODAR_NATIVE_OUT: native/bin-win
       # npm and tar are .cmd shims here, and the tarball carries CRLF paths:
@@ -234,10 +259,12 @@ jobs:
     # The same queue as the Bun job's macOS leg, and the same honest reading
     # of it (see that job): GitHub gives up on an unacquired hosted macOS
     # arm64 runner about 15 minutes after the job is queued, whatever this
-    # number says. The budget bounds the work and stays above the step's.
+    # number says. The budget bounds the work and stays above the steps'.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0 # the CHANGELOG's tag check needs the tags
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "24"
@@ -247,16 +274,24 @@ jobs:
           cache: false
       - run: node --test
         timeout-minutes: 12
+        env:
+          CODAR_OFFLINE: "1"
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: native-bin
           path: native/bin
       - run: chmod +x native/bin/*
+        timeout-minutes: 2
       - run: node scripts/build-native.mjs --check --strict
+        timeout-minutes: 3
       - run: node scripts/build-native.mjs --buildinfo
+        timeout-minutes: 3
       - run: node scripts/native-packages.mjs --stage
+        timeout-minutes: 5
       - run: node scripts/native-packages.mjs --check
+        timeout-minutes: 5
       - run: node scripts/check-packed-install.mjs
+        timeout-minutes: 8
 
 
   # the plugin's own requests can go out through a small Go proxy that rebuilds
@@ -267,7 +302,8 @@ jobs:
   # carries, and those decide the TLS ClientHello.
   native:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # five toolchain downloads plus five builds can outrun 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -292,16 +328,20 @@ jobs:
           if [ -n "$out" ]; then echo "not gofmt:"; echo "$out"; exit 1; fi
           go vet ./...
           go test ./...
+        timeout-minutes: 8
       # the Windows artifact must come from Go 1.26.7 under a go 1.24 module,
       # as the desktop's Windows sidecar does (its DefaultGODEBUG is the go
       # 1.24 set); the script refuses a build whose defaults are not the
       # platform sidecar's
       - run: node scripts/build-native.mjs --all
+        timeout-minutes: 12
       - run: node scripts/build-native.mjs --check --strict
+        timeout-minutes: 3
       # each file's own build record, read where the build is made rather than
       # two jobs later; the tarball job reads it again for the artifact it
       # downloads
       - run: node scripts/build-native.mjs --buildinfo
+        timeout-minutes: 3
       # the tarball job packs these, so its gate checks a package that carries
       # the builds this job just verified
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -330,7 +370,15 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           node -e '
-            const jobs = JSON.parse(process.env.RESULTS || "{}")
+            const raw = process.env.RESULTS || ""
+            const jobs = JSON.parse(raw)
+            // An empty needs is not a pass: a renamed env binding or an
+            // empty needs list would otherwise exit green having read no
+            // job at all (2026-12-18 review).
+            if (!raw || typeof jobs !== "object" || Object.keys(jobs).length === 0) {
+              console.error("no needs results arrived: nothing was read, so nothing was checked")
+              process.exit(1)
+            }
             // "skipped" is green only for a job that is meant to be skipped:
             // release-digest runs on tags only. Any other job that reports
             // skipped never ran, and this is the one check a branch rule can
@@ -345,3 +393,4 @@ jobs:
               process.exit(1)
             }
           '
+        timeout-minutes: 2

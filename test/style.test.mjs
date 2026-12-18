@@ -28,7 +28,7 @@ import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { test } from "node:test"
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const here = fileURLToPath(new URL(".", import.meta.url))
@@ -114,7 +114,12 @@ test("a test that lets a child run long allows itself more time", READING, () =>
   const files = TEXT.filter((f) => f.startsWith("test/") && f.endsWith(".mjs"))
   const problems = []
   for (const f of files) {
-    const lines = readFileSync(join(root, f), "utf8").split("\n")
+    const source = readFileSync(join(root, f), "utf8")
+    // `timeout: INSTALL_MS` is a real budget: resolve the numeric constants
+    // the file defines so a named limit is held to the same rule as a literal.
+    const consts = new Map([...source.matchAll(/const ([A-Za-z_$][\w$]*) = ([\d_]+)\b/g)].map((m) => [m[1], num(m[2])]))
+    const valueOf = (raw) => (/^[\d_]+$/.test(raw) ? num(raw) : consts.get(raw))
+    const lines = source.split("\n")
     const starts = []
     lines.forEach((line, at) => {
       if (/^test\(/.test(line)) starts.push(at)
@@ -131,24 +136,27 @@ test("a test that lets a child run long allows itself more time", READING, () =>
       if (arrow < 0) continue
       const heading = span.slice(0, arrow)
       const body = span.slice(arrow)
-      if (!/execFile\(|spawnSync\(|spawn\(/.test(body)) continue
-      const own = /timeout:\s*([\d_]+)/.exec(heading)
-      const kids = [...body.matchAll(/timeout:\s*([\d_]+)/g)].map((m) => num(m[1]))
-      if (!kids.length) continue
-      const child = Math.max(...kids)
-      // A budget below a second is a unit test's own convention, not a child
-      // that can run long; the rule is about the ones that wait on a process.
-      if (child < 1000) continue
-      const budget = own ? num(own[1]) : null
-      if (budget === null || budget <= child) {
-        problems.push(`${f}:${from + 1} (${lines[from].slice(0, 48)}…) child ${child} vs test ${budget ?? "none"}`)
+      if (!new RegExp("\\b(?:execFileSync|execFile|execSync|spawnSync|spawn)\\s*\\(").test(body)) continue
+      const own = /timeout:\s*([\d_]+|[A-Za-z_$][\w$]*)/.exec(heading)
+      const kids = [...body.matchAll(/timeout:\s*([\d_]+|[A-Za-z_$][\w$]*)/g)]
+        .map((mm) => valueOf(mm[1]))
+        .filter((n) => n !== undefined && !Number.isNaN(n))
+      // A spawn with no budget of its own is the worst case, not the exempt
+      // one: the child may run until the platform's patience ends while the
+      // test has already been given 5 s by Bun. So any test that spawns must
+      // state its own budget, and if the child states a numeric one at least
+      // as large, the test's must be larger still.
+      const budget = own ? valueOf(own[1]) : null
+      const child = kids.length ? Math.max(...kids) : null
+      if (budget === null || (child !== null && child >= 1000 && budget <= child)) {
+        problems.push(`${f}:${from + 1} (${lines[from].slice(0, 48)}…) ${budget === null ? `spawns a child with no readable budget of its own${own ? ` (${own[1]})` : ""}` : `child ${child} vs test ${budget}`}`)
       }
     }
   }
   assert.deepEqual(problems, [], "these tests can be killed by their own limit before the child answers")
 })
 
-test("every action a workflow uses is pinned to a commit", READING, () => {
+test("every action a workflow uses is pinned to a commit", READING, (t) => {
   // A floating tag is a promise the upstream can rewrite: `@v4` moves when the
   // maintainer pushes a new commit to that tag, and a compromised action
   // repository is exactly how a workflow starts running someone else's code
@@ -157,13 +165,20 @@ test("every action a workflow uses is pinned to a commit", READING, () => {
   // added with floating tags and broke that without anything noticing
   // (2026-12-08 review), which is why this is a test and not a habit.
   const files = walk("", ".yml").filter((f) => /^\.github\/workflows\//.test(f))
+  if (files.length === 0) {
+    t.skip("this tree ships no workflows (the packed package); the release machine is a checkout")
+    return
+  }
+  let pinned = 0
   for (const f of files) {
     const text = readFileSync(join(root, f), "utf8")
     for (const [line] of text.matchAll(/^\s*-?\s*uses:\s*\S+.*$/gm)) {
       const ref = line.replace(/^\s*-?\s*uses:\s*/, "").split(/\s+/)[0]
       assert.match(ref, /^[^@\s]+@[0-9a-f]{40}$/, `${f}: ${ref} is not pinned to a commit (a tag can be moved under us)`)
+      pinned++
     }
   }
+  assert.ok(pinned > 0, "the workflows carry no `uses:` line; the parser or the files moved")
 })
 
 test("every JSON and YAML text file is LF, with no CR anywhere", READING, () => {
@@ -235,6 +250,13 @@ test("a dated CHANGELOG heading names a version that has a git tag", READING, (t
   // date looks exactly like a right one. A shallow clone or a checkout without
   // tags cannot answer, and says so rather than passing silently.
   const text = read("CHANGELOG.md")
+  // Every `## [version]` line must carry ` - <date|unreleased>`: an undated
+  // one escaped both this check and the tag comparison below (2026-12-18
+  // review).
+  for (const line of text.split("\n").filter((l) => l.startsWith("## ["))) {
+    if (line === "## [Unreleased]") continue
+    assert.match(line, /^## \[[^\]]+\] - \S+$/, `CHANGELOG heading has no " - date": ${line}`)
+  }
   const headings = [...text.matchAll(/^## \[([^\]]+)\] - (.+)$/gm)].map((m) => ({ version: m[1], date: m[2].trim() }))
   assert.ok(headings.length > 0, "the CHANGELOG has version headings")
   for (const h of headings) {
@@ -264,30 +286,52 @@ test("a dated CHANGELOG heading names a version that has a git tag", READING, (t
     try {
       if (statSync(local).isDirectory()) return local
       const pointer = /^gitdir:\s*(.+)$/m.exec(readFileSync(local, "utf8"))
-      return pointer ? join(here, "..", pointer[1].trim()) : null
+      // An absolute gitdir (git's default for a worktree) must not be joined
+      // onto the checkout: that built /repo/private/tmp/... and the existsSync
+      // below failed, turning the whole check into a silent no-op (2026-12-18
+      // review). The tags themselves live in the common dir either way, so a
+      // resolved pointer only helps when it actually holds them.
+      if (!pointer) return null
+      const raw = pointer[1].trim()
+      return raw.startsWith("/") ? raw : join(here, "..", raw)
     } catch {
       return null
     }
   })()
-  if (!gitDir || !existsSync(gitDir)) return
-  const named = []
-  try {
-    for (const line of readFileSync(join(gitDir, "packed-refs"), "utf8").split("\n")) {
-      const m = /^[0-9a-f]{40}\s+refs\/tags\/(.+)$/.exec(line.trim())
-      if (m) named.push(m[1])
+  if (!gitDir || !existsSync(gitDir)) {
+    t.skip("no readable .git here (a tarball or a bare worktree link); the release machine is a checkout")
+    return
+  }
+  // A linked worktree's gitdir holds no tags of its own: the refs live in the
+  // common dir its `commondir` file names, so read that too (2026-12-18 review).
+  const common = (() => {
+    try {
+      const rel = readFileSync(join(gitDir, "commondir"), "utf8").trim()
+      return rel ? resolve(gitDir, rel) : gitDir
+    } catch {
+      return gitDir
     }
-  } catch {}
-  try {
-    for (const f of readdirSync(join(gitDir, "refs", "tags"))) named.push(f)
-  } catch {}
+  })()
+  const named = []
+  for (const dir of new Set([common, gitDir])) {
+    try {
+      for (const line of readFileSync(join(dir, "packed-refs"), "utf8").split("\n")) {
+        const m = /^[0-9a-f]{40}\s+refs\/tags\/(.+)$/.exec(line.trim())
+        if (m) named.push(m[1])
+      }
+    } catch {}
+    try {
+      for (const f of readdirSync(join(dir, "refs", "tags"))) named.push(f)
+    } catch {}
+  }
   const tagged = new Set(named.map((t) => t.replace(/^v/, "")))
   // A shallow clone carries no tags: `actions/checkout` fetches depth 1 unless
   // told otherwise, and this file cannot demand that of every checkout it runs
   // in. With no tags there is nothing to compare, and inventing a failure from
   // missing input would be the same mistake as passing on it — so the test
   // reports itself skipped, by name, and the release machine (a full clone)
-  // still runs it. CI asks for tags explicitly (fetch-depth: 0 in the test and
-  // bun jobs), so it runs there too.
+  // still runs it. CI asks for tags explicitly (fetch-depth: 0 in every job
+  // that runs the suite), so it runs there too.
   if (tagged.size === 0) {
     t.skip("this clone has no tags (shallow checkout); the release machine is a full clone")
     return
@@ -306,8 +350,26 @@ test("a dated CHANGELOG heading names a version that has a git tag", READING, (t
   // GitHub release was deleted, and 0.2.3 carries the change. That version gets
   // no section of its own, which is only acceptable while the note saying so is
   // still there — the exemption is the note, not a list in this file.
-  const quotes = text.split("\n").filter((line) => line.startsWith(">")).join(" ")
-  const excused = (v) => new RegExp(`v?${v.replace(/\./g, "\\.")}\\b`).test(quotes) && /deleted|supersed|pulled/i.test(quotes)
+  // The exemption is per note, not global: the blockquotes are read as
+  // paragraphs, and a version is excused only when the SAME paragraph that
+  // names it also says the release was deleted or superseded. A global join
+  // let v0.2.2's note excuse v0.2.3 too, so deleting 0.2.3's whole section
+  // left the check green (2026-12-18 review).
+  const quotes = []
+  for (const para of text.split(/\n\s*\n/)) {
+    if (!para.split("\n").every((line) => line.startsWith(">"))) continue
+    quotes.push(para.split("\n").join(" "))
+  }
+  // ...and it is the version the note OPENS with that it excuses: the 0.2.2
+  // note also names v0.2.3 as where the change ships, so matching any mention
+  // let that same note excuse 0.2.3 as well (2026-12-18 review).
+  const excusedSet = new Set()
+  for (const q of quotes) {
+    if (!/deleted|supersed|pulled/i.test(q)) continue
+    const first = /\bv?(\d+\.\d+\.\d+)\b/.exec(q)
+    if (first) excusedSet.add(first[1])
+  }
+  const excused = (v) => excusedSet.has(v)
   for (const v of tagged) {
     if (titled.has(v) || excused(v)) continue
     assert.fail(`v${v} has a tag but no CHANGELOG section; a version that shipped needs one, and a replaced one needs a blockquote saying so`)
@@ -343,21 +405,28 @@ test("every script is wired into something that runs it", READING, (t) => {
   }
   const scripts = readdirSync(join(root, "scripts")).filter((f) => f.endsWith(".mjs"))
   assert.ok(scripts.length > 0, "there are scripts to check")
-  const pkg = readFileSync(join(root, "package.json"), "utf8")
+  const pkgJson = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
+  const pkgScripts = Object.values(pkgJson.scripts ?? {}).join("\n")
+  // Workflow `run:` lines are where a job actually calls a script; scanning
+  // whole files counted a comment or prose mention as wiring, which is how a
+  // script nobody runs could stay green (2026-12-18 review). CONTRIBUTING is
+  // still read whole: one check cannot be automated — the vendor token it
+  // needs is a person's — and its release block is the documented wiring.
   const workflows = readdirSync(join(root, ".github", "workflows"))
-    .map((f) => readFileSync(join(root, ".github", "workflows", f), "utf8"))
+    .flatMap((f) => readFileSync(join(root, ".github", "workflows", f), "utf8").split("\n"))
+    .filter((l) => /(^ {2,10}- run: |^ {8,12}(?:node|npm|bun|cd|test) )|run: /.test(l))
     .join("\n")
   const contributing = readFileSync(join(root, "CONTRIBUTING.md"), "utf8")
   const unwired = scripts.filter((name) => {
     // a path, so `catalog.mjs` in a sentence about the file does not count as
     // running it: the call site is what has to name it
     const call = `scripts/${name}`
-    return !pkg.includes(call) && !workflows.includes(call) && !contributing.includes(call)
+    return !pkgScripts.includes(call) && !workflows.includes(call) && !contributing.includes(call)
   })
   assert.deepEqual(unwired, [], `these scripts are referenced nowhere: ${unwired.join(", ")}`)
 })
 
-test("every CI job has a budget, and the step's is the one that speaks", async () => {
+test("every CI job has a budget, and the step's is the one that speaks", async (t) => {
   // A `bun (macos-latest)` job here has twice been cancelled with **zero
   // steps** and no log (runs 50034871748 and 50263533166, 2026-12-17 and
   // 2026-12-18), and the annotations name the cause: "The job was not
@@ -367,48 +436,91 @@ test("every CI job has a budget, and the step's is the one that speaks", async (
   // cancelled at 15m02s with a 15-minute budget and at 15m01s with a
   // 45-minute one. The answer is `gh run rerun --failed`.
   //
-  // What this does pin is the relation between the two numbers that bound
-  // the work: every job carries a budget, and it is above every step's,
-  // because a step that times out *fails* and keeps its log, where a
-  // cancelled job has nothing to read. An earlier version of this test also
-  // required 30 minutes of room on a macOS job, on the theory that the
-  // budget had to cover the queue; that theory is what the A/B above
-  // falsified, so the rule went rather than staying as a number nothing
-  // supports.
-  if (!existsSync(join(root, ".github", "workflows", "test.yml"))) return
-  const text = readFileSync(join(root, ".github", "workflows", "test.yml"), "utf8")
-  const scope = text.slice(text.indexOf("\njobs:"))
-  const blocks = scope.split(/^ {2}(?=[a-z][a-z0-9-]*:$)/m).slice(1)
-  assert.ok(blocks.length >= 6, `the workflow parsed into ${blocks.length} jobs, not the jobs it has`)
-  for (const block of blocks) {
-    const name = /^([a-z][a-z0-9-]*):/m.exec(block)?.[1] ?? "?"
-    const job = / {4}timeout-minutes: (\d+)/.exec(block)?.[1]
-    assert.ok(job, `${name} has no timeout-minutes: a job with no budget hangs to the platform default`)
-    const stepLines = block.split("\n")
-    const steps = [...block.matchAll(/ {6,}timeout-minutes: (\d+)/g)].map((m) => Number(m[1]))
-    // A step that runs the suite must carry a budget of its own, or a hung
-    // suite burns the whole job and dies as a cancellation instead of a
-    // failure with a log.
-    for (let i = 0; i < stepLines.length; i++) {
-      const run = /^ {6}- run: (.+)$/.exec(stepLines[i])
-      if (!run || !/node --test|bun test|scripts\/tarball\.mjs/.test(run[1])) continue
-      const next = stepLines[i + 1] ?? ""
-      assert.ok(/^ {8}timeout-minutes: \d+$/.test(next), `the step \`${run[1].trim()}\` runs the suite with no timeout-minutes of its own`)
-    }
-    for (const step of steps) {
-      assert.ok(Number(job) > step, `${name}'s job budget (${job}) is not above its step budget (${step}): the step's limit could never speak`)
+  // What this does pin is the relation between the numbers that bound the
+  // work: every job carries a budget above the sum of its steps', and every
+  // step that runs a process carries one of its own, because a step that
+  // times out *fails* and keeps its log, where a cancelled job has nothing
+  // to read. The suite steps are not the only ones that can hang — the gate
+  // and build steps can too — so every `run:` step is checked, not only the
+  // ones matching a test command. An earlier version required 30 minutes of
+  // room on a macOS job on the theory that the budget covered the queue; the
+  // A/B above falsified that, so the rule went rather than staying as a
+  // number nothing supports.
+  const wfDir = join(root, ".github", "workflows")
+  if (!existsSync(wfDir)) {
+    t.skip("this is the packed package, not a checkout: the workflows live in the repository")
+    return
+  }
+  const wfFiles = readdirSync(wfDir).filter((f) => f.endsWith(".yml"))
+  assert.ok(wfFiles.length >= 2, `expected the workflow files, found ${wfFiles.join(", ") || "none"}`)
+  let seenJobs = 0
+  for (const wfFile of wfFiles) {
+    const text = readFileSync(join(wfDir, wfFile), "utf8")
+    const scope = text.slice(text.indexOf("\njobs:"))
+    const blocks = scope.split(/^ {2}(?=[a-z][a-z0-9-]*:$)/m).slice(1)
+    assert.ok(blocks.length >= 1, `${wfFile} parsed into no jobs`)
+    for (const block of blocks) {
+      seenJobs++
+      const name = `${wfFile}:${/^([a-z][a-z0-9-]*):/m.exec(block)?.[1] ?? "?"}`
+      const job = / {4}timeout-minutes: (\d+)/.exec(block)?.[1]
+      assert.ok(job, `${name} has no timeout-minutes: a job with no budget hangs to the platform default`)
+      const stepLines = block.split("\n")
+      const steps = [...block.matchAll(/ {6,}timeout-minutes: (\d+)/g)].map((m) => Number(m[1]))
+      // Split the job into its steps at each six-space `-`. A step that runs
+      // a process (`run:` inline or as a block, named or not) must carry its
+      // own budget: without one it burns the whole job and dies as a
+      // cancellation instead of a failure with a log. `uses:` steps are the
+      // actions themselves and are not this rule's subject.
+      const stepStarts = []
+      stepLines.forEach((l, i) => { if (/^ {6}- /.test(l)) stepStarts.push(i) })
+      for (let k = 0; k < stepStarts.length; k++) {
+        const from = stepStarts[k]
+        const to = k + 1 < stepStarts.length ? stepStarts[k + 1] : stepLines.length
+        const step = stepLines.slice(from, to)
+        const title = (step[0].replace(/^ {6}- (?:run|name): /, "").replace(/^ {6}- /, "") || "?").trim()
+        if (!step.some((l) => /^ {6}- run:|^ {8}run:/.test(l))) continue
+        assert.ok(step.some((l) => /^ {8}timeout-minutes: \d+$/.test(l)), `the step \`${title.slice(0, 48)}\` runs a process with no timeout-minutes of its own`)
+      }
+      for (const step of steps) {
+        assert.ok(Number(job) > step, `${name}'s job budget (${job}) is not above its step budget (${step}): the step's limit could never speak`)
+      }
+      // Two timed steps in one job can together outlast a job budget that is
+      // larger than either: windows had 12 + 12 inside 15, so the second
+      // suite step died as a cancellation before its own limit could speak
+      // (2026-12-18 review). The job must outlast the sum of its budgets.
+      assert.ok(Number(job) > steps.reduce((a, b) => a + b, 0), `${name}'s job budget (${job}) is not above the sum of its step budgets (${steps.reduce((a, b) => a + b, 0)}): a slow first step can leave the second cancelled`)
+      // A job that runs the suite also runs the CHANGELOG's tag check, which
+      // silently skips when the checkout has no tags. actions/checkout
+      // defaults to depth 1, and only the node and bun jobs used to ask for
+      // the tags: windows and macos ran the same suite with the check off
+      // (2026-12-18 review). Both the checkout and the run live in this
+      // block, so ask here.
+      if (/^ {6}- run: (?:node --test|bun test)/m.test(block)) {
+        assert.ok(/fetch-depth:\s*0/.test(block), `${name} runs the suite but its checkout does not fetch tags, so the CHANGELOG check skips there`)
+        const suiteLines = block.split("\n")
+        for (let i = 0; i < suiteLines.length; i++) {
+          const run = /^ {6}- run: (?:node --test|bun test)/.exec(suiteLines[i])
+          if (!run) continue
+          const tail = suiteLines.slice(i, i + 6).join("\n")
+          assert.ok(/CODAR_OFFLINE:\s*["']?1/.test(tail), `${name}'s suite step does not set CODAR_OFFLINE=1; a live registry test runs in CI`)
+        }
+      }
     }
   }
+  assert.ok(seenJobs >= 6, `the workflows parsed into ${seenJobs} jobs in total`)
 })
 
-test("the one required check reads every job, and lets only the tag job be skipped", async () => {
+test("the one required check reads every job, and lets only the tag job be skipped", { timeout: 30000 }, async (t) => {
   // The conclusion job is the single status a branch rule can require, so a job
   // it does not list is a gate nobody requires (2026-12-13 review). Parsed out
   // of the workflow text rather than a YAML library: this repository has no
   // runtime dependencies, and the shape here is two lines deep.
   // A packed tarball ships no .github/, and the gate runs this file inside one:
   // the same guard the script-wiring test uses a few tests above.
-  if (!existsSync(join(root, ".github", "workflows", "test.yml"))) return
+  if (!existsSync(join(root, ".github", "workflows", "test.yml"))) {
+    t.skip("this is the packed package, not a checkout: the workflows live in the repository")
+    return
+  }
   const text = readFileSync(join(root, ".github", "workflows", "test.yml"), "utf8")
   // Only the jobs block: `on:` also has two-space keys (push, schedule), and
   // the first version of this counted them as jobs.
@@ -432,11 +544,21 @@ test("the one required check reads every job, and lets only the tag job be skipp
   // rule can require, and inverting its filter or dropping the guard left the
   // words in place and the test green (2026-12-15 review).
   const script = /node -e '([\s\S]*?)\n {10}'/.exec(step)?.[1]
-  assert.ok(script && script.includes("JSON.parse(process.env.RESULTS"), "the step carries the program this test runs")
+  assert.ok(script && script.includes("process.env.RESULTS") && script.includes("JSON.parse("), "the step carries the program this test runs")
+  // The env binding is the one thing the script text cannot prove: a renamed
+  // `RESULTS:` key left the program reading nothing and exiting green (2026-12-18
+  // review), and `if: always()` is what makes the check run at all when a
+  // needed job fails. Both are asserted, and an empty input must fail.
+  // conclusion is the last job in the file, so its block runs to the end.
+  const jobText = text.slice(text.indexOf("\n  conclusion:"))
+  assert.ok(/\bif: always\(\)/.test(jobText), "conclusion does not run when a needed job fails without `if: always()`")
+  assert.ok(/\n\s*RESULTS:\s*\$\{\{\s*toJSON\(needs\)\s*\}\}/.test(jobText), "conclusion's step does not bind RESULTS; the script would read nothing")
   const runs = (results) => {
-    const out = spawnSync(process.execPath, ["-e", script], { env: { ...process.env, RESULTS: JSON.stringify(results) }, encoding: "utf8" })
+    const out = spawnSync(process.execPath, ["-e", script], { env: results === "" ? { ...process.env, RESULTS: "" } : { ...process.env, RESULTS: JSON.stringify(results) }, encoding: "utf8" })
     return { status: out.status, said: `${out.stdout}${out.stderr}` }
   }
+  assert.notEqual(runs("").status, 0, "an empty needs result was read as green")
+  assert.notEqual(runs({}).status, 0, "an empty needs object was read as green")
   const green = Object.fromEntries(jobs.filter((j) => j !== "conclusion").map((j) => [j, { result: j === "release-digest" ? "skipped" : "success" }]))
   assert.equal(runs(green).status, 0, "an all-green run with the tag job skipped was refused")
   const failed = runs({ ...green, test: { result: "failure" } })
@@ -467,28 +589,44 @@ test("the CHANGELOG is one unreleased section, not two", READING, () => {
   assert.ok(filled.length <= 1, `CHANGELOG.md holds ${filled.length} undated sections with entries (${filled.map((h) => `[${h.version}]`).join(", ")}); merge them into one before a release`)
 })
 
-test("a link from one document to another lands on a real heading", READING, () => {
+test("a link from one document to another lands on a real heading", READING, (t) => {
   // These files cross-reference each other by anchor (the README points at
   // CONTRIBUTING's proxy section, CONTRIBUTING back at the README's Notes).
   // A renamed heading leaves the sentence intact and the link pointing at
   // nothing, which is the failure this tree already met once with a compare
   // link that 404ed. Anchors are computed the way GitHub computes them.
+  // The packed package ships README as the npm landing page but not
+  // CONTRIBUTING, so the links it carries have no target here: this is a
+  // repository check, like the script-wiring one above.
+  if (!existsSync(join(root, "CONTRIBUTING.md"))) {
+    t.skip("this is the packed package, not a checkout: the cross-document links live in the repository")
+    return
+  }
   const files = ["README.md", "CONTRIBUTING.md", "AGENTS.md", "SECURITY.md", "CHANGELOG.md"]
+  // GitHub's anchor: lowercase, drop punctuation (backticks, brackets,
+  // parentheses, quotes, periods, slashes, dashes are kept or dropped as
+  // GitHub does — periods and quotes go, hyphens and slashes stay), spaces to
+  // hyphens, and a repeated heading gains -1, -2. Close enough that a renamed
+  // heading cannot hide behind an anchor the parser would never compute.
   const anchor = (heading) => heading
     .trim()
     .toLowerCase()
-    .replace(/`|\[|\]|\(|\)|,|:|。|、/g, "")
+    .replace(/[`\[\]()",'’;:?!&%.。、—–]/g, "")
     .replace(/\s+/g, "-")
   const targets = {}
   for (const rel of files) {
     if (!existsSync(join(root, rel))) continue
     targets[rel] = new Set(read(rel).split("\n").filter((l) => /^#{1,4} /.test(l)).map((l) => anchor(l.replace(/^#+ /, ""))))
   }
+  let checked = 0
   for (const rel of Object.keys(targets)) {
-    for (const m of read(rel).matchAll(/\((?:https:[^)\s]*?)?([\w.-]+\.md)#([^\s)]+)\)/g)) {
+    for (const m of read(rel).matchAll(/\((?:https:[^)\s]*?)?(?:([\w.-]+\.md))?#([^\s)]+)\)/g)) {
       const [, file, hash] = m
-      if (!targets[file]) continue
-      assert.ok(targets[file].has(hash), `${rel} links to ${file}#${hash}, which is not a heading there`)
+      const target = targets[(file ?? rel).replace(/^\.\//, "")]
+      if (!target) continue
+      checked++
+      assert.ok(target.has(hash), `${rel} links to ${file ?? rel}#${hash}, which is not a heading there`)
     }
   }
+  assert.ok(checked > 0, "no cross-document link was checked; the parser or the files moved")
 })
