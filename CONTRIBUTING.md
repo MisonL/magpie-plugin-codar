@@ -282,6 +282,35 @@ Where the builds come from:
 
 What the proxy does, briefly: it listens on a private socket in the temp directory (loopback TCP on Windows) and forwards only the four vendor hosts the desktop's cloud-network controller accepts, with only the headers the plugin lists. It holds no credential of its own — the token is passed in per request — and it writes one file, the ready file in its own temp directory that tells the plugin where it is listening, its own pid (so a later start can tell a dead shell from a wedged live one), on Linux its PID namespace (so a sweep running in another namespace cannot read its live proxy as gone), and on Windows the per-run header token that proves a request came from the plugin (written with mode 0600, which on Windows is the read-only bit; see the note above). It writes nothing else.
 
+### What the request itself looks like
+
+The proxy is a rebuild of the Codar desktop sidecar's provider client (the
+0.3.13 binaries): the sidecar's `http.DefaultTransport.Clone()` shape, with the
+TLS floor at 1.2, its last-known-address `DialContext`, and a direct connection
+to the gateway with `HTTP(S)_PROXY` ignored. It is built with Go 1.24.3 where
+the macOS and Linux sidecars are, and Go 1.26.7 over a `go 1.24` module where
+the Windows one is, reproducing that sidecar's `DefaultGODEBUG`
+(`tlssecpmlkem=0` among them). Both toolchains were re-read from the current
+stable desktop (0.3.21, 2026-11-27) and still match. `GOEXPERIMENT=none` is not
+part of the match — the experiments it turns off are not on the TLS path — and
+that was checked the only way it can be: capturing the ClientHello from both
+builds and finding every static structure identical (only its random and
+`key_share`, random by design, differ).
+
+On the wire the proxy sends only the headers the plugin listed — `Authorization`
+and `Content-Type` for a card request, plus `X-Api-Key` and `Anthropic-Version`
+for a chat one. Host is the vendor's name alone (the sidecar builds every URL
+from a bare `https://<host>` base, so no `:443` ever appears); `User-Agent`,
+`Accept-Encoding` and everything else are Go's, as on the sidecar's requests.
+The User-Agent is Go's automatic one and follows the ALPN choice the server
+makes (`Go-http-client/1.1` where the server selects http/1.1, as
+`api.claw.speedai.com` does; `Go-http-client/2.0` where it selects h2, as
+`api.kuaipaper.com` does). Chat uses the same transport: the loader answers a
+`fetch`, the answer is streamed back as it arrives, and the proxy bounds
+silence rather than total length, so a long answer is not cut at a deadline
+meant for short ones. `chat.headers` still sets the Go client's `User-Agent`
+for the host's own outbound requests, which is a separate path.
+
 ## After a release
 Two things a user can meet that the suite cannot see, because both are about a
 tree they already have:
