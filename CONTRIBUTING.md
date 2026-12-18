@@ -175,40 +175,30 @@ left twenty-five processes alive on one machine before that test existed.
 
 CI runs the suite on Node 20–24, on Bun across Linux / macOS / Windows, and on
 Node on Windows and macOS. The install path is proven on linux-x64 (the
-`tarball` job), win32-x64 (the Windows job, where the check starts the real
-binary and asks it to refuse a missing token and a foreign host) and darwin for
-whatever architecture the `macos` runner is — arm64 on the current images, so
-`macos-latest` is what executes `magpie-plugin-codar-darwin-arm64`. The other
-two builds (darwin-x64, linux-arm64) have no runner in this repository's plan,
-so those are verified locally with `node scripts/check-packed-install.mjs`
-before a release. A `tarball` job packs the artifact, copies the checkout's
-`test/` into the unpacked package (the package ships no tests) and runs the
-suite inside it on both runtimes
-(`node scripts/tarball.mjs --require-bun`): `files` decides what ships, and a
-test that references a file outside it passes in a checkout and fails for
-users. The Windows job runs the gate too (without Bun), which is where its
-`.cmd` and CRLF branches are exercised: an argument it does not know is
-exit 2 and a misspelt `--require-bun` cannot silently skip the Bun half. `prepublishOnly` runs the same gate
-before every publish; a bare `npm pack` does not run it, so use
-`node scripts/tarball.mjs` when checking an artifact by hand (add
-`--require-builds` to make a tree without `native/bin` an error rather than a
-named skip). Every job in the workflow carries a timeout, so a hung vendor or a
-stalled child process cannot hold a runner for hours — but the two numbers
-mean different things, and the workflow says which is which. A **step**'s
-timeout is the work: it is small (8 minutes for the suite), and a step that
-outruns it *fails*, which keeps the log that says what happened. A **job**'s
-timeout is the queue as well as the work, because GitHub counts it from the
-moment the job is queued rather than from the moment a runner picks it up: a
-job whose budget equals its work is cancelled by the wait. That is not a
-theory — twice a `bun (macos-latest)` job was cancelled after its full 15
-minutes with **zero steps** and no log at all, because the hosted macOS arm64
-runner was never acquired (runs 48524257911 and 50034871748, 2026-12-10 and
-2026-12-17; the annotations say "The job was not acquired by Runner of type
-hosted even after multiple attempts"). The attempt that finally got a runner
-had waited 25 minutes, so the macOS jobs now carry 45 and the rest 10–15, and
+`tarball` job), win32-x64 (the Windows job, which starts the real binary and
+asks it to refuse a missing token and a foreign host) and darwin for whatever
+architecture the `macos` runner is. darwin-x64 and linux-arm64 have no runner,
+so verify those locally with `node scripts/check-packed-install.mjs` before a
+release. The `tarball` job packs the artifact, copies the checkout's `test/`
+into the unpacked package (the package ships no tests) and runs the suite on
+both runtimes: `files` decides what ships, and a test that references a file
+outside it passes in a checkout and fails for users. The Windows job runs the
+same gate without Bun, which exercises its `.cmd` and CRLF branches; an
+argument it does not know is exit 2, so a misspelt `--require-bun` cannot
+silently skip the Bun half. `prepublishOnly` runs the gate before every
+publish, while a bare `npm pack` does not — use `node scripts/tarball.mjs` to
+check an artifact by hand, with `--require-builds` when a tree without
+`native/bin` should be an error rather than a skip.
+
+Every job carries a timeout, and the two numbers mean different things: a
+**step**'s budget is the work (8 minutes for the suite; a step that outruns it
+*fails*, keeping its log), and a **job**'s budget also covers the wait for a
+runner, because GitHub counts it from the moment the job is queued. A job whose
+budget equals its work is cancelled by the queue — twice a `bun (macos-latest)`
+job was cancelled with **zero steps** and no log at all, the annotations saying
+the hosted runner was never acquired. The macOS jobs now carry 45 minutes, and
 `test/style.test.mjs` holds the relation: a job's budget must be above its
-steps', and a job that can land on a macOS runner must have room for the
-queue.
+steps', and a job that can land on a macOS runner must have room for the queue.
 
 ## The native proxy binaries
 
@@ -423,126 +413,80 @@ Added / Changed / Fixed / Removed. A release leaves exactly one section for the
 version it cuts, dated: `## [X.Y.Z] - YYYY-MM-DD`, with `npm version`'s number,
 and a fresh empty `## [Unreleased]` above it.
 
-Exactly one, because this tree reached 0.3.5 twice. A `release: v0.3.5` commit
-decided the version without tagging it, so the file ended up holding both a
-`## [Unreleased]` section (55 entries, written after that commit) and a
-`## [0.3.5] - unreleased` one (112 entries, written before it) — and following
-the sentence above literally then produced two `## [0.3.5]` headings, or dated
-one of them and dropped the other half from the release notes while its code
-shipped (2026-12-05 release review). If both exist again, merge them first: one
-occurrence of each sentence, Added / Changed / Removed / Fixed / Security, the
-undeclared half on top. A release that ships a
-registry package with no CHANGELOG entry for its own version is a mistake
-nobody catches later — the file records why a version exists, and a missing
-one cannot be filled in faithfully after the fact. Then:
+Exactly one: this tree reached 0.3.5 twice — a release commit decided the
+version without tagging it, leaving a dated section and an `unreleased` one.
+If two sections exist again, merge them first: one occurrence of each heading,
+Added / Changed / Removed / Fixed / Security, the undeclared half on top. A
+registry package whose version has no CHANGELOG section is a mistake nobody
+catches later. Then:
 
 ```bash
-node scripts/catalog.mjs --check # the fallback catalog still matches the vendor's answer
-# It needs no token: the endpoint is public, so this runs on a fresh clone and
-# in CI (weekly, catalog.yml — a trigger not yet seen firing; run it by hand
-# before a release, see AGENTS.md's dated check). prepublishOnly does not run
-# it, which is why it
-# is the release sequence's first check — and the one that therefore went four
-# records stale unnoticed once, with a context window at twice its real size on
-# the model the fallback serves (2026-12-02 review).
-# A failed fetch exits 2 and means "ask again"; a green run means the file the
-# next offline user gets is the one the vendor is serving today.
-npm run native:all # the five platform builds, freshly
-# `npm version` alone commits package.json's own version and leaves the five
-# optionalDependencies pins behind (the 0.3.1 release learned this the hard
-# way): bump the version and edit the five pins together, commit that one
-# change as the release commit, and tag it, so the commit the tag names
-# carries pins that match its own version.
-npm version <patch|minor|major> --no-git-tag-version # package.json's version only
-# then edit package.json's five optionalDependencies to the same version,
-# rename [Unreleased] in CHANGELOG.md to [X.Y.Z] - <today's date>, and leave a
-# fresh empty [Unreleased] above it: the release commit's notes are that
-# section, and prepublishOnly cannot tell whether they were written
+node scripts/catalog.mjs --check # public endpoint, no token; exit 2 means ask again
+npm run native:all                # the five platform builds, freshly
+# bump package.json's version and the five optionalDependencies pins together
+npm version <patch|minor|major> --no-git-tag-version
+# then edit the five pins to the same version, rename [Unreleased] to
+# [X.Y.Z] - <today's date>, and leave a fresh empty [Unreleased] above it
 git add -u && git add CHANGELOG.md && git commit -m "release: v<version>"
-node scripts/build-native.mjs --check --strict      # the five builds are real — headers, bits, no stub, newer than the proxy's source, and (where builds.json is there) bytes matching the sha256 it recorded, which is what catches a truncated copy — before any of them is staged, published, or shipped
-node scripts/native-packages.mjs                    # stage the five from native/bin at this version
-node scripts/native-packages.mjs --check            # the five stage at this version, and the manifest reaches them
-node scripts/build-native.mjs --buildinfo           # each build's own record says it is this repo's proxy, for this platform, by the pinned toolchain, and its bytes are the ones the build recorded
-node scripts/check-packed-install.mjs               # the packed pair installs with npm and the proxy runs (Windows CI does this)
-node scripts/tarball.mjs --require-bun --require-builds  # every gate first: the packed suite, the install check, Bun and npm both present on PATH (a missing manager is exit 2 under this spelling, not a quieter check)
-# Tag only once every gate has passed: a tag made before them names a commit
-# nothing verified, and an interrupted release leaves it behind.
-git tag -a v<version> -m "v<version>"               # annotated: --follow-tags pushes annotated tags only
-node scripts/release-digest.mjs > SHA256SUMS        # the source fingerprint and the five digests, before anything is uploaded
-node scripts/native-packages.mjs --publish          # the five platform packages, first
-npm publish                                         # prepublishOnly re-runs the same gates: --strict builds and the fingerprint, --buildinfo, the packed suite and install check (--require-bun --require-builds), the staged set (--check)
-git push origin main && git push origin v<version>   # after the packages are up: a tag pushed before a failed publish would be public alone
-# Verify a download with `sha256sum -c SHA256SUMS` from the directory the
-# binaries are in. It prints exactly one warning — "1 line is improperly
-# formatted" — because the fingerprint on the first line is not a checksum, and
-# a `#` does not silence it (measured: GNU sha256sum and BSD shasum both read a
-# comment line as malformed). All five lines verify and the exit code is 0; the
-# warning is the fingerprint, and comparing it is what the release step is for.
-
-# The tag push runs CI (`release-digest` job), which makes the same SHA256SUMS
-# from the same source and the pinned toolchains. Compare it with the local
-# file: equal digests mean the published binaries came from the commit the tag
-# names. They cannot be the same bytes in general — the published ones are
-# built on the releasing machine — so this is the check that replaces "trust
-# the laptop". A private repository on a free plan cannot use
-# `npm publish --provenance` (it needs a public repo or paid OIDC), so this
-# comparison is the provenance this project has.
-gh release create v<version> --target <the release commit> --title v<version> --notes "<the CHANGELOG section>"
-# The release closes the issues it answers, in the same breath: a fix that
-# shipped but whose issue is still open reads as a bug that is still there.
-# Both of these have been fixed on main since 0.3.5 was prepared and are held
-# open for this step (2026-12-10): #9 and #10 are the client gate's 403 and 429
-# rewritten into CLIENT_GATED / ACCOUNT_RESTRICTED, pinned by tests.
-gh issue close 9 10 --reason completed --comment "Fixed on main before this release; the sentences now come from the plugin, not the vendor."
+node scripts/build-native.mjs --check --strict   # builds are real, fresh, this source
+node scripts/native-packages.mjs                 # stage the five from native/bin
+node scripts/native-packages.mjs --check         # staged set agrees with package.json
+node scripts/build-native.mjs --buildinfo        # each Go record says this repo, this toolchain
+node scripts/check-packed-install.mjs            # packed install starts the proxy
+node scripts/tarball.mjs --require-bun --require-builds  # packed suite, both runtimes
+git tag -a v<version> -m "v<version>"            # annotated
+node scripts/release-digest.mjs > SHA256SUMS     # source fingerprint + five digests
+node scripts/native-packages.mjs --publish       # the five platform packages first
+npm publish                                      # prepublishOnly re-runs the gates
+git push origin main && git push origin v<version>  # tag after the packages are up
+gh release create v<version> --target <release commit> --title v<version> --notes "<CHANGELOG section>"
+gh issue close 9 10 --reason completed --comment "Fixed on main before this release."
 ```
 
-The staging step comes before its check: `--check` reads the staged set, and a
-tree still holding the previous version's staging fails it for that reason
-alone. The no-argument run stages from the current `native/bin` and main
-`package.json`; `--publish` stages the same set again before it uploads, so a
-stale staging directory is never what reaches the registry.
+A few things that have to be done in this order:
 
-**The gates run before the first publish, not after it.** A platform package
-published at a version cannot be replaced or withdrawn (npm refuses to
-overwrite a version), and `--publish` uploads five of them one after another:
-a gate that fails afterwards leaves half a version behind. `node
-scripts/tarball.mjs --require-bun --require-builds` packs, runs the suite on
-both runtimes, installs the main package against the staged platform packages
-with both bun and npm, and starts the proxy the install landed; `node
-scripts/native-packages.mjs --check` then says the staged set and
-`package.json`'s `optionalDependencies` agree at this version. Only then
-publish.
+- **The gates run before the first publish, not after it.** npm cannot replace or
+  withdraw a published version, and `--publish` uploads five packages one after
+  another — a gate that failed afterwards would leave half a version behind.
+- **The platform packages go before the main one, at the same version.** The
+  main package names them at its own exact version; publishing it first would
+  install with an optional dependency npm cannot find, which is an install that
+  quietly has no proxy.
+- **The tag comes after the packages are up.** A tag pushed before a failed
+  publish would be public alone, naming a commit nothing verified.
+- **`npm version` alone leaves the five pins behind** (the 0.3.1 release learned
+  this the hard way): bump the version and the pins in one commit.
+- **Staging precedes its check.** `--check` reads the staged set, so a tree
+  still holding the previous version's staging fails it for that reason alone.
+  The no-argument run stages from the current `native/bin` and `package.json`;
+  `--publish` stages the same set again before uploading.
 
-**The platform packages are published before the main one, and at the same
-version.** The main package's `optionalDependencies` name them at its own exact
-version, so publishing it first would install with an optional dependency npm
-cannot find — an install that quietly has no proxy. `node
-scripts/native-packages.mjs --publish` stages all five from `native/bin` and
-publishes them; `--check` says what is staged and refuses a version that is not
-the main package's. `prepublishOnly` starts with
-`node scripts/build-native.mjs --check --strict`, which refuses a release that
-has no build (or only a stub where one belongs) for any platform, a build older
-than the proxy's own source, and a build whose embedded source fingerprint is
-not this tree's — `cp` refreshes an mtime, so a copied binary used to pass the
-clock rule; the fingerprint is what a copy cannot carry. `--buildinfo` then
-reads each file's Go build record (`go version -m`) and refuses a file that is
-not this repo's `cmd/codar-proxy` at all; a machine without Go gets exit 2
-rather than a silent pass. After that it runs the tarball gate with
-`--require-bun --require-builds`, which installs the packed main package in a
-scratch project with bun and with npm and requires each install to land this
-machine's platform package and start its proxy. The freshness rule is the
-built file's mtime against the newest `.go` under `native/cmd`, and a source
-tree it cannot read refuses every build rather than passing them; a copy that
-traveled by archive or a clock skewed backwards still needs `npm run
-native:all` (or `node scripts/build-native.mjs --all`) run in this checkout
-before the release.
+`prepublishOnly` runs `build-native --check --strict` (a build must exist for
+every platform, be newer than the proxy's source, and carry this tree's source
+fingerprint — a copied binary refreshes an mtime, and the fingerprint is what a
+copy cannot carry), `--buildinfo` (each file's Go build record must name this
+repo's `cmd/codar-proxy`, this platform and toolchain; no Go means exit 2),
+`tarball.mjs --require-bun --require-builds` (the packed suite plus an install
+check with bun and npm) and `native-packages --check`. The freshness rule is
+the built file's mtime against the newest `.go` under `native/cmd`; a copy that
+traveled by archive still needs `npm run native:all` in this checkout.
+
+`sha256sum -c SHA256SUMS` prints one warning — "1 line is improperly formatted"
+— because the first line is the source fingerprint, not a checksum, and a `#`
+does not silence it (measured: GNU and BSD both read a comment as malformed).
+All five digests verify and the exit code is 0. Pushing the tag runs the
+`release-digest` job, which makes the same file from the same source and
+pinned toolchains: equal digests mean the published binaries came from the
+commit the tag names. They are not the same bytes in general (the published
+ones are built on the releasing machine), and a private repository on a free
+plan cannot use `--provenance`, so this comparison is the provenance.
 
 An install is one platform's build: `npm install magpie-plugin-codar` (or bun)
-pulls the ~2.5 MB package whose `os`/`cpu` match the machine and skips the other
-four. Nothing runs at install time — bun blocks postinstall scripts of packages
-it does not trust, so a build placed by a script would silently be missing on
-the runtime magpie uses. The `cpu` field is npm's spelling (`x64`, `arm64`);
-npm refuses `amd64` outright, which is why the platform package is named for
+pulls the ~2.5 MB package whose `os`/`cpu` match the machine and skips the
+other four. Nothing runs at install time — bun blocks postinstall scripts of
+packages it does not trust, so a build placed by a script would silently be
+missing on the runtime magpie uses. The `cpu` field is npm's spelling (`x64`,
+`arm64`); npm refuses `amd64`, which is why the platform package is named for
 Node's architecture and the binary inside keeps Go's.
 
 `npm pack --dry-run` lists what ships: the plugin modules, the catalog and
