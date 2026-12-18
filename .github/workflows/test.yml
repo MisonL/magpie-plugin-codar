@@ -33,6 +33,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: node --test
+        timeout-minutes: 12
 
   bun:
     # The job's budget has to cover the wait for a runner as well as the
@@ -179,6 +180,7 @@ jobs:
       - run: node scripts/native-packages.mjs --stage
       - run: node scripts/native-packages.mjs --check
       - run: node scripts/tarball.mjs --require-bun
+        timeout-minutes: 12
 
   # the plugin reads a file under the user's home directory on every platform
   # (the read-from-this-machine sign-in), and ~ is where the bugs live
@@ -194,6 +196,7 @@ jobs:
         with:
           node-version: "24"
       - run: node --test
+        timeout-minutes: 12
       # The suite skips every test that starts a proxy on Windows (there is no
       # native/bin here), so the win32 half of the start path — the tcp ready,
       # its `127.0.0.1:<port>` check, the pid comparison against the child —
@@ -219,6 +222,7 @@ jobs:
       # so the install check is a skip here (the gate says so); the packed
       # suite is what this job checks.
       - run: node scripts/tarball.mjs
+        timeout-minutes: 12
 
   # The suite here proves the source; the checks below prove the darwin build
   # this runner can actually execute. Which arch that is depends on the
@@ -243,6 +247,7 @@ jobs:
           go-version: "1.24.3"
           cache: false
       - run: node --test
+        timeout-minutes: 12
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: native-bin

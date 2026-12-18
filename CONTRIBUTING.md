@@ -191,8 +191,8 @@ check an artifact by hand, with `--require-builds` when a tree without
 `native/bin` should be an error rather than a skip.
 
 Every job carries a timeout, and the two numbers mean different things: a
-**step**'s budget is the work (8 minutes for the suite; a step that outruns it
-*fails*, keeping its log), and a **job**'s budget also covers the wait for a
+**step**'s budget is the work (8–12 minutes for a suite run; a step that
+outruns it *fails*, keeping its log), and a **job**'s budget also covers the wait for a
 runner, because GitHub counts it from the moment the job is queued. A job whose
 budget equals its work is cancelled by the queue — twice a `bun (macos-latest)`
 job was cancelled with **zero steps** and no log at all, the annotations saying

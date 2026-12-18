@@ -381,7 +381,18 @@ test("every CI job has a budget, and the step's is the one that speaks", async (
     const name = /^([a-z][a-z0-9-]*):/m.exec(block)?.[1] ?? "?"
     const job = / {4}timeout-minutes: (\d+)/.exec(block)?.[1]
     assert.ok(job, `${name} has no timeout-minutes: a job with no budget hangs to the platform default`)
+    const stepLines = block.split("\n")
     const steps = [...block.matchAll(/ {6,}timeout-minutes: (\d+)/g)].map((m) => Number(m[1]))
+    // A step that runs the suite must carry a budget of its own: the job's
+    // budget is the queue plus the work, so a step without one leaves a hung
+    // suite to burn the whole job (45 minutes on a macOS leg) and be
+    // cancelled without the log the step's own limit would have kept.
+    for (let i = 0; i < stepLines.length; i++) {
+      const run = /^ {6}- run: (.+)$/.exec(stepLines[i])
+      if (!run || !/node --test|bun test|scripts\/tarball\.mjs/.test(run[1])) continue
+      const next = stepLines[i + 1] ?? ""
+      assert.ok(/^ {8}timeout-minutes: \d+$/.test(next), `the step \`${run[1].trim()}\` runs the suite with no timeout-minutes of its own`)
+    }
     for (const step of steps) {
       assert.ok(Number(job) > step, `${name}'s job budget (${job}) is not above its step budget (${step}): the queue would cancel it before the step's own limit ever speaks`)
     }
