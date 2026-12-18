@@ -8378,7 +8378,8 @@ test("a staged set the manifest cannot reach is reported before it is published"
   }
 })
 
-test("the tarball gate refuses an argument it does not know", { timeout: 60000 }, async () => {  // A misspelt --require-bun used to be ignored, and the Bun half of the gate
+test("the tarball gate refuses an argument it does not know", { timeout: 60000 }, async () => {
+  // A misspelt --require-bun used to be ignored, and the Bun half of the gate
   // was silently skipped on a release run. The gate now answers unknown
   // arguments the way the catalog generator does, so a release script that
   // meant to force Bun cannot mistake the skip for a pass.

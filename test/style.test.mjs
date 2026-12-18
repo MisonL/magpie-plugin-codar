@@ -118,7 +118,16 @@ test("a test that lets a child run long allows itself more time", READING, () =>
     // `timeout: INSTALL_MS` is a real budget: resolve the numeric constants
     // the file defines so a named limit is held to the same rule as a literal.
     const consts = new Map([...source.matchAll(/const ([A-Za-z_$][\w$]*) = ([\d_]+)\b/g)].map((m) => [m[1], num(m[2])]))
-    const valueOf = (raw) => (/^[\d_]+$/.test(raw) ? num(raw) : consts.get(raw))
+    // `5 * 1000` is as ordinary as `5000`; a computed literal is evaluated
+    // rather than read as its leading digit (2026-12-18 review).
+    const valueOf = (raw) => {
+      if (/^[\d_]+$/.test(raw)) return num(raw)
+      const mul = /^([\d_]+)\s*\*\s*([\d_]+)$/.exec(raw)
+      if (mul) return num(mul[1]) * num(mul[2])
+      const add = /^([\d_]+)\s*\+\s*([\d_]+)$/.exec(raw)
+      if (add) return num(add[1]) + num(add[2])
+      return consts.get(raw)
+    }
     const lines = source.split("\n")
     const starts = []
     lines.forEach((line, at) => {
@@ -137,8 +146,8 @@ test("a test that lets a child run long allows itself more time", READING, () =>
       const heading = span.slice(0, arrow)
       const body = span.slice(arrow)
       if (!new RegExp("\\b(?:execFileSync|execFile|execSync|spawnSync|spawn)\\s*\\(").test(body)) continue
-      const own = /timeout:\s*([\d_]+|[A-Za-z_$][\w$]*)/.exec(heading)
-      const kids = [...body.matchAll(/timeout:\s*([\d_]+|[A-Za-z_$][\w$]*)/g)]
+      const own = /timeout:\s*([\d_]+(?:\s*[+*]\s*[\d_]+)?|[A-Za-z_$][\w$]*)/.exec(heading)
+      const kids = [...body.matchAll(/timeout:\s*([\d_]+(?:\s*[+*]\s*[\d_]+)?|[A-Za-z_$][\w$]*)/g)]
         .map((mm) => valueOf(mm[1]))
         .filter((n) => n !== undefined && !Number.isNaN(n))
       // A spawn with no budget of its own is the worst case, not the exempt
@@ -293,7 +302,8 @@ test("a dated CHANGELOG heading names a version that has a git tag", READING, (t
       // resolved pointer only helps when it actually holds them.
       if (!pointer) return null
       const raw = pointer[1].trim()
-      return raw.startsWith("/") ? raw : join(here, "..", raw)
+      const absolute = raw.startsWith("/") || /^[A-Za-z]:[\\/]/.test(raw) || raw.startsWith("\\\\")
+      return absolute ? raw : join(here, "..", raw)
     } catch {
       return null
     }
@@ -356,7 +366,9 @@ test("a dated CHANGELOG heading names a version that has a git tag", READING, (t
   // let v0.2.2's note excuse v0.2.3 too, so deleting 0.2.3's whole section
   // left the check green (2026-12-18 review).
   const quotes = []
-  for (const para of text.split(/\n\s*\n/)) {
+  for (const raw of text.split(/\n\s*\n/)) {
+    const para = raw.trim()
+    if (!para) continue
     if (!para.split("\n").every((line) => line.startsWith(">"))) continue
     quotes.push(para.split("\n").join(" "))
   }
@@ -393,8 +405,8 @@ test("every script is wired into something that runs it", READING, (t) => {
   //
   // CONTRIBUTING counts because one check cannot be automated — the vendor
   // token it needs is a person's — and the release sequence is where it lives.
-  // Naming it there is the wiring, so the entry must be in the release block,
-  // not only in prose about the file.
+  // The whole file is read: the sequence blocks are prose-adjacent enough
+  // that scoping to one fence would reject a real call written beside them.
   const root = join(here, "..")
   // The repository, not the published package: `files` ships four of these
   // scripts and no CONTRIBUTING or workflows, so the question cannot be asked
@@ -412,10 +424,27 @@ test("every script is wired into something that runs it", READING, (t) => {
   // script nobody runs could stay green (2026-12-18 review). CONTRIBUTING is
   // still read whole: one check cannot be automated — the vendor token it
   // needs is a person's — and its release block is the documented wiring.
-  const workflows = readdirSync(join(root, ".github", "workflows"))
-    .flatMap((f) => readFileSync(join(root, ".github", "workflows", f), "utf8").split("\n"))
-    .filter((l) => /(^ {2,10}- run: |^ {8,12}(?:node|npm|bun|cd|test) )|run: /.test(l))
-    .join("\n")
+  // Collect whole steps that contain a `run:` key (inline or block), so a
+  // comment or prose mention of a script is not read as wiring. A named step
+  // has `- name:` at six spaces and its `run:` lower down.
+  const workflows = readdirSync(join(root, ".github", "workflows")).flatMap((f) => {
+    const lines = readFileSync(join(root, ".github", "workflows", f), "utf8").split("\n")
+    const steps = []
+    let step = null
+    for (const line of lines) {
+      // A comment inside a step is prose, not a call.
+      if (/^\s*#/.test(line)) continue
+      if (/^ {6}- /.test(line)) {
+        if (step?.runs) steps.push(step.text)
+        step = { runs: /^ {6}- run:/.test(line), text: line }
+      } else if (step) {
+        step.text += `\n${line}`
+        if (/^ {8,}run:/.test(line)) step.runs = true
+      }
+    }
+    if (step?.runs) steps.push(step.text)
+    return steps
+  }).join("\n")
   const contributing = readFileSync(join(root, "CONTRIBUTING.md"), "utf8")
   const unwired = scripts.filter((name) => {
     // a path, so `catalog.mjs` in a sentence about the file does not count as
@@ -497,13 +526,13 @@ test("every CI job has a budget, and the step's is the one that speaks", async (
       // block, so ask here.
       if (/^ {6}- run: (?:node --test|bun test)/m.test(block)) {
         assert.ok(/fetch-depth:\s*0/.test(block), `${name} runs the suite but its checkout does not fetch tags, so the CHANGELOG check skips there`)
-        const suiteLines = block.split("\n")
-        for (let i = 0; i < suiteLines.length; i++) {
-          const run = /^ {6}- run: (?:node --test|bun test)/.exec(suiteLines[i])
-          if (!run) continue
-          const tail = suiteLines.slice(i, i + 6).join("\n")
-          assert.ok(/CODAR_OFFLINE:\s*["']?1/.test(tail), `${name}'s suite step does not set CODAR_OFFLINE=1; a live registry test runs in CI`)
-        }
+      }
+      const suiteLines = block.split("\n")
+      for (let i = 0; i < suiteLines.length; i++) {
+        const run = /^ {6}- run: .*(?:node --test|bun test|scripts\/tarball\.mjs)/.exec(suiteLines[i])
+        if (!run) continue
+        const tail = suiteLines.slice(i, i + 6).join("\n")
+        assert.ok(/CODAR_OFFLINE:\s*["']?1/.test(tail), `${name}'s step \`${run[0].trim().slice(2)}\` does not set CODAR_OFFLINE=1; a live registry test runs in CI`)
       }
     }
   }

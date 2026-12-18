@@ -1512,12 +1512,12 @@ test("the shipped proxy's ready is recognised, which is what the stdin nonce buy
     await res.body?.cancel?.()
     const took = Date.now() - started
     assert.equal(native.chatFetch.transportOf(res), "proxy", "the shipped proxy's ready was not recognised")
-    // A ready that is not this start's costs the five-second deadline before
-    // the fallback, so the time says which happened even if the label did not.
-    // The bound is that deadline, not a tight latency target: on a loaded
-    // machine (load average 539, 2026-12-18) a recognised start was seen at
-    // 3.6 s, and the unrecognised path still has to wait out the full 5 s.
-    assert.ok(took < 5000, `a start this test could not recognise took ${took} ms`)
+    // The time is not asserted: on a loaded machine (load average 539,
+    // 2026-12-18) a recognised start was seen at 3.6 s and 5.6 s, past the
+    // 5 s deadline an unrecognised ready would also wait out. The label is
+    // the signal — without the nonce the plugin waits out its deadline and
+    // transportOf says "fetch", which the assertion above already refuses.
+    void took
   } finally {
     if (saved !== undefined) process.env.CODAR_PROXY_BIN = saved
     await native.closeProxy?.()

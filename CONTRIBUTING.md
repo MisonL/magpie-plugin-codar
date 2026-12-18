@@ -245,7 +245,7 @@ guessed at; an empty one with no ready file is removed once it is a day old,
 since nothing is ever going to appear in it.
 
 A package manager installs the one whose `os`/`cpu` match the machine and skips
-the other four, so an install is one 5.6–6.7 MB build (2.3–2.8 MB of tarball,
+the other four, so an install is one 5.8–6.7 MB build (2.4–2.8 MB of tarball,
 plus the main package's 0.28 MB, measured 2026-12-18) instead of all five: 32.0 MB unpacked became
 about 7 MB on disk and a 13.3 MB download became about 3 MB. The `cpu` field is
 npm's spelling — `x64`, never Go's `amd64`, which npm refuses outright with
