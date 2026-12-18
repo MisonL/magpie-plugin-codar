@@ -190,15 +190,18 @@ publish, while a bare `npm pack` does not — use `node scripts/tarball.mjs` to
 check an artifact by hand, with `--require-builds` when a tree without
 `native/bin` should be an error rather than a skip.
 
-Every job carries a timeout, and the two numbers mean different things: a
-**step**'s budget is the work (8–12 minutes for a suite run; a step that
-outruns it *fails*, keeping its log), and a **job**'s budget also covers the wait for a
-runner, because GitHub counts it from the moment the job is queued. A job whose
-budget equals its work is cancelled by the queue — twice a `bun (macos-latest)`
-job was cancelled with **zero steps** and no log at all, the annotations saying
-the hosted runner was never acquired. The macOS jobs now carry 45 minutes, and
-`test/style.test.mjs` holds the relation: a job's budget must be above its
-steps', and a job that can land on a macOS runner must have room for the queue.
+Every job carries a timeout. A `bun (macos-latest)` job can still be cancelled
+with **zero steps** and no log: the annotations say "The job was not acquired by
+Runner of type hosted even after multiple attempts", which is GitHub giving up on
+a hosted macOS arm64 runner about 15 minutes after the job is queued. Measured as
+an A/B on the same workflow (2026-12-18): 15m02s and 15m01s to cancellation with
+a 15-minute budget, and 15m01s with a 45-minute one, while the rerun was queued,
+got a runner and finished in 2m14s. No budget prevents it — `gh run rerun
+--failed` is the answer. What the budgets do is bound the work, and the step's is
+the smaller number on purpose: a step that outruns its budget *fails* and keeps
+its log, where a cancelled job has nothing to read. `test/style.test.mjs` holds
+that every job has a budget above its steps', and that a step running the suite
+carries one of its own.
 
 ## The native proxy binaries
 

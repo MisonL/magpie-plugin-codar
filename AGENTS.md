@@ -139,10 +139,11 @@ Each one has already cost an afternoon; the rule is what to do next time.
   compiled in, so a test-only change cannot change the binary.
 - A `bun (macos-latest)` job cancelled with **zero steps** and no log never got
   a runner: the check-run annotations say "The job was not acquired by Runner of
-  type hosted even after multiple attempts" (2026-12-10 and 2026-12-17). The
-  job budget counts queue time, so a long wait cancels it before the first
-  step. The answer is `gh run rerun --failed`; the workflow now gives the
-  macOS jobs 45 minutes so the queue does not eat the work.
+  type hosted even after multiple attempts" (2026-12-10, 2026-12-17 and
+  2026-12-18). GitHub gives up on a hosted macOS arm64 runner about 15 minutes
+  after the job is queued — measured at 15m01s with both a 15-minute and a
+  45-minute budget on the same workflow, while the rerun finished in 2m14s — so
+  no job budget prevents it. The answer is `gh run rerun --failed`.
 - magpie's plugin panel scans the installed plugin and flagged this package
   (2026-12-17). Every flag was a fixture: the "向外发送数据" lines are
   `httptest.NewServer` on loopback in `main_test.go`, the "隐藏文字" lines are

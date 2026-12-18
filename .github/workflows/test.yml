@@ -36,23 +36,22 @@ jobs:
         timeout-minutes: 12
 
   bun:
-    # The job's budget has to cover the wait for a runner as well as the
-    # work: GitHub counts it from the moment the job is queued, so a macOS
-    # arm64 runner that takes a while to arrive spends the job's whole
-    # budget before the first step runs (measured 2026-12-17: two runs of
-    # this workflow had their `bun (macos-latest)` job cancelled after 15
-    # minutes with **zero steps** and an empty log, and the check-run
-    # annotations said why — "The job was not acquired by Runner of type
-    # hosted even after multiple attempts", beside GitHub's notice that
-    # macOS arm64 jobs may queue for a long time). A budget of 15 was the
-    # queue time, not the work time.
+    # A `bun (macos-latest)` job can be cancelled with **zero steps** and an
+    # empty log: the check-run annotations say "The job was not acquired by
+    # Runner of type hosted even after multiple attempts", beside GitHub's
+    # notice about macOS arm64 capacity. That is GitHub giving up on the
+    # runner, not this file running out of time — measured as an A/B on the
+    # same workflow (2026-12-18): with a 15-minute budget the job was
+    # cancelled 15m02s and 15m01s after being queued (run 50034871748,
+    # attempts 1 and 2), and with this 45-minute budget the same thing
+    # happened at 15m01s (run 50263533166, attempt 1), while its rerun was
+    # queued, got a runner and finished in 2m14s. So no budget here prevents
+    # that cancellation; `gh run rerun --failed` is the answer, and the
+    # budget's job is to bound the work once a runner exists.
     #
-    # The step below carries its own budget (8 minutes), so a suite that
-    # runs and hangs still fails with a log rather than being cancelled
-    # without one — the job's budget is generous, the step's is the real
-    # one. 45 minutes is about the longest queue a macOS arm64 job was
-    # seen to sit through before a runner arrived (attempt 3 of run
-    # 50034871748 got one after 25 minutes of waiting and passed in 2).
+    # It stays above every step's budget on purpose: the step is the number
+    # that should speak, because a step that times out *fails* and keeps its
+    # log, where a cancelled job has nothing to read.
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -232,10 +231,10 @@ jobs:
   macos:
     needs: native
     runs-on: macos-latest
-    # The same queue as the Bun job's macOS leg, so the same budget: GitHub
-    # counts a job's timeout from the moment it is queued, and a macOS arm64
-    # runner can take a while to arrive (measured 2026-12-17, see the bun job
-    # above). The work here is a few minutes; the wait can be half an hour.
+    # The same queue as the Bun job's macOS leg, and the same honest reading
+    # of it (see that job): GitHub gives up on an unacquired hosted macOS
+    # arm64 runner about 15 minutes after the job is queued, whatever this
+    # number says. The budget bounds the work and stays above the step's.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

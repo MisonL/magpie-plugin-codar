@@ -358,20 +358,23 @@ test("every script is wired into something that runs it", READING, (t) => {
 })
 
 test("every CI job has a budget, and the step's is the one that speaks", async () => {
-  // GitHub counts a job's `timeout-minutes` from the moment it is queued, not
-  // from the moment a runner picks it up, so a job whose budget equals its
-  // work is cancelled by the queue. That is not a theory here: twice a
-  // `bun (macos-latest)` job was cancelled after its full 15 minutes with
-  // zero steps and no log at all, because the hosted macOS arm64 runner was
-  // never acquired (runs 48524257911 and 50034871748, 2026-12-10 and
-  // 2026-12-17 — the annotations say "The job was not acquired by Runner of
-  // type hosted even after multiple attempts"). The attempt that finally got
-  // a runner had waited 25 minutes.
+  // A `bun (macos-latest)` job here has twice been cancelled with **zero
+  // steps** and no log (runs 50034871748 and 50263533166, 2026-12-17 and
+  // 2026-12-18), and the annotations name the cause: "The job was not
+  // acquired by Runner of type hosted even after multiple attempts". That is
+  // GitHub giving up on the runner about 15 minutes after the job is queued,
+  // and it is not something a budget here can prevent — the same file
+  // cancelled at 15m02s with a 15-minute budget and at 15m01s with a
+  // 45-minute one. The answer is `gh run rerun --failed`.
   //
-  // So the two numbers mean different things and this pins the relation:
-  // the job's budget must cover the wait, and the step's budget must be the
-  // smaller one, because a step that times out *fails* — and a failed job
-  // keeps its log, where a cancelled one has none to read.
+  // What this does pin is the relation between the two numbers that bound
+  // the work: every job carries a budget, and it is above every step's,
+  // because a step that times out *fails* and keeps its log, where a
+  // cancelled job has nothing to read. An earlier version of this test also
+  // required 30 minutes of room on a macOS job, on the theory that the
+  // budget had to cover the queue; that theory is what the A/B above
+  // falsified, so the rule went rather than staying as a number nothing
+  // supports.
   if (!existsSync(join(root, ".github", "workflows", "test.yml"))) return
   const text = readFileSync(join(root, ".github", "workflows", "test.yml"), "utf8")
   const scope = text.slice(text.indexOf("\njobs:"))
@@ -383,10 +386,9 @@ test("every CI job has a budget, and the step's is the one that speaks", async (
     assert.ok(job, `${name} has no timeout-minutes: a job with no budget hangs to the platform default`)
     const stepLines = block.split("\n")
     const steps = [...block.matchAll(/ {6,}timeout-minutes: (\d+)/g)].map((m) => Number(m[1]))
-    // A step that runs the suite must carry a budget of its own: the job's
-    // budget is the queue plus the work, so a step without one leaves a hung
-    // suite to burn the whole job (45 minutes on a macOS leg) and be
-    // cancelled without the log the step's own limit would have kept.
+    // A step that runs the suite must carry a budget of its own, or a hung
+    // suite burns the whole job and dies as a cancellation instead of a
+    // failure with a log.
     for (let i = 0; i < stepLines.length; i++) {
       const run = /^ {6}- run: (.+)$/.exec(stepLines[i])
       if (!run || !/node --test|bun test|scripts\/tarball\.mjs/.test(run[1])) continue
@@ -394,17 +396,7 @@ test("every CI job has a budget, and the step's is the one that speaks", async (
       assert.ok(/^ {8}timeout-minutes: \d+$/.test(next), `the step \`${run[1].trim()}\` runs the suite with no timeout-minutes of its own`)
     }
     for (const step of steps) {
-      assert.ok(Number(job) > step, `${name}'s job budget (${job}) is not above its step budget (${step}): the queue would cancel it before the step's own limit ever speaks`)
-    }
-    // A macOS runner is the scarce one; a job that can land on it needs room
-    // for the wait, not only for the work. Asked of the runner labels rather
-    // than of any word in the block: the Windows job's comments name macOS.
-    const runners = [
-      ...[...block.matchAll(/^ {4}runs-on: (.+)$/gm)].map((m) => m[1]),
-      ...[...block.matchAll(/^ {8}os: \[([^\]]+)\]/gm)].flatMap((m) => m[1].split(",").map((x) => x.trim())),
-    ].join(" ")
-    if (runners.includes("macos")) {
-      assert.ok(Number(job) >= 30, `${name} can run on a macOS runner but carries a ${job}-minute budget: the queue alone was measured at 25 minutes`)
+      assert.ok(Number(job) > step, `${name}'s job budget (${job}) is not above its step budget (${step}): the step's limit could never speak`)
     }
   }
 })
