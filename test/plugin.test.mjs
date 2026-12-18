@@ -24,7 +24,6 @@ const {
   expiresAt,
   expired,
   modelOf,
-  modelsOf,
   catalogOf,
   protocolOf,
   mergeModel,
@@ -844,7 +843,7 @@ test("the SMS page sends a code only with a solved captcha, then trades the code
   }
 })
 
-test("the config read refuses a FIFO and a socket without waiting, and still reads a file", { skip: process.platform === "win32" }, async () => {
+test("the config read refuses a FIFO and a socket without waiting, and still reads a file", { skip: process.platform === "win32", timeout: 30000 }, async () => {
   // This hook runs in the one host process every plugin shares, so anything
   // that can block the read blocks magpie. A FIFO is the shape that used to
   // hang it; a socket answers open() with a platform errno instead of bytes
@@ -8340,7 +8339,7 @@ test("every file the package ships is one the gate would notice missing", async 
   assert.deepEqual(tests, [], "test code is in the published package")
 })
 
-test("the build script refuses an argument it does not know", async () => {
+test("the build script refuses an argument it does not know", { timeout: 60000 }, async () => {
   // A misspelt --strict (`--stirct`) used to be ignored and the release-time
   // check silently ran without it. Unknown arguments are exit 2, the same
   // answer the gate and the catalog generator give.
@@ -8352,7 +8351,7 @@ test("the build script refuses an argument it does not know", async () => {
   assert.match(run.stderr + run.stdout, /unrecognized argument/)
 })
 
-test("a staged set the manifest cannot reach is reported before it is published", async () => {
+test("a staged set the manifest cannot reach is reported before it is published", { timeout: 60000 }, async () => {
   // `--check` reported only what was staged; a package.json whose
   // optionalDependencies no longer named a platform package still read as
   // ready, and the first sign of it was an install without the proxy. The
@@ -8379,7 +8378,7 @@ test("a staged set the manifest cannot reach is reported before it is published"
   }
 })
 
-test("the tarball gate refuses an argument it does not know", async () => {  // A misspelt --require-bun used to be ignored, and the Bun half of the gate
+test("the tarball gate refuses an argument it does not know", { timeout: 60000 }, async () => {  // A misspelt --require-bun used to be ignored, and the Bun half of the gate
   // was silently skipped on a release run. The gate now answers unknown
   // arguments the way the catalog generator does, so a release script that
   // meant to force Bun cannot mistake the skip for a pass.
@@ -9128,7 +9127,7 @@ test("a status read that says success:false draws no row, whatever it echoes", a
   assert.ok(!u.windows.some((w) => w.name === "每日签到"), "a refused status is no state")
 })
 
-test("the gate's missing npm and tar are exit 2, and a % is quoted", async () => {
+test("the gate's missing npm and tar are exit 2, and a % is quoted", { timeout: 60000 }, async () => {
   // % is not a quoting case: cmd.exe expands %NAME% even inside quotes, and
   // the gate refuses such an argument instead (see shellSafe).
   // a PATH with no npm: the gate cannot pack, which is "could not run here"
