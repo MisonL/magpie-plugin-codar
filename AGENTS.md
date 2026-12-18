@@ -42,16 +42,10 @@ small Go proxy that reproduces the desktop sidecar's HTTP transport.
 
 ```sh
 CODAR_OFFLINE=1 node --test test/*.test.mjs   # the suite: a minute or two on an
-                                              # internal disk, six to eight here —
-                                              # the volume, not a hang, because
-                                              # `plugin.test.mjs` runs
-                                              # `scripts/tarball.mjs` in several
-                                              # tests (pack and install). The same
-                                              # suite ran in 80 s from a packed copy
-                                              # on the internal disk (2026-12-11),
-                                              # against 333 s for that file here.
-                                              # The browser tests are ~40 s of it
-                                              # and skip where there is no Chrome
+                                              # internal disk, six to eight here
+                                              # (the volume, not a hang: several
+                                              # tests pack and install). Browser
+                                              # tests skip where there is no Chrome
 CODAR_OFFLINE=1 bun test                      # the same, on the runtime magpie uses
 cd native && test -z "$(gofmt -l .)"             # the Go tree is formatted (CI runs it too)
 node scripts/build-native.mjs --check --strict   # every binary is from this source
@@ -91,51 +85,27 @@ holds three of them to the same answer.
 
 ## Known unknowns
 
-These are measured gaps, not open bugs. Do not "fix" them by guessing:
+Measured gaps, not open bugs. Do not "fix" them by guessing:
 
-- Whether a renewed token retires the previous one. Measured 2026-12-07: the
-  vendor refuses to renew early — `/v1/token/refresh` answered `400 "Token is
-  not close to expiration"` for the live token, which has ~21 days left — so
-  the question can only be answered inside the vendor's own window, near
-  expiry. What that measurement did establish: the early refusal is not a
-  failure (the hook hands the same token back), and a real renewal did not
-  happen, so nothing rotated. Single-flight still defends the consequence.
-- The QR scene question is answered, 2026-12-07: the vendor does **not**
-  invalidate an old scene when a new one is drawn. Scene A still answered
-  `waiting` both immediately after scene B was drawn and three seconds later,
-  with B live at the same time. The page keeps dropping a replaced scene's
-  answer anyway — that guard is about showing the right code, not about the
-  vendor forgetting the old one. Same measurement, the sign-in path's read half
-  end to end: `POST /v1/wechat/login/qrcode` answered 200 with a 32-character
-  scene and a `qr_url` on `mp.weixin.qq.com` (WeChat's own image host, as the
-  page's own comment predicted), and the status poll answered `waiting`.
-- The write paths, as measured on 2026-12-07 with the real credential:
-  - the daily check-in answered `今天已领，22 小时 7 分钟后可再领`, settled as
-    `done` with the vendor's own retry time in 2.3 s — so the "already
-    claimed" road is real, not inferred;
-  - a chat completion answered `403 {"detail":{"code":"account_restricted"}}`
-    ("API access is restricted"), a gate distinct from `client_not_supported`.
-    Both are the vendor's account policy; the plugin only translates them.
-  - a token renewal, asked for with a live token, answered `400 "Token is not
-    close to expiration"` — the request shape is accepted and the vendor's
-    window is the limit, not this plugin.
-  - the free-model claim is not reachable for this account right now, and that
-    is measured, not assumed: `GET /api/codar/activities/mine` answered 200
-    with zero activities, so `freeModelOf` says not available and the claim
-    write cannot be driven until the vendor runs a campaign.
-  - the check-in's "already claimed" is not a wedge in the reader: measured on
-    2026-12-10, the vendor's own sentence and the hook's `until` agree to the
-    minute (22 h 07 m, `until` 2026-12-11T01:32:35Z), and the two days'
-    windows sit exactly 24 h 01 m apart — so the claim is on a 24-hour clock,
-    not a calendar day. The reason this plugin has never seen a *successful*
-    claim is that the desktop claims first, at about 09:32 Beijing each
-    morning; a check at 11:25 finds the window already used. Measured again
-    2026-12-11: the window opened at 09:32:35 Beijing and a run at 09:58
-    already found it used, so that opening-to-claim gap is about three
-    seconds — not a gap a run from here can land in.
-  - still unmeasured: whether a *renewed* token retires the previous one (only
-    measurable near expiry), and the claim write itself (no campaign, and the
-    desktop gets there first).
+- **Token renewal.** The vendor refuses to renew early (`400 "Token is not
+  close to expiration"`), so whether a renewed sign-in retires the previous
+  token is only answerable near expiry — the dated check is below. What is
+  settled: the early refusal is not a failure (the hook hands the same token
+  back), and nothing rotated.
+- **The QR scene.** Answered 2026-12-07: drawing a second code does not
+  invalidate the first, and the status poll answers `waiting` for both. The
+  page drops a replaced scene's answer anyway — that guard is about showing
+  the right code.
+- **The write paths**, measured 2026-12-07 with a real credential: the
+  check-in's "already claimed" road is real (settled `done` with the
+  vendor's own retry time); chat answers `403 account_restricted` and login
+  tokens can meet `403 client_not_supported`, both vendor policy the plugin
+  only translates; the free-model claim has no campaign to claim from
+  (`activities/mine` answered 200 with zero activities).
+- **The check-in's success path** is claimed by the desktop at 09:32:3x
+  Beijing every morning, about three seconds after the window opens, so a
+  run from here never sees it. Two consecutive `until` values were exactly
+  24.00 h apart — a 24-hour clock, not a calendar day.
 
 ## Pending measurements
 
@@ -149,98 +119,49 @@ watcher — so a check nobody runs is a check that does not exist.
 | Monday 2026-12-21, after 03:17 UTC | that the schedule trigger fires at all — checked on 2026-12-14 at 09:12 UTC, six hours after the first slot it could have taken, and **no scheduled run existed**: the only run of this workflow is the `workflow_dispatch` from 2026-12-07. That is measured, not inferred; the reason is not known from here (the workflow is `active`, is on the default branch, and the file parsed well enough for the manual run) | `gh api repos/MisonL/magpie-plugin-codar/actions/workflows/catalog.yml/runs?per_page=20 --jq '.workflow_runs[] \| "\(.created_at) \(.event) \(.conclusion)"'` — if the second slot also passes with no `schedule` event, the weekly gate is not running and the README's note about it is wrong |
 | from 2026-12-26, before the token's own expiry (2026-12-28T07:41Z) | whether a renewed sign-in retires the previous token — the vendor refuses to renew early (`400 "Token is not close to expiration"`), so the window is the last day or two of the token's life | back up `~/.config/magpie/plugin-auth.json`, call the refresh hook, then ask the vendor with **both** tokens (check-in is the cheapest read) and note which one answers; write the new token back either way and delete the backup |
 
-If the token is renewed by the desktop before that date, the question answers
-itself: the magpie copy would start refusing with a 401, and the card would say
-so.
-
-A third one is a race that is now measured, so it is no longer a plan: the
-check-in's success path is claimed by the desktop at 09:32:3x Beijing every
-morning, and the gap between the window opening and that claim is about three
-seconds. Two consecutive `until` values (the claim time plus 24 h) were
-2026-12-11T01:32:35.223Z and 2026-12-12T01:32:38.568Z: exactly 24.00 h apart,
-three seconds of drift. A run at 09:58 found the window already used, as every
-earlier run did. Seeing the success path from this machine would mean firing
-inside those three seconds, a day after the desktop — the loss is expected, not
-a defect in the reader, and this is as far as the measurement goes from here.
-
 ## Traps
+
+Each one has already cost an afternoon; the rule is what to do next time.
 
 - `magpie plugin list` can hang (host side, not this plugin). Verify an install
   by importing the installed copy instead of asking the CLI.
-- The browser tests spawn Chrome, but only under Node: `CHROME` is empty when
-  `typeof Bun === "undefined"` is false, so a `bun test` run has no Chrome in it
-  at all: that file runs 8 tests and skips 6 (measured 2026-12-12). They must
-  be killed as a **process group**:
-  a plain SIGKILL leaves helpers re-parented to 1 holding the stderr pipe, and
-  node then waits on that pipe forever. If a run hangs, look for
-  `magpie-page-*` profiles and orphaned `Chrome Helper` processes.
-- `scripts/tarball.mjs` packs and installs; it is the slowest test — over 25 s
-  on an idle internal disk, minutes on a loaded or external-disk machine (see
-  the Commands block) — and the one that fails when another npm run holds the
-  cache.
-- The build's freshness is checked by mtime against what the compiler reads,
-  so touching anything under `native/cmd` that goes into the build makes
-  `--check` fail until you rebuild — `main.go` measured 2026-12-10: touching
-  it exits 1, restoring its mtime exits 0. `_test.go` is **not** part of that
-  set (`_test.go` is not compiled in, so a test-only change cannot change the
-  binary): `main_test.go` sat newer than every binary all afternoon while
-  `--check` stayed green, and that is correct. An earlier version of this
-  note said the opposite.
-- A `bun (macos-latest)` job that was cancelled without a log was **not** a
-  suite that hung, and the earlier note here said so wrongly (corrected
-  2026-12-17). The check-run annotations name the cause: "The job was not
-  acquired by Runner of type hosted even after multiple attempts", beside
-  GitHub's notice that macOS arm64 jobs may queue for a long time. Measured
-  twice with the same evidence — 2026-12-10 (run 48524257911, 10:22:10 to
-  10:37:12, **zero steps**, annotations as above) and 2026-12-17 (run
-  50034871748, attempts 1 and 2, 15 minutes each, zero steps, same
-  annotations). The job's own 15-minute budget runs while it is still queued
-  for a runner, so a machine that never arrives is cancelled before the
-  first step — which is why there is no log and no `steps`, and why the
-  8-minute step budget never had anything to stop. The tell is the job's
-  `steps` array being empty; a job that ran and hung has steps and a
-  timeout message. The answer is `gh run rerun --failed`; attempt 3 of the
-  same run got a runner and passed (measured 2026-12-17). The old note
-  guessed "a child keeping the process open at exit" from the shape of the
-  timing alone; the annotations were there to be read.
-- magpie's plugin panel runs a local-rule scan of the installed plugin, and it
-  flagged this package (measured 2026-12-17). Every flag was a fixture, not a
-  finding: the "向外发送数据" lines in `main_test.go` build requests against
-  `httptest.NewServer` on loopback (`front.URL`), and the "隐藏文字" lines in
-  `test/plugin.test.mjs` are the text cleaner's own fixtures — `U+202E`,
-  `U+200B`, `U+2066` and friends planted so `cleanText` can be proven to strip
-  bidi overrides and zero-width characters from vendor-controlled names. The
-  shipped runtime files carry none of them (scripted scan, 0 hits). Do not
-  obfuscate the fixtures to quiet the scanner; that is the attack the fixtures
-  defend against. The panel itself says to verify against the source and report
-  misjudgments on GitHub — do that instead. The package no longer ships the
-  suite at all (2026-12-17: `test/` and `main_test.go` were 52% of the
-  unpacked package), so an install from this version carries neither set of
-  fixtures; the fixtures stay in the repository, where the panel does not
-  read them. The "更新于 1985-10-26" date is `npm pack`'s reproducibility
-  timestamp (uid, gid and mtime are normalised; measured on a scratch
-  package), which magpie shows because it reads the installed file's mtime;
-  touching the installed copy changes the display and nothing else, and it
-  regresses at the next install.
-- Bun's `server.close()` does end an in-flight request (measured 2026-12-16):
-  with a status poll held open inside the vendor stub, `page.close()` returned
-  and the pending fetch failed with `ECONNRESET` 9 ms later. The first cut of
-  the probe used a request with no `Origin` and got a 403, which proved nothing.
+- The browser tests spawn Chrome, but only under Node (`CHROME` is empty under
+  Bun, so a `bun test` run skips them). Kill them as a **process group**: a
+  plain SIGKILL leaves helpers re-parented to 1 holding the stderr pipe and
+  node waits on it forever. If a run hangs, look for `magpie-page-*` profiles
+  and orphaned `Chrome Helper` processes.
+- `scripts/tarball.mjs` packs and installs: the slowest test, minutes on a
+  loaded or external-disk machine, and the one that fails when another npm run
+  holds the cache.
+- The build's freshness is checked by mtime against what the compiler reads:
+  touching `native/cmd/**/*.go` that goes into the build makes `--check` fail
+  until you rebuild. `_test.go` is **not** part of that set — it is not
+  compiled in, so a test-only change cannot change the binary.
+- A `bun (macos-latest)` job cancelled with **zero steps** and no log never got
+  a runner: the check-run annotations say "The job was not acquired by Runner of
+  type hosted even after multiple attempts" (2026-12-10 and 2026-12-17). The
+  job budget counts queue time, so a long wait cancels it before the first
+  step. The answer is `gh run rerun --failed`; the workflow now gives the
+  macOS jobs 45 minutes so the queue does not eat the work.
+- magpie's plugin panel scans the installed plugin and flagged this package
+  (2026-12-17). Every flag was a fixture: the "向外发送数据" lines are
+  `httptest.NewServer` on loopback in `main_test.go`, the "隐藏文字" lines are
+  the cleaner's own bidi/zero-width fixtures in `test/plugin.test.mjs`. Do not
+  obfuscate fixtures to quiet the scanner — the shipped runtime carries none,
+  and the package no longer ships the suite. The "更新于 1985-10-26" date is
+  `npm pack`'s reproducibility timestamp; touching the installed copy changes
+  the display and nothing else.
 - An optimisation with no number behind it is a comment, not a change. The
-  memo that keeps the key's derived views for one turn (2026-12-13) was dead
-  code from the day it landed: the `return` that built the views sat above the
-  assignment that stored them, so nothing was stored and every field rebuilt
-  them. Found 2026-12-17 by profiling a card refresh — the rebuild and its
-  window sets were 38% of the time — four days later, because no test read a
-  number. A performance change wants a test that fails when the change is
-  undone (`a scan of a thousand records builds the key's views once`), not a
-  note in a commit message.
+  readings memo (2026-12-13) was dead code from the day it landed — the
+  `return` sat above the assignment that stored the value — and stayed so for
+  four days because no test read a number. A performance change wants a test
+  that fails when the change is undone.
 - A test that spawns a child must allow **more** time than the child's own
-  limit. Bun's default is 5 s per test and Node has none, so on Bun the smaller
-  budget decides: `execFile(..., { timeout: 15000 })` inside a test with no
-  budget is a flake waiting for a loaded machine, and it fails with the child's
-  `SIGTERM` rather than the thing being tested (2026-12-09). `test/style.test.mjs`
-  enforces this now, so the next one is caught when it is written.
+  limit (Bun's default is 5 s, so the smaller budget decides, and the failure
+  names the child's SIGTERM rather than the thing tested). `test/style.test.mjs`
+  enforces it.
+- Bun's `server.close()` does end an in-flight request (measured 2026-12-16:
+  `page.close()` returned and the pending fetch failed with `ECONNRESET`).
 
 ## Style
 
