@@ -453,3 +453,50 @@ test("the one required check reads every job, and lets only the tag job be skipp
   assert.notEqual(runs({ ...green, macos: { result: "cancelled" } }).status, 0, "a cancelled job was not caught")
   assert.notEqual(runs({ ...green, windows: { result: "skipped" } }).status, 0, "a job that did not run was read as green")
 })
+
+test("the CHANGELOG is one unreleased section, not two", READING, () => {
+  // CONTRIBUTING's rule with a test behind it: this tree reached 0.3.5 twice,
+  // because a release commit decided the version without tagging it and left a
+  // dated-looking section beside a filling [Unreleased] one. Following the
+  // rename-the-heading step then produces two `## [0.3.5]` sections, or dates
+  // one and drops the other half while its code ships. One section may hold
+  // undated entries; the other must be empty.
+  const lines = read("CHANGELOG.md").split("\n")
+  const sections = []
+  lines.forEach((l, i) => {
+    const m = /^## \[(.+?)\](?:\s+-\s+(.+))?$/.exec(l)
+    if (m) sections.push({ version: m[1], date: (m[2] ?? "").trim(), line: i })
+  })
+  for (let k = 0; k < sections.length; k++) {
+    const next = k + 1 < sections.length ? sections[k + 1].line : lines.length
+    sections[k].entries = lines.slice(sections[k].line + 1, next).filter((l) => /^- /.test(l)).length
+  }
+  const filled = sections.filter((h) => !/^\d{4}-\d{2}-\d{2}$/.test(h.date) && h.entries > 0)
+  assert.ok(filled.length <= 1, `CHANGELOG.md holds ${filled.length} undated sections with entries (${filled.map((h) => `[${h.version}]`).join(", ")}); merge them into one before a release`)
+})
+
+test("a link from one document to another lands on a real heading", READING, () => {
+  // These files cross-reference each other by anchor (the README points at
+  // CONTRIBUTING's proxy section, CONTRIBUTING back at the README's Notes).
+  // A renamed heading leaves the sentence intact and the link pointing at
+  // nothing, which is the failure this tree already met once with a compare
+  // link that 404ed. Anchors are computed the way GitHub computes them.
+  const files = ["README.md", "CONTRIBUTING.md", "AGENTS.md", "SECURITY.md", "CHANGELOG.md"]
+  const anchor = (heading) => heading
+    .trim()
+    .toLowerCase()
+    .replace(/`|\[|\]|\(|\)|,|:|。|、/g, "")
+    .replace(/\s+/g, "-")
+  const targets = {}
+  for (const rel of files) {
+    if (!existsSync(join(root, rel))) continue
+    targets[rel] = new Set(read(rel).split("\n").filter((l) => /^#{1,4} /.test(l)).map((l) => anchor(l.replace(/^#+ /, ""))))
+  }
+  for (const rel of Object.keys(targets)) {
+    for (const m of read(rel).matchAll(/\((?:https:[^)\s]*?)?([\w.-]+\.md)#([^\s)]+)\)/g)) {
+      const [, file, hash] = m
+      if (!targets[file]) continue
+      assert.ok(targets[file].has(hash), `${rel} links to ${file}#${hash}, which is not a heading there`)
+    }
+  }
+})
