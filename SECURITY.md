@@ -49,10 +49,11 @@ files, so it already has what the defences protect.
 Two consequences worth stating, because they look like findings and are not:
 
 - The Go proxy's ready file carries a nonce that proves the answer came from
-  the child this plugin spawned. The nonce travels to the child in its
-  environment, which another process running as you can read (`ps eww`, or
-  `/proc/<pid>/environ` where the kernel allows it). That same process could
-  read the token itself, so the nonce is not the boundary that decides.
+  the child this plugin spawned. The nonce travels to the child on its stdin
+  pipe, not in its environment (a fixture named by `CODAR_PROXY_BIN` is the
+  one exception, and it is a test double). Another process running as you can
+  still read the token itself, so the nonce is not the boundary that decides
+  (2026-12-14 review).
 - In unix-socket mode the proxy takes no request token: the socket is `0600` in
   a `0700` directory, which is a boundary between users, not within one.
 

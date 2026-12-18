@@ -158,13 +158,13 @@ node scripts/catalog.mjs           # regenerate it from the vendor
 node scripts/build-native.mjs      # rebuild native/bin for this machine (needs Go)
 node scripts/build-native.mjs --all  # ...every platform, for a release
 node scripts/native-packages.mjs   # stage the platform packages
-(cd native && test -z "$(gofmt -l .)" && go vet ./... && go test ./...)
+cd native && out=$(gofmt -l .) && test -z "$out" && go vet ./... && go test ./...
 ```
 
 The suite needs no credential and talks to no vendor host. `CODAR_OFFLINE=1`
 skips its one ask to `registry.npmjs.org`; the local-registry preflights still
 run. A checkout without `native/bin` simply uses the ordinary fetch. `test/style.test.mjs` pins the formatting in `.editorconfig` across
-`.mjs`, `.md`, `.json` and `.yml` files, and holds a few rules a bug already
+`.mjs`, `.md`, `.json`, `.yml` and `.yaml` files, and holds a few rules a bug already
 paid for — [CONTRIBUTING](https://github.com/MisonL/magpie-plugin-codar/blob/main/CONTRIBUTING.md)
 lists them, along with the gate chain, the release steps and the CI layout.
 
