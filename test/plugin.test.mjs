@@ -1475,6 +1475,64 @@ test("the send reads the vendor's sentence, and refuses alike whatever carried i
   }
 })
 
+test("the send reads a refusal at any wrapper depth, and a code-less answer is not a sent code", async () => {
+  // The send's failure sentence was read through saidBy: the first non-blank
+  // string and one `data` level. A refusal two levels down, or one under a
+  // top-level success sentence, answered {"ok":true} and the page painted
+  // 验证码已发送 over a code that never went (2026-12-19 review). And a body
+  // with no code at all answered sent simply because code was NaN: {} and a
+  // refusal the vendor numbered in no code ("手机号不存在") both started the
+  // countdown. A sent code needs a positive signal (0/200, or success:true),
+  // and retry advice rides with a sent code (「验证码已发送，如未收到请稍后重试」)
+  // while a refusal tier word does not.
+  const captcha = { lot_number: "l", captcha_output: "o", pass_token: "p", gen_time: "1" }
+  const send = async (body, status = 200) => {
+    const p = await CodarPlugin()
+    const sms = p.auth.methods.find((x) => x.label === "科搭OAuth登录")
+    const ctl = new AbortController()
+    const opened = await sms.authorize({}, { signal: ctl.signal })
+    const real = globalThis.fetch
+    testables.nativeFetch = null
+    globalThis.fetch = async (url, init) => {
+      const u = String(url instanceof Request ? url.url : url)
+      if (u.startsWith("http://127.0.0.1")) return real(url, init)
+      if (new URL(u).pathname === "/v1/verification-code") return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
+      return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 })
+    }
+    try {
+      const sent = await pageFetch(`${opened.url}send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: "13800138000", captcha }),
+      })
+      return { status: sent.status, body: await sent.json() }
+    } finally {
+      globalThis.fetch = real
+      ctl.abort()
+    }
+  }
+  for (const [label, body] of [
+    ["a refusal two levels down", { code: 200, data: { code: 200, data: { message: "发送过于频繁，请稍后再试" } } }],
+    ["a refusal under a top-level success sentence", { code: 200, message: "验证码发送成功", data: { message: "发送失败" } }],
+    ["a code-less refusal sentence", { message: "手机号不存在" }],
+    ["an empty answer", {}],
+  ]) {
+    const got = await send(body)
+    assert.equal(got.status, 429, `${label} is not a sent code (${got.status})`)
+    assert.equal(got.body.ok, undefined, `${label} must not answer ok`)
+  }
+  for (const [label, body] of [
+    ["a sent code with retry advice", { code: 0, message: "验证码已发送，如未收到请稍后重试" }],
+    ["a success flag alone", { success: true }],
+    ["the success wrapper with no inner code", { code: 200, data: {} }],
+  ]) {
+    const got = await send(body)
+    assert.equal(got.status, 200, `${label} is a sent code (${got.status})`)
+    assert.equal(got.body.ok, true, `${label} answers ok: ${JSON.stringify(body)}`)
+  }
+})
+
+
 test("a refusal is the deepest wrapper's answer, and a balance it hides is no balance", async () => {
   // The wrapper can carry a refusal with live-looking fields beside it: an
   // inner 401 whose data still holds a token, an inner success:false whose
@@ -11098,6 +11156,66 @@ test("the day's two spellings read alike whatever HTTP status carries them", asy
   assert.equal((source.match(/系统开小差/g) ?? []).length, 1, "the failure words are spelled in more than one place")
   const plugin = readFileSync(new URL("../index.mjs", import.meta.url), "utf8")
   assert.equal(plugin.includes("系统开小差"), false, "index.mjs keeps its own copy of the failure words")
+})
+
+test("a refusal sentence in error or detail vetoes both spellings of the day's statement", async () => {
+  // The day's statement is spelled two ways and each road vetoed only the
+  // chosen sentence: saidBy reads the first non-blank field, so a top-level
+  // message shadowed an error.message of 失败 and the wording road settled the
+  // day as `done`, while the word-code spelling of the same body read the
+  // error sentence and answered `failed` (2026-12-19 review). The shared walk
+  // reads every field of every wrapper node, so the two spellings agree. The
+  // same rule covers a numeric refusal under error/detail that used to be
+  // invisible here while the send refused it.
+  const p = await CodarPlugin()
+  const read = (body, status) =>
+    withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 1, agent_token: 0 } },
+        "/v1/daily-sign": { body, status },
+      },
+      async () => p.auth.checkin(auth),
+    )
+  const cases = [
+    ["the wording beside an error refusal", { code: 200, message: "24小时内仅可领取一次", error: { code: 500, message: "失败" } }],
+    ["the word code beside an error refusal", { code: 200, error: { code: 500, message: "失败" }, data: { code: "already_claimed", retry_after: 3600 } }],
+    ["the wording beside a detail refusal", { code: 200, message: "24小时内仅可领取一次", detail: { code: 429, message: "太频繁" } }],
+    ["the word code beside a detail refusal", { code: 200, detail: { code: 429, message: "太频繁" }, data: { code: "already_claimed", retry_after: 3600 } }],
+    ["a success word beside a numeric error refusal", { code: 200, message: "签到成功", error: { code: 500 } }],
+    ["a numeric error refusal alone", { code: 200, error: { code: 500 } }],
+  ]
+  for (const [label, body] of cases) {
+    for (const status of [200, 400, 409, 500]) {
+      const got = await read(body, status)
+      assert.equal(got.outcome, "failed", `${label} is a failure over HTTP ${status}, not ${got.outcome}: ${JSON.stringify(body)}`)
+    }
+  }
+})
+
+test("a code-less success sentence does not settle the day over an HTTP error", async () => {
+  // {message:"签到成功，24小时内仅可领取一次"} is this attempt's claim with
+  // the rule appended: the success word comes first, so the wording road must
+  // not settle the day as `done` (the 2xx branch's wordsSaid requires the day's
+  // own sentence to come first). With no code to carry the claim beside an
+  // HTTP error, the pinned rule reads it as failed there and it claims only
+  // over HTTP 200 — the same status reading as a bare success word
+  // ({message:"签到成功"} is pinned alike at 400/429/500/503 and at 200).
+  const p = await CodarPlugin()
+  const read = (message, status) =>
+    withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 1, agent_token: 0 } },
+        "/v1/daily-sign": { body: { message }, status },
+      },
+      async () => p.auth.checkin(auth),
+    )
+  const over = await read("签到成功，24小时内仅可领取一次", 200)
+  assert.equal(over.outcome, "claimed", "a code-less success sentence claims over HTTP 200")
+  for (const status of [400, 409, 500]) {
+    const got = await read("签到成功，24小时内仅可领取一次", status)
+    assert.equal(got.outcome, "failed", `the same sentence settles no day over HTTP ${status}, not ${got.outcome}`)
+    assert.equal(got.until, undefined, `and states no wait over HTTP ${status}`)
+  }
 })
 
 test("an ordinary long account name and an ordinary long model id are not credentials", async () => {
