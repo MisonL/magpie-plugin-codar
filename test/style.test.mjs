@@ -121,28 +121,38 @@ test("a test that lets a child run long allows itself more time", READING, () =>
     // name another constant: the first cut captured only the leading number,
     // so `const KID_MS = 60 * 1000` read as 60 and a 30 s test that spawned a
     // 60 s child passed the rule that exists to fail it (2026-12-19 review).
-    const EXPR = /^[\d_]+(?:\s*[-+*/]\s*[\d_]+)*$/
+    // A budget is a number, a name, or an expression over either: the first
+    // cut accepted only digits and operators, so a legitimate
+    // `const OWN_MS = KID_MS + 20_000` was filtered out and a test using it
+    // was reported as stating an unreadable budget (2026-12-19 review).
     const NAME = /^[A-Za-z_$][\w$]*$/
+    const TOKEN = /^[\d_]+$/
     const consts = new Map(
-      [...source.matchAll(/(?:^|\s)const ([A-Za-z_$][\w$]*) = ([^;\n]+)/g)].map((m) => [m[1], m[2].trim()]).filter(([, expr]) => EXPR.test(expr) || NAME.test(expr)),
+      [...source.matchAll(/(?:^|\s)const ([A-Za-z_$][\w$]*) = ([^;\n]+)/g)].map((m) => [m[1], m[2].trim()]),
     )
     const valueOf = (raw, seen = new Set()) => {
       const text = String(raw ?? "").trim()
-      if (EXPR.test(text)) {
-        const parts = text.split(/\s*([-+*/])\s*/)
-        let out = num(parts[0])
-        for (let i = 1; i < parts.length - 1; i += 2) {
-          const right = num(parts[i + 1])
-          if (Number.isNaN(out) || Number.isNaN(right)) return undefined
-          out = parts[i] === "*" ? out * right : parts[i] === "/" ? out / right : parts[i] === "-" ? out - right : out + right
+      const parts = text.split(/\s*([-+*/])\s*/)
+      if (parts.length % 2 === 0) return undefined
+      const value = (part) => {
+        const t = part.trim()
+        if (TOKEN.test(t)) return num(t)
+        if (NAME.test(t) && !seen.has(t) && consts.has(t)) {
+          seen.add(t)
+          const got = valueOf(consts.get(t), seen)
+          seen.delete(t)
+          return got
         }
-        return out
+        return undefined
       }
-      if (NAME.test(text) && !seen.has(text) && consts.has(text)) {
-        seen.add(text)
-        return valueOf(consts.get(text), seen)
+      let out = value(parts[0])
+      if (out === undefined) return undefined
+      for (let i = 1; i < parts.length - 1; i += 2) {
+        const right = value(parts[i + 1])
+        if (right === undefined) return undefined
+        out = parts[i] === "*" ? out * right : parts[i] === "/" ? out / right : parts[i] === "-" ? out - right : out + right
       }
-      return undefined
+      return out
     }
     const lines = source.split("\n")
     const starts = []
@@ -475,28 +485,40 @@ test("every script is wired into something that runs it", READING, (t) => {
   assert.deepEqual(unwired, [], `these scripts are referenced nowhere: ${unwired.join(", ")}`)
 })
 
-// parseSteps splits a job block into its steps: each line `      - ` opens
+// parseSteps splits a job block into its steps: a dash at six spaces opens
 // one, and the lines under it belong to it. Comments are dropped — a
 // commented-out call is not a call — and a step "runs" when it has a `run:`
 // key, inline (`- run: cmd`) or as a block (`- name: …` + `run: |`). The
 // budget test, the suite-step rules and the script-wiring test all ask the
-// same question of the same shape, so they read it through here: two of them
-// used to match only `- run:` on the step's own line, which let a named step
-// with a block body escape every rule at once (2026-12-19 review, measured by
-// rewriting the `test` job's step to `- name: …` + `run: |` with its
-// CODAR_OFFLINE deleted and fetch-depth: 1: 16/16 still passed).
+// same question of the same shape, so they read it through here.
+//
+// YAML lets that dash carry the key (`- run: cmd`), carry nothing (`-` alone,
+// with the keys indented under it), or be followed by more than one space.
+// The first cut matched only `- ` with exactly one space, so `-  run: node
+// --test` opened no step at all and every rule that reads a step (its budget,
+// its offline flag, the script it runs) was skipped for it; a named step with
+// a block body escaped the same way, because only `- run:` on the step's own
+// line counted (2026-12-19 review, measured by rewriting the `test` job's
+// step to `- name: …` + `run: |` with its CODAR_OFFLINE deleted and
+// fetch-depth: 1: 16/16 still passed).
+const STEP_START = /^ {6}-(?:\s|$)/
+const STEP_RUN = /^ {6}-\s+run:|^ {8}run:/
 const parseSteps = (block) => {
   const lines = block.split("\n")
   const starts = []
-  lines.forEach((l, i) => { if (/^ {6}- /.test(l)) starts.push(i) })
+  lines.forEach((l, i) => { if (STEP_START.test(l)) starts.push(i) })
   return starts.map((from, k) => {
     const to = k + 1 < starts.length ? starts[k + 1] : lines.length
     const raw = lines.slice(from, to).filter((l) => !/^\s*#/.test(l))
+    // The title is the step's own name, or its inline command. A step that
+    // opens with a bare dash names itself on the next line.
+    const key = raw.map((l) => /^ {6}-\s*(?:run|name):\s*(.*)$/.exec(l) ?? /^ {8}(?:run|name):\s*(.*)$/.exec(l)).find(Boolean)
+    const title = (key?.[1] ?? raw[0]?.replace(/^ {6}-\s*/, "") ?? "?").trim() || "?"
     return {
-      title: (raw[0].replace(/^ {6}- (?:run|name): /, "").replace(/^ {6}- /, "") || "?").trim(),
+      title,
       lines: raw,
       text: raw.join("\n"),
-      runs: raw.some((l) => /^ {6}- run:|^ {8}run:/.test(l)),
+      runs: raw.some((l) => STEP_RUN.test(l)),
     }
   })
 }
@@ -508,9 +530,9 @@ const parseSteps = (block) => {
 // `run scripts/orphan-probe.mjs someday` whose run body was `echo hi` passed
 // the wiring guard).
 const runBody = (step) => {
-  const at = step.lines.findIndex((l) => /^ {6}- run:|^ {8}run:/.test(l))
+  const at = step.lines.findIndex((l) => STEP_RUN.test(l))
   if (at < 0) return ""
-  const head = /^ {6}- run:(.*)$/.exec(step.lines[at]) ?? /^ {8}run:(.*)$/.exec(step.lines[at])
+  const head = /^ {6}-\s+run:(.*)$/.exec(step.lines[at]) ?? /^ {8}run:(.*)$/.exec(step.lines[at])
   const said = (head?.[1] ?? "").trim()
   if (!/^[|>][-+]?\s*$/.test(said)) return said
   const body = []
@@ -591,7 +613,16 @@ test("every CI job has a budget, and the step's is the one that speaks", async (
       // would change nothing (the wording in CONTRIBUTING says which is which).
       const checkoutSuite = jobSteps.filter((step) => step.runs && /(?:^|\s)(?:node --test|bun test)(?:\s|$)/.test(runBody(step)))
       if (checkoutSuite.length) {
-        assert.ok(/fetch-depth:\s*0/.test(block), `${name} runs the suite but its checkout does not fetch tags, so the CHANGELOG check skips there`)
+        // The setting on the checkout step itself, not anywhere in the job:
+        // the guard used to search the whole block for the spelling, so a
+        // commented-out `# fetch-depth: 0` beside a depth-1 checkout satisfied
+        // it and the CHANGELOG's tag check skipped in CI (2026-12-19 review).
+        // parseSteps drops comment lines, so what is left is what runs.
+        const checkouts = jobSteps.filter((step) => step.lines.some((l) => /uses:\s*actions\/checkout@/.test(l)))
+        assert.ok(checkouts.length, `${name} runs the suite but has no checkout step to ask for the tags`)
+        for (const checkout of checkouts) {
+          assert.ok(checkout.lines.some((l) => /^\s*fetch-depth:\s*["']?0["']?\s*(#.*)?$/.test(l)), `${name} runs the suite but its checkout does not fetch tags, so the CHANGELOG check skips there`)
+        }
       }
       for (const step of jobSteps) {
         if (!step.runs) continue
@@ -722,7 +753,18 @@ test("a link from one document to another lands on a real heading", READING, (t)
     if (!existsSync(join(root, rel))) continue
     const counts = new Map()
     const set = new Set()
+    // A `## Heading` inside a fenced block is code, not a heading: counted as
+    // one it invented an anchor GitHub never makes, and a link to that
+    // invented `#collision-1` passed (2026-12-19 review).
+    let fence = null
     for (const line of read(rel).split("\n")) {
+      const mark = /^\s*(```|~~~)/.exec(line)
+      if (mark) {
+        if (!fence) fence = mark[1]
+        else if (fence === mark[1]) fence = null
+        continue
+      }
+      if (fence) continue
       const head = /^#{1,6} (.*)$/.exec(line)
       if (!head) continue
       const base = anchor(head[1])
@@ -734,7 +776,10 @@ test("a link from one document to another lands on a real heading", READING, (t)
   }
   let checked = 0
   for (const rel of Object.keys(targets)) {
-    for (const m of read(rel).matchAll(/\[([^\]]*)\]\(([^)\s]+)\)/g)) {
+    // An optional title after the url is part of the link: the first pattern
+    // stopped at the space before it, so `[p](docs/probe.md#nope "title")`
+    // never matched and the broken anchor went unexamined (2026-12-19 review).
+    for (const m of read(rel).matchAll(/\[([^\]]*)\]\(([^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g)) {
       const href = m[2]
       const hashAt = href.indexOf("#")
       if (hashAt < 0) continue
@@ -749,8 +794,15 @@ test("a link from one document to another lands on a real heading", READING, (t)
         if (!own) continue
         file = own[1]
       }
-      const target = targets[(file || rel).replace(/^\.\//, "")]
-      if (!target) continue
+      const where = (file || rel).replace(/^\.\//, "")
+      const target = targets[where]
+      if (!target) {
+        // A link into a markdown document this tree does not carry is a dead
+        // link, not an untested one: it used to be skipped in silence, so
+        // `[gone](docs/missing.md#no-such-heading)` passed (2026-12-19 review).
+        assert.ok(!/\.md$/i.test(where), `${rel} links to ${where}, a markdown file this tree does not carry`)
+        continue
+      }
       checked++
       const hash = href.slice(hashAt + 1)
       assert.ok(target.has(hash), `${rel} links to ${file ? `${file}#` : ""}${hash}, which is not a heading there`)

@@ -71,8 +71,9 @@ export const shellSafe = (args, throughShell) => {
 
 // run is execFileSync with one failure message shape, and a plain sentence
 // when the program itself is missing rather than failing.
-export const run = (cmd, args, { throughShell = shell, ...opts } = {}) => {
+export const run = (cmd, args, { throughShell = shell, env = cleanEnv(), ...opts } = {}) => {
   shellSafe(args, throughShell)
+  opts = { ...opts, env }
   try {
     // Through a shell the call is one command string: an argument array beside
     // `shell: true` is deprecated in Node 24 (DEP0190) and reads as "join it
@@ -224,13 +225,13 @@ export const consumerInstall = async ({ dir, manager, main, platform, probe = {}
   // mangled by cmd.exe quoting.
   const unpacked = join(dir, "package")
   const mainUnpacked = join(dir, "main-unpacked")
-  execFileSync("tar", ["-xzf", main, "-C", dir])
+  execFileSync("tar", ["-xzf", main, "-C", dir], { env: cleanEnv() })
   renameSync(unpacked, mainUnpacked)
   const manifest = JSON.parse(readFileSync(join(mainUnpacked, "package.json"), "utf8"))
   // The platform package each tarball holds, by the name in its own manifest.
   const published = {}
   for (const tgz of platform) {
-    const p = JSON.parse(execFileSync("tar", ["-xzOf", tgz, "package/package.json"], { encoding: "utf8" }))
+    const p = JSON.parse(execFileSync("tar", ["-xzOf", tgz, "package/package.json"], { encoding: "utf8", env: cleanEnv() }))
     published[p.name] = { manifest: p, tgz }
   }
   // Every platform package the main package names, as the release will have

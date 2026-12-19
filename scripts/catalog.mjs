@@ -11,8 +11,9 @@
 //
 // The endpoint is GET /v1/codar/models on the public API host: it answers 200
 // without a token (measured 2026-12-07), so this runs on a fresh clone and in
-// CI. The config's token is an optional upgrade, used only when the anonymous
-// read is refused.
+// CI. When the config carries a usable token it is sent, as the plugin sends
+// it; a missing, expired or unusable one falls back to the anonymous read.
+// There is no anonymous-then-token retry.
 //
 // Exit codes, so a caller can tell the two failures apart:
 //   0  wrote the list, or the file already is what the vendor says
