@@ -1320,6 +1320,13 @@ test("a code the vendor refused in the body is not a code it sent", async () => 
   for (const body of [
     { code: 200, success: false, message: "发送过于频繁，请稍后再试" },
     { code: 200, data: { code: 400, message: "手机号格式不正确" } },
+    // Refusals wrapped in the other fields the vendor's clients use: read
+    // only the two code fields, each of these answered {"ok":true} and the
+    // page painted 验证码已发送 over a code that never went (2026-12-19 review).
+    { code: 200, detail: { code: 429, message: "发送太频繁" } },
+    { code: 200, data: { error: { code: 400, message: "参数错误" } } },
+    { code: 200, data: {}, error: { code: "rate_limited", message: "限流" } },
+    { code: 200, error: { code: 400, message: "发送失败" } },
   ]) {
     const p = await CodarPlugin()
     const sms = p.auth.methods.find((x) => x.label === "科搭OAuth登录")
@@ -1344,7 +1351,7 @@ test("a code the vendor refused in the body is not a code it sent", async () => 
       })
       assert.equal(sent.status, 429, `a refused send answered ${sent.status}: ${JSON.stringify(body)}`)
       const shown = await sent.json()
-      assert.match(String(shown.error ?? ""), /请稍后再试|格式不正确/, "the vendor's own sentence reaches the page")
+      assert.match(String(shown.error ?? ""), /请稍后再试|格式不正确|发送太频繁|参数错误|限流|发送失败/, "the vendor's own sentence reaches the page")
       assert.equal(String(shown.error ?? "").includes("13800138000"), false, "the number the person typed is not echoed back")
     } finally {
       globalThis.fetch = real
@@ -2815,6 +2822,35 @@ test("usage reports both balances and the claim window", async () => {
   assert.equal(win.used, undefined, "a check-in is not a share of an allowance: no used, so the host shows it as its text")
   assert.equal(win.aside, true, "and it is set aside, which is what makes the host read it as text")
   assert.ok(win.resetsAt > Date.now())
+})
+
+test("a status answer the vendor refused draws no claim window", async () => {
+  // Three shapes the same card read three ways (2026-12-19 review):
+  //  - a stated 0 is this vendor's refusal — the balance readers and the
+  //    catalog refuse it — and the row said 「今天已领」;
+  //  - `token_invalid` beside the day's own word named a dead sign-in, and
+  //    the row said 「今天已领」 (the expiry word list the other readers use
+  //    left `token_invalid` out);
+  //  - the same words under `detail` are read at all.
+  const p = await CodarPlugin()
+  const row = async (statusBody) => {
+    const u = await withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 500, agent_token: 0 } },
+        "/v1/daily-sign/status": { body: statusBody },
+        "/api/codar/activities/mine": { body: { code: 200, data: [] } },
+      },
+      async () => p.auth.usage(auth),
+    )
+    return u.windows.find((w) => w.name === "每日签到")
+  }
+  assert.equal((await row({ code: 0, data: { isSigned: true, retry_after: 3600 } })), undefined, "a stated 0 refuses the status answer")
+  assert.equal((await row({ code: 200, data: { code: "already_claimed", detail: { code: "token_invalid" }, isSigned: false } })), undefined, "a dead sign-in draws no day")
+  assert.equal((await row({ code: 200, data: { code: "already_claimed", error: { code: "token_expired" }, isSigned: false } })), undefined, "and so does an expired one")
+  // a healthy answer still draws the row
+  const ok = await row({ code: 200, data: { isSigned: true, retry_after: 3600 } })
+  assert.ok(ok, "the healthy status answer still draws the row")
+  assert.match(ok.display, /^今天已领/)
 })
 
 test("a balance that cannot be read fails the read, it does not become 0", async () => {
@@ -10681,6 +10717,15 @@ test("the same refusal is read the same way whatever HTTP status carries it", as
     assert.equal(pair.outcome, "done", `the vendor's statement about the day wins over the flag (HTTP ${status})`)
     assert.ok(pair.until > Date.now() + 3000000, "with the wait it stated")
   }
+  // The day's own word code under data: the 2xx branch walked the wrappers
+  // for it, the error branch read only wording, so the same body answered
+  // `done` over 200 and `failed` with no `until` over 400/409/500 — magpie
+  // then re-asked every half hour on a settled day (2026-12-19 review).
+  for (const status of [200, 400, 409, 500]) {
+    const wordCode = await read({ code: 200, data: { code: "already_claimed", retry_after: 82800 } }, status)
+    assert.equal(wordCode.outcome, "done", `already_claimed under data settles the day (HTTP ${status})`)
+    assert.ok(wordCode.until > Date.now() + 80000000, `with the wait it stated (HTTP ${status})`)
+  }
 })
 
 test("an ordinary long account name and an ordinary long model id are not credentials", async () => {
@@ -11666,6 +11711,12 @@ test("a campaign whose business code says 0 is a refusal to the claim reader too
   // endpoint carries its own rule, the way the vendor's client does.
   assert.equal(freeModelOf({ code: 200, data: { code: 0, status: "available", activity_id: "a" } }), null, "a stated 0 is a refusal")
   assert.equal(freeModelOf({ code: 200, data: { code: 200, status: "available", activity_id: "a" } }).available, true, "and a healthy answer still reads")
+  // The whole chain, not only the deepest node: the rule was applied to the
+  // node the fields sit in, so an outer 0 vanished and the body was served as
+  // a campaign — the same 0 the balance readers and the catalog refuse
+  // (2026-12-19 review).
+  assert.equal(freeModelOf({ code: 0, data: { status: "available", activity_id: "a1" } }), null, "an outer 0 refuses too")
+  assert.equal(freeModelOf({ code: 0, data: { code: 200, status: "available", activity_id: "a1" } }), null, "and one wrapped twice")
 })
 
 test("a refusal whose body cannot be read still answers with the vendor's status", async () => {
@@ -11723,6 +11774,32 @@ test("the catalog cache evicts the least recently used credential, not the oldes
       assert.equal(keys().length, 16, "still bounded")
       assert.ok(!keys().some((k) => k.includes("user_1\u0000")), "user_1 was evicted, not the just-touched user_0")
       assert.ok(keys().some((k) => k.includes("user_0\u0000")), "user_0 was still held")
+    },
+  )
+})
+
+test("an opaque token's catalog takes no held slot, and is asked for each time", async () => {
+  // The read was gated on a username and the write was not: an opaque token
+  // was never read back, so every render asked the vendor again, while each
+  // read pushed another entry into the LRU and evicted a real account's held
+  // catalog (2026-12-19 review).
+  const p = await CodarPlugin()
+  testables.resetCatalogCache?.()
+  const given = { id: "codar", models: {} }
+  const opaque = "opaque_credential_shape_0123456789abcdef"
+  let asked = 0
+  await withFetch(
+    {
+      "/v1/codar/models": () => {
+        asked += 1
+        return new Response(JSON.stringify({ catalog: { data: [{ id: "new-model", display_name: "New", protocol: { type: "openai_chat_completions" } }] } }), { status: 200, headers: { "Content-Type": "application/json" } })
+      },
+    },
+    async () => {
+      await p.provider.models(given, { auth: { type: "api", key: opaque } })
+      await p.provider.models(given, { auth: { type: "api", key: opaque } })
+      assert.equal(asked, 2, "an opaque token has no name to key a cache on, so it asks each time")
+      assert.equal(testables.catalogCacheKeys.length, 0, "and takes no slot from the LRU")
     },
   )
 })

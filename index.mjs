@@ -76,6 +76,7 @@ import {
   expiresAt,
   gateWithin,
   hidesSecret,
+  expiredWord,
   restrictedWord,
   headerWaitOf,
   humanSecs,
@@ -491,6 +492,13 @@ export async function CodarPlugin(input) {
               const said = unwrapped(body)
               const node = said && typeof said === "object" ? said : body
               if (saidNo(node?.success) || saidNo(body?.success)) return false
+              // The shared refusal walk, not only the two code fields: a 200
+              // whose refusal sits in detail.code / error.code, or a word code
+              // under error, answered {"ok":true} here, so the page painted
+              // 验证码已发送 and started its 60 s countdown over a code that
+              // never went (2026-12-19 review, reproduced on the /send route).
+              // refusalWithin keeps a stated 0 as this endpoint's success word.
+              if (refusalWithin(body)) return false
               // codeOf answers NaN for a field that is not there, and NaN ?? x
               // is NaN: a success wrapper with no inner code (`{code:200,
               // data:{}}`) was read as a refusal and the page released its
@@ -1122,7 +1130,7 @@ export async function CodarPlugin(input) {
         const deepSecs = (inner, fallbackSecs) => checkinWaitSecs(inner?.retry_after) || checkinWaitSecs(unwrapped(inner)?.retry_after) || fallbackSecs
         const deepAnswer = (inner, fallback) => {
           const innerCode = codeOf(inner?.code)
-          if (innerCode === 401 || innerCode === 403 || /^(?:invalid_token|token_expired|token_invalid|unauthorized)$/i.test(errorCodeOf(inner) ?? "")) return { outcome: "failed", message: "登录已过期，请重新登录" }
+          if (innerCode === 401 || innerCode === 403 || expiredWord(errorCodeOf(inner) ?? "")) return { outcome: "failed", message: "登录已过期，请重新登录" }
           if (restrictedWord(errorCodeOf(inner))) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
           if (clientGated(errorCodeOf(inner), inner?.message)) return { outcome: "failed", message: CLIENT_GATED }
           // the refusal's own words, not the outer layer's success sentence —
@@ -1240,7 +1248,6 @@ export async function CodarPlugin(input) {
         // word is untouched, plain `{code:200, data:{code:"already_claimed"}}`
         // included.
         const expiryInChain = (root) => {
-          const expiryWord = /^(?:invalid_token|token_expired|token_invalid|unauthorized)$/i
           for (let node = root, i = 0; i < 9 && node && typeof node === "object" && !Array.isArray(node); i++, node = node.data) {
             // every field the refusal walk reads, per node — a body whose
             // `code` is a word ("already_claimed") can still carry the death
@@ -1249,7 +1256,7 @@ export async function CodarPlugin(input) {
               const num = codeOf(c)
               if (num === 401 || num === 403) return true
               const word = typeof c === "string" ? c.trim() : ""
-              if (word && !Number.isFinite(Number(word)) && expiryWord.test(word)) return true
+              if (word && !Number.isFinite(Number(word)) && expiredWord(word)) return true
             }
           }
           return false
@@ -1369,7 +1376,21 @@ export async function CodarPlugin(input) {
             // happens to contain it, or a server that repeated the word while
             // failing, would otherwise settle the day and stop magpie asking.
             const claimFirst = successSaid && !alreadyFirst(words) && (bc === 200 || bc === 400)
-            if (bc === 401 || bc === 403 || /^(?:invalid_token|token_expired|token_invalid|unauthorized)$/i.test(wordCode)) return { outcome: "failed", message: "登录已过期，请重新登录" }
+            // The day's own word code, as deep as the 2xx branch reads it:
+            // {code:200, data:{code:"already_claimed", retry_after}} settled
+            // the day over HTTP 200 and answered "HTTP 400" over 400/409/500,
+            // because only the wording was read here. magpie then re-asked
+            // every half hour on a day that was already claimed (2026-12-19
+            // review, reproduced across the four statuses).
+            const alreadyWordNode = (() => {
+              let node = body
+              for (let i = 0; i < 9 && node && typeof node === "object" && !Array.isArray(node); i++) {
+                if (errorCodeOf(node) === "already_claimed") return node
+                node = node.data
+              }
+              return null
+            })()
+            if (bc === 401 || bc === 403 || expiredWord(wordCode)) return { outcome: "failed", message: "登录已过期，请重新登录" }
             if (restrictedWord(wordCode)) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
             if (wordCode === "client_not_supported") return { outcome: "failed", message: CLIENT_GATED }
             // The 400-beside-a-wait pair: the vendor's "already claimed" in its
@@ -1385,6 +1406,10 @@ export async function CodarPlugin(input) {
             const pair = bc === 400 && secs && !failedWords(words) && !claimFirst && !claimDenied(words) && !deniedFlat
             if (claimFirst && !claimDenied(words) && !deniedFlat) return withFreeModels({ outcome: "claimed", ...(secs ? { until: safeTime(Date.now() + secs * 1000) } : {}), message: scrub(words, token) || "签到成功" })
             if (pair) return alreadyAnswer(secs)
+            // Same gate as the wording above: a code that can carry the day's
+            // statement, no explicit refusal in the chain, and no success word
+            // claiming this attempt first.
+            if (alreadyWordNode && !claimFirst && !deniedFlat && (bc === 200 || bc === 400 || Number.isNaN(bc))) return alreadyAnswer(secs)
             if (deniedSaid) return { outcome: "failed", message: (secs ? waitIn(scrub(whyOf(e), token), secs) : scrub(whyOf(e), token)) || "签到失败" }
             // The words that name the day ("24小时内仅可领取一次") are the day's
             // statement on the codes that can carry it: 200 (it already went
@@ -1564,7 +1589,7 @@ export async function CodarPlugin(input) {
         // as "no code" it let the answer's success word settle the day.
         const wordCode = errorCodeOf(r)
         if (wordCode && wordCode !== "already_claimed") {
-          if (/^(?:invalid_token|token_expired|token_invalid|unauthorized)$/i.test(wordCode) || code === 401 || code === 403) return { outcome: "failed", message: "登录已过期，请重新登录" }
+          if (expiredWord(wordCode) || code === 401 || code === 403) return { outcome: "failed", message: "登录已过期，请重新登录" }
           if (restrictedWord(wordCode)) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
           if (wordCode === "client_not_supported") return { outcome: "failed", message: CLIENT_GATED }
           return { outcome: "failed", message: saneCard(waitSaid) || "签到失败" }
@@ -1829,7 +1854,28 @@ export async function CodarPlugin(input) {
         // refusalWithin, not a local walk: errorCodeOf reads `data.code`, so
         // the day's own `already_claimed` word under data read as a refusal
         // here and the check-in row vanished.
-        const statusRefused = Boolean(status) && Boolean(refusalWithin(status))
+        // Every code the chain states, read the way the other readers read
+        // it: a number other than 200 is refusal (the vendor's ft gate runs
+        // before it reads the state, a stated 0 included), and a word naming
+        // the sign-in's death or a restricted account is no state to draw a
+        // day from. refusalWithin skips a stated 0, so the numeric gate is
+        // asked here as the balance readers ask it; without it a
+        // `{code:0,data:{isSigned:true}}` drew 「今天已领」 from an answer the
+        // same body's points read refuses, and `token_invalid` beside a claim
+        // word drew it over a dead sign-in (2026-12-19 review).
+        const saidCodes = []
+        let numericRefused = false
+        for (let node = status, i = 0; i < 9 && node && typeof node === "object" && !Array.isArray(node); i++, node = node.data) {
+          for (const c of [node.code, node.error?.code, node.detail?.code]) {
+            if (typeof c === "string" && c.trim()) saidCodes.push(c.trim())
+            if (c !== undefined && c !== null && !(typeof c === "string" && c.trim() === "")) {
+              const n = codeOf(c)
+              if (Number.isFinite(n) && n !== 200) numericRefused = true
+            }
+          }
+        }
+        const refusedWord = saidCodes.some((c) => expiredWord(c) || restrictedWord(c))
+        const statusRefused = Boolean(status) && (Boolean(refusalWithin(status)) || numericRefused || refusedWord)
         // The state may sit one or more `data` wrappers down; the deepest
         // object that still is one is the state's own body (a boolean data
         // is the state itself and is not descended into).
@@ -1848,12 +1894,7 @@ export async function CodarPlugin(input) {
         // word, and an expiry or a restriction beside it is not a claim at all
         // (2026-11-27 review: `{code:"already_claimed", error:{code:
         // "account_restricted"}}` was drawn as 「今天已领」).
-        const saidCodes = []
-        for (let node = status, i = 0; i < 9 && node && typeof node === "object" && !Array.isArray(node); i++, node = node.data) {
-          for (const c of [node.code, node.error?.code, node.detail?.code]) if (typeof c === "string" && c.trim()) saidCodes.push(c.trim())
-        }
         const claimWord = saidCodes.some((c) => /^already[\s_-]*claimed$/i.test(c))
-        const refusedWord = saidCodes.some((c) => /account_restricted|token_expired|invalid_token|unauthorized/i.test(c))
         const signed = signStateOf(data) === false && claimWord && !refusedWord ? true : signStateOf(data)
         if (signed !== null) {
           // Seconds must first be statable, and within what check-in can
@@ -2115,7 +2156,8 @@ export async function CodarPlugin(input) {
           // by the vendor, and a five-minute hold keyed on the name alone
           // skipped that check entirely (2026-11-27 review). pasted tokens and
           // short keys are already cut from what reaches this point.
-          const held = usernameOf(token) ? catalogCache.get(who) : null
+          const named = usernameOf(token)
+          const held = named ? catalogCache.get(who) : null
           if (held && Date.now() - held.at < CATALOG_TTL_MS) {
             // a held read is still a use: move it to the end, the same way
             // delete-before-set does on a refresh. Without this, LRU is only
@@ -2132,7 +2174,11 @@ export async function CodarPlugin(input) {
             // echoes the token is dropped there (an id that has to be renamed
             // is not an id a request can ask for), and a name is cut and kept.
             list = catalogOf(body, token)
-            if (list && who) {
+            // Written under the same rule the read uses: an opaque token has
+            // no name to key on, so its catalog was never read back and every
+            // render asked the vendor again — while the entry still took an
+            // LRU slot (2026-12-19 review).
+            if (list && named) {
               if (catalogCache.size >= MAX_HELD_CATALOGS && !catalogCache.has(who)) {
                 const oldest = catalogCache.keys().next().value
                 if (oldest !== undefined) catalogCache.delete(oldest)

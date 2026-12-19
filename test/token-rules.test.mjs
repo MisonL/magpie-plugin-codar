@@ -11,8 +11,10 @@ import { testables } from "../lib/internal.mjs"
 const {
   codeOf,
   errorCodeOf,
+  expiresAt,
   login,
   refreshToken,
+  retryAfterOf,
   wechatStatusOf,
 } = testables
 
@@ -277,4 +279,29 @@ test("the password entry never hands the host a token the card cannot name", asy
     assert.match(out.error, /重新登录/, "the error says what to do")
     assert.ok(!JSON.stringify(out).includes(SUB_ONLY), "and does not keep the token in the answer")
   })
+})
+
+// A token's exp is a time the host will turn into an ISO string and Go will
+// parse back with four year digits. An exp past the calendar (or multiplying
+// past MAX_TIME_MS) was passed through: the sign-in result serialised to
+// `expires: null`, and `new Date(expires).toISOString()` threw RangeError
+// (2026-12-19 review).
+test("a token exp the calendar cannot write is read as no expiry, not Infinity", () => {
+  assert.equal(expiresAt(mkToken({ username: "alice", exp: 1e308 })), 0)
+  assert.equal(expiresAt(mkToken({ username: "alice", exp: 253402300800 })), 0)
+  assert.ok(expiresAt(NAMED) > Date.now(), "an ordinary exp is still the time it says")
+  // and the sign-in result carries a number the host can write
+  assert.equal(Number.isFinite(expiresAt(mkToken({ username: "alice", exp: 1e308 }))), true)
+})
+
+// A fractional Retry-After is not a number of seconds under RFC 9110
+// (delay-seconds is 1*DIGIT) and the parse that once accepted it read
+// "3600.5" as the year 3600; the suite pins the refusal in plugin.test.mjs.
+// Here only the boundary: a stated integer still reads, and non-numbers do not.
+test("Retry-After reads a whole number of seconds and nothing else", () => {
+  assert.equal(retryAfterOf("0.5"), 0)
+  assert.equal(retryAfterOf("3600"), 3600)
+  assert.equal(retryAfterOf("3600.5"), 0, "RFC 9110 delay-seconds is an integer, and the old Date.parse read it as a year")
+  assert.equal(retryAfterOf("0"), 0, "zero is still nothing to wait")
+  assert.equal(retryAfterOf("not a date"), 0)
 })
