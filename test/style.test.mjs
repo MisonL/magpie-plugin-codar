@@ -819,10 +819,11 @@ test("the catalog drift gate runs on a weekly schedule", { timeout: 30000 }, asy
   // pending measurement in AGENTS.md is about whether the trigger fires at
   // all; this test holds the file's own shape, which no run can prove.
   //
-  // A trigger is not a comment and not prose: the first version of this test
-  // read any `- cron: "..."` line and never asked for a schedule at all, so a
-  // workflow whose schedule had been deleted (the cron left in a comment)
-  // passed it (2026-12-20 review).
+  // The trigger is the `on:` mapping and nothing else. The file cannot be
+  // grepped for the words "schedule" and "cron": a job's env may carry them,
+  // and a workflow with no schedule trigger at all would pass such a gate
+  // (2026-12-20 review). The mapping may be a block or a flow style, and the
+  // key may be quoted.
   const file = join(root, ".github", "workflows", "catalog.yml")
   if (!existsSync(file)) {
     t.skip("this is the packed package, not a checkout: the workflows live in the repository")
@@ -831,29 +832,57 @@ test("the catalog drift gate runs on a weekly schedule", { timeout: 30000 }, asy
   const text = readFileSync(file, "utf8")
   // Comments are not triggers.
   const lines = text.split("\n").filter((l) => !/^\s*#/.test(l))
-  const body = lines.join("\n")
-  // The trigger, by shape and not by one spelling: `on:` may be a block or a
-  // flow mapping, and the key may be quoted (2026-12-20 review).
-  assert.match(body, /schedule\s*:/, "catalog.yml schedules nothing: the weekly drift gate never fires")
-  // Every cron the file states, not the first one: GitHub fires the workflow
+  const triggerOf = () => {
+    const at = lines.findIndex((l) => /^["']?on["']?:/.test(l))
+    if (at < 0) return ""
+    const head = lines[at]
+    const value = head.slice(head.indexOf(":") + 1).trim()
+    if (value.startsWith("{") || value.startsWith("[")) {
+      // a flow mapping, over one line or several
+      let depth = 0
+      let said = ""
+      for (let i = at; i < lines.length; i++) {
+        for (const ch of i === at ? value : lines[i]) {
+          if (ch === "{" || ch === "[") depth++
+          else if (ch === "}" || ch === "]") depth--
+          said += ch
+          if (depth <= 0) break
+        }
+        if (depth <= 0) break
+      }
+      return said
+    }
+    const block = []
+    for (const line of lines.slice(at + 1)) {
+      if (/^[A-Za-z_][A-Za-z0-9_-]*:/.test(line)) break
+      block.push(line)
+    }
+    return block.join("\n")
+  }
+  const trigger = triggerOf()
+  assert.match(trigger, /schedule\s*:/, "catalog.yml schedules nothing: the weekly drift gate never fires")
+  // Every cron the schedule states, not the first: GitHub fires the workflow
   // on every entry of the list, so a second, daily entry beside a weekly one
   // ran the check every day while the gate read only the first (2026-12-20
   // review).
   const crons = []
-  for (const line of lines) {
-    const at = line.indexOf("cron:")
-    if (at < 0) continue
-    let said = line.slice(at + 5).trim()
-    if (said.startsWith("\"") || said.startsWith("'")) {
-      const end = said.indexOf(said[0], 1)
+  const cronAt = /cron:\s*/g
+  for (let hit = cronAt.exec(trigger); hit; hit = cronAt.exec(trigger)) {
+    const rest = trigger.slice(hit.index + hit[0].length)
+    if (rest.startsWith("\"") || rest.startsWith("'")) {
+      const end = rest.indexOf(rest[0], 1)
       if (end > 0) {
-        crons.push(said.slice(1, end))
+        crons.push(rest.slice(1, end))
+        cronAt.lastIndex = hit.index + hit[0].length + end + 1
         continue
       }
     }
-    // an unquoted value runs to the end of the line (a plain YAML scalar)
-    said = said.split("#")[0].replace(/[}\]].*$/, "").trim()
-    if (said) crons.push(said)
+    // an unquoted value runs to the end of its line (a plain YAML scalar)
+    const said = rest.split("\n")[0].split("#")[0].replace(/[}\]].*$/, "").trim()
+    if (said) {
+      crons.push(said)
+      cronAt.lastIndex = hit.index + hit[0].length + said.length
+    }
   }
   assert.ok(crons.length > 0, "the schedule states no cron")
   for (const cron of crons) {
@@ -867,9 +896,10 @@ test("the catalog drift gate runs on a weekly schedule", { timeout: 30000 }, asy
     assert.match(fields[1], /^\d{1,2}$/, `cron "${cron}" fires on one hour, not a range or a step`)
     assert.equal(fields[2], "*", `cron "${cron}" fires on one day of the month, not every month`)
     assert.equal(fields[3], "*", `cron "${cron}" fires in every month`)
-    // One day of the week: 0-6 and 7 are Sunday in the crons GitHub runs, and
-    // the names are legal too. A range ("1-5", "1-7") or a list fires it five
-    // times a week or every day (2026-12-20 review).
+    // One day of the week: 0-6 are GitHub's documented days (Sunday is 0), 7
+    // is Sunday in the Vixie cron GitHub runs, and the names are legal too.
+    // A range ("1-5", "1-7") or a list fires it five times a week or every
+    // day (2026-12-20 review).
     assert.match(fields[4], /^(?:[0-7]|mon|tue|wed|thu|fri|sat|sun)$/i, `cron "${cron}" names one day of the week, not a range or a list`)
   }
   // The scheduled run has to run the check, and it may not be gated away from
@@ -883,23 +913,35 @@ test("the catalog drift gate runs on a weekly schedule", { timeout: 30000 }, asy
   const runs = []
   for (const block of blocks) {
     const jobGate = block.split("\n").filter((l) => /^ {4}if:/.test(l)).join(" ")
+    const jobNeeds = block.split("\n").some((l) => /^ {4}needs:/.test(l))
     for (const step of parseSteps(block)) {
       const said = runBody(step).split("#")[0].trim()
-      if (!/^(?:node\s+scripts\/catalog\.mjs\s+--check\b|npm run catalog:check\b)/.test(said)) continue
-      runs.push({ jobGate, stepGate: step.lines.filter((l) => /^\s*if:/.test(l)).join(" ") })
+      const isCheck = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*node\s+scripts\/catalog\.mjs\s+--check$/.test(said)
+      const isScript = /^npm\s+run\s+catalog:check$/.test(said)
+      if (!isCheck && !isScript) continue
+      runs.push({ jobGate, jobNeeds, stepGate: step.lines.filter((l) => /^\s*if:/.test(l)).join(" ") })
     }
   }
   assert.ok(runs.length > 0, "no job runs the catalog check")
-  // A gate the schedule cannot pass is a dead check: an `if:` may keep it
-  // only when it cannot exclude a schedule event.
+  // A gate the schedule cannot pass is a dead check, and a gate that can
+  // exclude a schedule event is one: only an expression a schedule event
+  // satisfies may stand, so `github.event_name == 'schedule' && false` — a
+  // positive test and-ed with anything — is refused as well (2026-12-20
+  // review).
   const keepsSchedule = (gate) => {
-    const said = gate.replace(/^\s*if:\s*/, "").trim()
+    const said = gate
+      .replace(/^\s*if:\s*/, "")
+      .trim()
+      .replace(/^\$\{\{\s*/, "")
+      .replace(/\s*\}\}\s*$/, "")
+      .trim()
     if (!said) return true
-    if (/^always\(\)$/i.test(said)) return true
-    if (!/github\.event_name/.test(said)) return false
-    return /==\s*['"]schedule['"]|contains\([^)]*schedule/.test(said)
+    if (/^(?:always|success)\(\)$/.test(said)) return true
+    if (/^!cancelled\(\)$/.test(said)) return true
+    return /^(?:github\.event_name\s*==\s*['"]schedule['"]|contains\(github\.event_name,\s*['"]schedule['"]\))$/.test(said)
   }
-  for (const { jobGate, stepGate } of runs) {
+  for (const { jobGate, jobNeeds, stepGate } of runs) {
+    assert.ok(!jobNeeds, "the job that runs the catalog check waits for another job, and GitHub skips it when that job is skipped")
     assert.ok(keepsSchedule(jobGate), `the job is gated away from the schedule: ${jobGate.trim()}`)
     assert.ok(keepsSchedule(stepGate), `the catalog check is gated away from the schedule: ${stepGate.trim()}`)
   }
