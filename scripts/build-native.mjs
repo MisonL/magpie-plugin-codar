@@ -177,9 +177,13 @@ export const sourceHash = (root = join(here, "..")) => {
       const path = join(dir, entry.name)
       if (entry.isDirectory()) walk(path)
       // every file the compiler can read, not only .go: an assembly file, a
-      // .syso, a //go:embed target all change the binary without changing a
-      // line of Go. The test file is the one thing left out — it is not
-      // compiled in — and a README beside the source is not an input either.
+      // .syso, or a //go:embed target change the binary without changing a
+      // line of Go. The test file is one thing left out — it is not compiled
+      // in — and `.md`/`.txt` are left out as documentation beside the source:
+      // this tree embeds none (no //go:embed in native/cmd), and if one ever
+      // did, a markdown README would then have to join the walk (2026-12-19
+      // review: the comment claimed every embed target while the filter
+      // dropped two extensions).
       else if (!entry.name.endsWith("_test.go") && !/\.(?:md|txt)$/i.test(entry.name)) files.push(path)
     }
   }

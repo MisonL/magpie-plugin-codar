@@ -6,8 +6,13 @@
 // when Codar adds models (or when a card shows a size the live gateway
 // contradicts), read the diff, and commit it.
 //
-//   node scripts/catalog.mjs            # regenerate from the signed-in app
+//   node scripts/catalog.mjs            # regenerate from the vendor's public endpoint
 //   node scripts/catalog.mjs --check    # say which records moved, write nothing
+//
+// The endpoint is GET /v1/codar/models on the public API host: it answers 200
+// without a token (measured 2026-12-07), so this runs on a fresh clone and in
+// CI. The config's token is an optional upgrade, used only when the anonymous
+// read is refused.
 //
 // Exit codes, so a caller can tell the two failures apart:
 //   0  wrote the list, or the file already is what the vendor says

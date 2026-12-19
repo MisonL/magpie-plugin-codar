@@ -1194,6 +1194,8 @@ test("the packed main package installs and starts exactly this machine's platfor
   })
   assert.ok(managers.length, "neither bun nor npm is on PATH; the gate needs one to test an install")
   const work = mkdtempSync(join(tmpdir(), "codar-consumer-"))
+  // declared out here so the finally can put it back
+  const savedDryRun = process.env.npm_config_dry_run
   try {
     // A stand-in build for every platform: it speaks the real ready-file
     // protocol, and the real Go build's own behaviour is tested next to it.
@@ -1233,6 +1235,12 @@ test("the packed main package installs and starts exactly this machine's platfor
 
     const mine = packageName(process.platform, process.arch === "x64" ? "amd64" : process.arch)
     const mineFile = binaryFile(process.platform, process.arch === "x64" ? "amd64" : process.arch)
+    // The caller's npm flags must not reach the install: `npm publish
+    // --dry-run` exports npm_config_dry_run, and a child npm under it answers
+    // "added 1 package" while writing no node_modules at all — the gate then
+    // read an ENOENT readdir as a broken artifact (2026-12-19 review, measured
+    // with npm 12.2.3: the install reports success and installs nothing).
+    process.env.npm_config_dry_run = "true"
     for (const manager of managers) {
       const report = await consumerInstall({ dir: join(work, `consumer-${manager}`), manager, main: mainTarball, platform: tarballs, probe: { url: "https://api.claw.speedai.com/v1/codar/models", env: { FAKE_PROXY_LOG: join(work, `starts-${manager}.log`) } } })
       assert.deepEqual(report.installed, [mine], `${manager} installed ${report.installed.join(", ") || "nothing"}, not exactly ${mine}`)
@@ -1248,6 +1256,8 @@ test("the packed main package installs and starts exactly this machine's platfor
       assert.equal(bare.unavailable, "no platform package for this machine", JSON.stringify(bare))
     }
   } finally {
+    if (savedDryRun === undefined) delete process.env.npm_config_dry_run
+    else process.env.npm_config_dry_run = savedDryRun
     rmSync(work, { recursive: true, force: true })
   }
 })

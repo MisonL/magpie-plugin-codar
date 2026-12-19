@@ -13,8 +13,10 @@
 // test sends exactly the requests it means to.
 
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { test } from "node:test"
+import { fileURLToPath } from "node:url"
 
 import { guardedFetch, hopOf } from "../lib/guarded.mjs"
 
@@ -39,6 +41,26 @@ test("a redirect off the origin is returned, not followed", async () => {
   assert.equal(res.status, 302, "the redirect is the answer, not a followed hop")
   assert.deepEqual(asked.map((a) => a.url), [`${vendor}/v1/chat/completions`], "only the request the caller made was sent, with its credential")
   assert.equal(asked[0].redirected, "manual", "the request carried the manual redirect mode")
+})
+
+test("the hop limit is the proxy's own, read from both sources", () => {
+  // The fallback exists to send what the proxy would send, so the number of
+  // hops it allows has to be the proxy's number. The two were pinned
+  // separately — this file's test says four hops, the Go source says it
+  // refuses at five requests — and nothing compared them, so one of them
+  // could move without the other (2026-12-19 review).
+  //
+  // The two are written differently on purpose: the module counts the hops
+  // it may still take (four), and the proxy counts the requests it has
+  // already made (the first one plus four hops is five, and there it stops).
+  // The relation is what is pinned, not the spelling.
+  const module_ = readFileSync(fileURLToPath(new URL("../lib/guarded.mjs", import.meta.url)), "utf8")
+  const go = readFileSync(fileURLToPath(new URL("../native/cmd/codar-proxy/main.go", import.meta.url)), "utf8")
+  const hops = Number(/const MAX_HOPS = (\d+)/.exec(module_)?.[1])
+  const requests = Number(/if len\(via\) >= (\d+)/.exec(go)?.[1])
+  assert.ok(Number.isFinite(hops) && hops > 0, `the module's hop limit was not read: ${hops}`)
+  assert.ok(Number.isFinite(requests) && requests > 0, `the proxy's request limit was not read: ${requests}`)
+  assert.equal(requests, hops + 1, `the module allows ${hops} hops, the proxy refuses at ${requests} requests: the fallback would stop somewhere the proxy does not`)
 })
 
 test("the chain stops where the proxy's own checkRedirect stops", async () => {
@@ -383,7 +405,32 @@ test("a plain-http address off this machine is refused, and loopback keeps the r
     const target = String(url).endsWith("/start") ? "http://127.0.0.1:3000/v1/models" : null
     return Promise.resolve(target === null ? new Response(null, { status: 200 }) : new Response(null, { status: 302, headers: { location: target } }))
   }
-  for (const u of ["http://localhost:9/v1", "http://[::1]:9/v1"]) await guardedFetch(u, {}, { transport: async () => new Response("ok") })
+  // A loopback address in either spelling is this machine, so the guard
+  // keeps its rule there rather than refusing it: the address is what the
+  // request is sent to, and the request carried the caller's key. The loop
+  // asserted nothing at all before (2026-12-19 review) — it ran the two
+  // spellings and threw the answers away — so a guard that refused them
+  // would have gone unnoticed; here the transport is asked, and what it was
+  // asked with is pinned.
+  const loopSeen = []
+  const loopTransport = (url, init) => {
+    loopSeen.push({ url: String(url), redirected: init?.redirect })
+    return Promise.resolve(new Response("ok"))
+  }
+  for (const u of ["http://localhost:9/v1", "http://[::1]:9/v1"]) {
+    const res = await guardedFetch(u, {}, { transport: loopTransport })
+    assert.equal(res.status, 200, `a loopback address was not answered: ${u}`)
+  }
+  assert.deepEqual(
+    loopSeen.map((a) => a.url),
+    ["http://localhost:9/v1", "http://[::1]:9/v1"],
+    "both loopback spellings were asked, in the order they were named",
+  )
+  assert.deepEqual(
+    loopSeen.map((a) => a.redirected),
+    ["manual", "manual"],
+    "the rule hands the runtime a manual-redirect request, as it does everywhere else",
+  )
   const second = await guardedFetch("http://127.0.0.1:3000/start", {}, { transport: hopTransport })
   assert.equal(second.status, 200, "a same-origin http hop is taken, as fetch takes it")
   assert.deepEqual(seen, ["http://127.0.0.1:3000/start", "http://127.0.0.1:3000/v1/models"])

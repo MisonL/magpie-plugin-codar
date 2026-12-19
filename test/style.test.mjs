@@ -117,16 +117,32 @@ test("a test that lets a child run long allows itself more time", READING, () =>
     const source = readFileSync(join(root, f), "utf8")
     // `timeout: INSTALL_MS` is a real budget: resolve the numeric constants
     // the file defines so a named limit is held to the same rule as a literal.
-    const consts = new Map([...source.matchAll(/const ([A-Za-z_$][\w$]*) = ([\d_]+)\b/g)].map((m) => [m[1], num(m[2])]))
-    // `5 * 1000` is as ordinary as `5000`; a computed literal is evaluated
-    // rather than read as its leading digit (2026-12-18 review).
-    const valueOf = (raw) => {
-      if (/^[\d_]+$/.test(raw)) return num(raw)
-      const mul = /^([\d_]+)\s*\*\s*([\d_]+)$/.exec(raw)
-      if (mul) return num(mul[1]) * num(mul[2])
-      const add = /^([\d_]+)\s*\+\s*([\d_]+)$/.exec(raw)
-      if (add) return num(add[1]) + num(add[2])
-      return consts.get(raw)
+    // An initializer is read as the expression it is, and one expression may
+    // name another constant: the first cut captured only the leading number,
+    // so `const KID_MS = 60 * 1000` read as 60 and a 30 s test that spawned a
+    // 60 s child passed the rule that exists to fail it (2026-12-19 review).
+    const EXPR = /^[\d_]+(?:\s*[-+*/]\s*[\d_]+)*$/
+    const NAME = /^[A-Za-z_$][\w$]*$/
+    const consts = new Map(
+      [...source.matchAll(/(?:^|\s)const ([A-Za-z_$][\w$]*) = ([^;\n]+)/g)].map((m) => [m[1], m[2].trim()]).filter(([, expr]) => EXPR.test(expr) || NAME.test(expr)),
+    )
+    const valueOf = (raw, seen = new Set()) => {
+      const text = String(raw ?? "").trim()
+      if (EXPR.test(text)) {
+        const parts = text.split(/\s*([-+*/])\s*/)
+        let out = num(parts[0])
+        for (let i = 1; i < parts.length - 1; i += 2) {
+          const right = num(parts[i + 1])
+          if (Number.isNaN(out) || Number.isNaN(right)) return undefined
+          out = parts[i] === "*" ? out * right : parts[i] === "/" ? out / right : parts[i] === "-" ? out - right : out + right
+        }
+        return out
+      }
+      if (NAME.test(text) && !seen.has(text) && consts.has(text)) {
+        seen.add(text)
+        return valueOf(consts.get(text), seen)
+      }
+      return undefined
     }
     const lines = source.split("\n")
     const starts = []
@@ -146,19 +162,28 @@ test("a test that lets a child run long allows itself more time", READING, () =>
       const heading = span.slice(0, arrow)
       const body = span.slice(arrow)
       if (!new RegExp("\\b(?:execFileSync|execFile|execSync|spawnSync|spawn)\\s*\\(").test(body)) continue
-      const own = /timeout:\s*([\d_]+(?:\s*[+*]\s*[\d_]+)?|[A-Za-z_$][\w$]*)/.exec(heading)
-      const kids = [...body.matchAll(/timeout:\s*([\d_]+(?:\s*[+*]\s*[\d_]+)?|[A-Za-z_$][\w$]*)/g)]
-        .map((mm) => valueOf(mm[1]))
-        .filter((n) => n !== undefined && !Number.isNaN(n))
+      const own = /timeout:\s*([^\n,}]+)/.exec(heading)
+      const kids = [...body.matchAll(/timeout:\s*([^\n,}]+)/g)].map((mm) => ({ raw: mm[1].trim(), value: valueOf(mm[1]) }))
+      const unreadable = kids.filter((k) => k.value === undefined || Number.isNaN(k.value))
+      const readableKids = kids.filter((k) => k.value !== undefined && !Number.isNaN(k.value))
       // A spawn with no budget of its own is the worst case, not the exempt
       // one: the child may run until the platform's patience ends while the
       // test has already been given 5 s by Bun. So any test that spawns must
       // state its own budget, and if the child states a numeric one at least
       // as large, the test's must be larger still.
       const budget = own ? valueOf(own[1]) : null
-      const child = kids.length ? Math.max(...kids) : null
-      if (budget === null || (child !== null && child >= 1000 && budget <= child)) {
-        problems.push(`${f}:${from + 1} (${lines[from].slice(0, 48)}…) ${budget === null ? `spawns a child with no readable budget of its own${own ? ` (${own[1]})` : ""}` : `child ${child} vs test ${budget}`}`)
+      const child = readableKids.length ? Math.max(...readableKids.map((k) => k.value)) : null
+      const unreadableOwn = own && (budget === undefined || Number.isNaN(budget))
+      if (budget === null || unreadableOwn || (child !== null && child >= 1000 && budget <= child) || unreadable.length) {
+        const why =
+          budget === null
+            ? `spawns a child with no readable budget of its own${own ? ` (${own[1].trim()})` : ""}`
+            : unreadableOwn
+              ? `states a budget (${own[1].trim()}) this rule cannot read; a budget nobody can compare decides nothing`
+              : unreadable.length
+                ? `states a child budget this rule cannot read (${unreadable.map((k) => k.raw).join(", ")})`
+                : `child ${child} vs test ${budget}`
+        problems.push(`${f}:${from + 1} (${lines[from].slice(0, 48)}…) ${why}`)
       }
     }
   }
@@ -427,25 +452,20 @@ test("every script is wired into something that runs it", READING, (t) => {
   // Collect whole steps that contain a `run:` key (inline or block), so a
   // comment or prose mention of a script is not read as wiring. A named step
   // has `- name:` at six spaces and its `run:` lower down.
-  const workflows = readdirSync(join(root, ".github", "workflows")).flatMap((f) => {
-    const lines = readFileSync(join(root, ".github", "workflows", f), "utf8").split("\n")
-    const steps = []
-    let step = null
-    for (const line of lines) {
-      // A comment inside a step is prose, not a call.
-      if (/^\s*#/.test(line)) continue
-      if (/^ {6}- /.test(line)) {
-        if (step?.runs) steps.push(step.text)
-        step = { runs: /^ {6}- run:/.test(line), text: line }
-      } else if (step) {
-        step.text += `\n${line}`
-        if (/^ {8,}run:/.test(line)) step.runs = true
-      }
-    }
-    if (step?.runs) steps.push(step.text)
-    return steps
-  }).join("\n")
-  const contributing = readFileSync(join(root, "CONTRIBUTING.md"), "utf8")
+  // What a job *runs* is where wiring lives. A step's title, a YAML comment
+  // and a sentence of prose are descriptions of a command, not calls: a step
+  // named `run scripts/orphan-probe.mjs someday` whose body was `echo hi`
+  // passed this guard, and so did the same script named only in a sentence
+  // (2026-12-19 review; the comment case was 2026-12-18's).
+  const workflows = readdirSync(join(root, ".github", "workflows"))
+    .flatMap((f) => parseSteps(readFileSync(join(root, ".github", "workflows", f), "utf8")))
+    .map((step) => runBody(step))
+    .join("\n")
+  // CONTRIBUTING still counts — one check cannot be automated, the vendor
+  // token it needs is a person's, and the release sequence is where it lives —
+  // but only its fenced blocks: those are the commands a person pastes, while
+  // a mention in running prose describes rather than runs.
+  const contributing = (readFileSync(join(root, "CONTRIBUTING.md"), "utf8").match(/^```[^\n]*\n[\s\S]*?^```/gm) ?? []).join("\n")
   const unwired = scripts.filter((name) => {
     // a path, so `catalog.mjs` in a sentence about the file does not count as
     // running it: the call site is what has to name it
@@ -454,6 +474,54 @@ test("every script is wired into something that runs it", READING, (t) => {
   })
   assert.deepEqual(unwired, [], `these scripts are referenced nowhere: ${unwired.join(", ")}`)
 })
+
+// parseSteps splits a job block into its steps: each line `      - ` opens
+// one, and the lines under it belong to it. Comments are dropped — a
+// commented-out call is not a call — and a step "runs" when it has a `run:`
+// key, inline (`- run: cmd`) or as a block (`- name: …` + `run: |`). The
+// budget test, the suite-step rules and the script-wiring test all ask the
+// same question of the same shape, so they read it through here: two of them
+// used to match only `- run:` on the step's own line, which let a named step
+// with a block body escape every rule at once (2026-12-19 review, measured by
+// rewriting the `test` job's step to `- name: …` + `run: |` with its
+// CODAR_OFFLINE deleted and fetch-depth: 1: 16/16 still passed).
+const parseSteps = (block) => {
+  const lines = block.split("\n")
+  const starts = []
+  lines.forEach((l, i) => { if (/^ {6}- /.test(l)) starts.push(i) })
+  return starts.map((from, k) => {
+    const to = k + 1 < starts.length ? starts[k + 1] : lines.length
+    const raw = lines.slice(from, to).filter((l) => !/^\s*#/.test(l))
+    return {
+      title: (raw[0].replace(/^ {6}- (?:run|name): /, "").replace(/^ {6}- /, "") || "?").trim(),
+      lines: raw,
+      text: raw.join("\n"),
+      runs: raw.some((l) => /^ {6}- run:|^ {8}run:/.test(l)),
+    }
+  })
+}
+
+// runBody is the command text of one step — the inline argument or the block
+// under `run: |`, up to the next key at the step's own indent. A step's title
+// and a YAML comment are prose about a command, and counting them as wiring
+// is how a script nothing calls stayed green (2026-12-19 review: a step named
+// `run scripts/orphan-probe.mjs someday` whose run body was `echo hi` passed
+// the wiring guard).
+const runBody = (step) => {
+  const at = step.lines.findIndex((l) => /^ {6}- run:|^ {8}run:/.test(l))
+  if (at < 0) return ""
+  const head = /^ {6}- run:(.*)$/.exec(step.lines[at]) ?? /^ {8}run:(.*)$/.exec(step.lines[at])
+  const said = (head?.[1] ?? "").trim()
+  if (!/^[|>][-+]?\s*$/.test(said)) return said
+  const body = []
+  for (const line of step.lines.slice(at + 1)) {
+    if (/^\s*$/.test(line)) continue
+    // the block's lines are indented past the `run:` key itself
+    if (!/^ {10,}\S/.test(line)) break
+    body.push(line.trim())
+  }
+  return body.join("\n")
+}
 
 test("every CI job has a budget, and the step's is the one that speaks", async (t) => {
   // A `bun (macos-latest)` job here has twice been cancelled with **zero
@@ -493,22 +561,15 @@ test("every CI job has a budget, and the step's is the one that speaks", async (
       const name = `${wfFile}:${/^([a-z][a-z0-9-]*):/m.exec(block)?.[1] ?? "?"}`
       const job = / {4}timeout-minutes: (\d+)/.exec(block)?.[1]
       assert.ok(job, `${name} has no timeout-minutes: a job with no budget hangs to the platform default`)
-      const stepLines = block.split("\n")
+      const jobSteps = parseSteps(block)
       const steps = [...block.matchAll(/ {6,}timeout-minutes: (\d+)/g)].map((m) => Number(m[1]))
-      // Split the job into its steps at each six-space `-`. A step that runs
-      // a process (`run:` inline or as a block, named or not) must carry its
-      // own budget: without one it burns the whole job and dies as a
-      // cancellation instead of a failure with a log. `uses:` steps are the
-      // actions themselves and are not this rule's subject.
-      const stepStarts = []
-      stepLines.forEach((l, i) => { if (/^ {6}- /.test(l)) stepStarts.push(i) })
-      for (let k = 0; k < stepStarts.length; k++) {
-        const from = stepStarts[k]
-        const to = k + 1 < stepStarts.length ? stepStarts[k + 1] : stepLines.length
-        const step = stepLines.slice(from, to)
-        const title = (step[0].replace(/^ {6}- (?:run|name): /, "").replace(/^ {6}- /, "") || "?").trim()
-        if (!step.some((l) => /^ {6}- run:|^ {8}run:/.test(l))) continue
-        assert.ok(step.some((l) => /^ {8}timeout-minutes: \d+$/.test(l)), `the step \`${title.slice(0, 48)}\` runs a process with no timeout-minutes of its own`)
+      // A step that runs a process (`run:` inline or as a block, named or not)
+      // must carry its own budget: without one it burns the whole job and dies
+      // as a cancellation instead of a failure with a log. `uses:` steps are
+      // the actions themselves and are not this rule's subject.
+      for (const step of jobSteps) {
+        if (!step.runs) continue
+        assert.ok(step.lines.some((l) => /^ {8}timeout-minutes: \d+$/.test(l)), `the step \`${step.title.slice(0, 48)}\` runs a process with no timeout-minutes of its own`)
       }
       for (const step of steps) {
         assert.ok(Number(job) > step, `${name}'s job budget (${job}) is not above its step budget (${step}): the step's limit could never speak`)
@@ -524,15 +585,19 @@ test("every CI job has a budget, and the step's is the one that speaks", async (
       // the tags: windows and macos ran the same suite with the check off
       // (2026-12-18 review). Both the checkout and the run live in this
       // block, so ask here.
-      if (/^ {6}- run: (?:node --test|bun test)/m.test(block)) {
+      // The suite run *in the checkout* (`node --test`, `bun test`) is the one
+      // the tag check needs: `scripts/tarball.mjs` runs its suite inside the
+      // unpacked package, which has no `.git` at all, so fetching tags there
+      // would change nothing (the wording in CONTRIBUTING says which is which).
+      const checkoutSuite = jobSteps.filter((step) => step.runs && /(?:^|\s)(?:node --test|bun test)(?:\s|$)/.test(runBody(step)))
+      if (checkoutSuite.length) {
         assert.ok(/fetch-depth:\s*0/.test(block), `${name} runs the suite but its checkout does not fetch tags, so the CHANGELOG check skips there`)
       }
-      const suiteLines = block.split("\n")
-      for (let i = 0; i < suiteLines.length; i++) {
-        const run = /^ {6}- run: .*(?:node --test|bun test|scripts\/tarball\.mjs)/.exec(suiteLines[i])
-        if (!run) continue
-        const tail = suiteLines.slice(i, i + 6).join("\n")
-        assert.ok(/CODAR_OFFLINE:\s*["']?1/.test(tail), `${name}'s step \`${run[0].trim().slice(2)}\` does not set CODAR_OFFLINE=1; a live registry test runs in CI`)
+      for (const step of jobSteps) {
+        if (!step.runs) continue
+        if (!/(?:^|\s)(?:node --test|bun test)(?:\s|$)|scripts\/tarball\.mjs/.test(runBody(step))) continue
+        // the step's own lines, not a window that can reach into the next one
+        assert.ok(/CODAR_OFFLINE:\s*["']?1/.test(step.text), `${name}'s step \`${step.title.slice(0, 48)}\` does not set CODAR_OFFLINE=1; a live registry test runs in CI`)
       }
     }
   }
@@ -631,30 +696,64 @@ test("a link from one document to another lands on a real heading", READING, (t)
     t.skip("this is the packed package, not a checkout: the cross-document links live in the repository")
     return
   }
-  const files = ["README.md", "CONTRIBUTING.md", "AGENTS.md", "SECURITY.md", "CHANGELOG.md"]
-  // GitHub's anchor: lowercase, drop punctuation (backticks, brackets,
-  // parentheses, quotes, periods, slashes, dashes are kept or dropped as
-  // GitHub does — periods and quotes go, hyphens and slashes stay), spaces to
-  // hyphens, and a repeated heading gains -1, -2. Close enough that a renamed
+  // Every markdown file this tree carries: a link into a document outside the
+  // five the front page names is still a link that can rot (2026-12-19
+  // review: the old file group was `[\w.-]+\.md`, so `docs/probe.md#title`
+  // matched nothing and was skipped unexamined).
+  const files = MD
+  // GitHub's anchor: lowercase, punctuation drops out (a `&` leaves the two
+  // spaces around it, and each space becomes its own hyphen — `A & B` is
+  // `a--b`), spaces to hyphens, and a repeated heading gains -1, -2. The
+  // earlier version collapsed runs of spaces and dropped `&` outright, so it
+  // computed `a-b` for a heading whose real anchor is `a--b`, and it had no
+  // repeated-heading case at all: a link to the duplicate heading was refused
+  // (2026-12-19 review). Close enough to GitHub's slugger that a renamed
   // heading cannot hide behind an anchor the parser would never compute.
-  const anchor = (heading) => heading
-    .trim()
-    .toLowerCase()
-    .replace(/[`\[\]()",'’;:?!&%.。、—–]/g, "")
-    .replace(/\s+/g, "-")
+  const anchor = (heading) =>
+    heading
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\p{M}_\s-]/gu, "")
+      .replace(/ /g, "-")
+  // Every heading level a page can have (h1 through h6), and a repeated slug
+  // counted the way GitHub counts it.
   const targets = {}
   for (const rel of files) {
     if (!existsSync(join(root, rel))) continue
-    targets[rel] = new Set(read(rel).split("\n").filter((l) => /^#{1,4} /.test(l)).map((l) => anchor(l.replace(/^#+ /, ""))))
+    const counts = new Map()
+    const set = new Set()
+    for (const line of read(rel).split("\n")) {
+      const head = /^#{1,6} (.*)$/.exec(line)
+      if (!head) continue
+      const base = anchor(head[1])
+      const seen = counts.get(base) ?? 0
+      counts.set(base, seen + 1)
+      set.add(seen === 0 ? base : `${base}-${seen}`)
+    }
+    targets[rel] = set
   }
   let checked = 0
   for (const rel of Object.keys(targets)) {
-    for (const m of read(rel).matchAll(/\((?:https:[^)\s]*?)?(?:([\w.-]+\.md))?#([^\s)]+)\)/g)) {
-      const [, file, hash] = m
-      const target = targets[(file ?? rel).replace(/^\.\//, "")]
+    for (const m of read(rel).matchAll(/\[([^\]]*)\]\(([^)\s]+)\)/g)) {
+      const href = m[2]
+      const hashAt = href.indexOf("#")
+      if (hashAt < 0) continue
+      let file = href.slice(0, hashAt)
+      // The cross-references in this tree are written as absolute GitHub URLs
+      // (`…/blob/main/CONTRIBUTING.md#heading`) because they are read on npm
+      // too, where CONTRIBUTING is not shipped. Those point into this same
+      // repository, so their fragment is checked against the local copy; a
+      // link to another host's page is not this tree's anchor to check.
+      if (/^[a-z][a-z0-9+.-]*:/i.test(file) || file.startsWith("//")) {
+        const own = /^https:\/\/github\.com\/MisonL\/magpie-plugin-codar\/blob\/[^/]+\/(.+)$/.exec(file)
+        if (!own) continue
+        file = own[1]
+      }
+      const target = targets[(file || rel).replace(/^\.\//, "")]
       if (!target) continue
       checked++
-      assert.ok(target.has(hash), `${rel} links to ${file ?? rel}#${hash}, which is not a heading there`)
+      const hash = href.slice(hashAt + 1)
+      assert.ok(target.has(hash), `${rel} links to ${file ? `${file}#` : ""}${hash}, which is not a heading there`)
     }
   }
   assert.ok(checked > 0, "no cross-document link was checked; the parser or the files moved")

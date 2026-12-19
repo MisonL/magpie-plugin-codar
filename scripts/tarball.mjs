@@ -118,6 +118,18 @@ export const tarballOf = (dir) => {
   return tgz
 }
 
+// cleanEnv is this script's environment for every child it starts: the
+// caller's own npm flags are stripped. `npm publish --dry-run` exports
+// `npm_config_dry_run`, and a child that inherits it installs nothing while
+// reporting that it added the package — the gate then read a missing
+// node_modules as a broken artifact (2026-12-19 review). Case-insensitive:
+// Windows env vars can be NPM_CONFIG_DRY_RUN.
+export const cleanEnv = (extra = {}, base = process.env) => {
+  const env = { ...base }
+  for (const key of Object.keys(env)) if (/^npm_config_/i.test(key)) delete env[key]
+  return { ...env, ...extra }
+}
+
 // packedPackage packs the npm package in dir and answers the tarball's path.
 // The caller's npm flags are stripped the same way the main gate strips them:
 // `prepublishOnly` runs inside `npm publish`, which exports its own npm_config_*.
@@ -126,8 +138,7 @@ export const packedPackage = (dir, into) => {
   // own lifecycle by forcing ignore-scripts off; a `file:` dependency listed in
   // the staged package's manifest is then run as a prepare script, a shell
   // child the synchronous pack waits on forever.
-  const env = { ...process.env }
-  for (const key of Object.keys(env)) if (/^npm_config_/i.test(key)) delete env[key]
+  const env = cleanEnv()
   // A directory of this pack's own: `into` collects several packages, and a
   // shared directory makes "the tarball it wrote" the first one there.
   mkdirSync(into, { recursive: true })
@@ -263,12 +274,11 @@ export const consumerInstall = async ({ dir, manager, main, platform, probe = {}
       // arguments go through cmd.exe quoted (a temp path may carry a space)
       const argv = ["add", main]
       if (shell) shellSafe(argv, true)
-      const env = {
-        ...process.env,
+      const env = cleanEnv({
         npm_config_registry: registry,
         BUN_INSTALL_CACHE_DIR: join(dir, ".bun-cache"),
         npm_config_cache: join(dir, ".npm-cache"),
-      }
+      })
       // Through a shell the command is one string, quoted here: an argument
       // array beside `shell: true` is deprecated in Node 24 (DEP0190) and
       // reads as "join it for me", which cmd.exe then re-splits
@@ -300,6 +310,15 @@ export const consumerInstall = async ({ dir, manager, main, platform, probe = {}
   // carries a manifest. A manager that leaves a placeholder under an optional
   // package's name (or half-writes one) has installed nothing, and counting
   // the name alone would read it as an install.
+  if (!existsSync(modules)) {
+    // The manager reported an install and wrote no node_modules: a dry run
+    // is the usual reason (npm installs nothing under `npm_config_dry_run`
+    // and still says it added the package). Say that in words instead of the
+    // ENOENT a readdir would throw (2026-12-19 review).
+    const nothing = new Error(`${manager} add ${main} installed nothing: ${join(dir, "node_modules")} does not exist`)
+    nothing.exitCode = 1
+    throw nothing
+  }
   const installed = readdirSync(modules).filter((n) => n.startsWith("magpie-plugin-codar-") && existsSync(join(modules, n, "package.json")))
   const entry = pathToFileURL(join(modules, "magpie-plugin-codar", "lib", "native.mjs")).href
   const probeScript = join(dir, "probe.mjs")
@@ -327,7 +346,7 @@ await native.closeProxy()
 console.log(JSON.stringify(out))
 `,
   )
-  const said = execFileSync(process.execPath, [probeScript], { cwd: dir, encoding: "utf8", env: { ...process.env, ...probe.env } })
+  const said = execFileSync(process.execPath, [probeScript], { cwd: dir, encoding: "utf8", env: cleanEnv(probe.env) })
   return { manager, installed, ...JSON.parse(said.trim().split("\n").at(-1)) }
 }
 
@@ -395,11 +414,7 @@ const main = async () => {
     // pack inherited `npm_config_dry_run` and wrote nothing, failing the gate
     // over a tarball npm had no intention of making. The gate packs for real
     // whatever the caller's npm was asked to do.
-    const env = { ...process.env }
-    // case-insensitive: Windows env vars can be NPM_CONFIG_DRY_RUN
-    for (const key of Object.keys(env)) {
-      if (/^npm_config_/i.test(key)) delete env[key]
-    }
+    const env = cleanEnv()
     run("npm", ["pack", "--silent", "--pack-destination", root], { cwd: pkgRoot, stdio: "ignore", env })
     // The file name comes from the directory, not from npm's output: a quiet
     // npm prints nothing, and a Windows npm prints CRLF.
@@ -528,7 +543,7 @@ const main = async () => {
         // of 2026-11-27 saw a correct tree refused for setting it
         // (README documents it as a release hook).
         const { CODAR_NATIVE_OUT: _out, ...innerEnv } = process.env
-        execFileSync(cmd, args, { cwd: pkg, stdio: "inherit", env: { ...innerEnv, CODAR_TARBALL_GATE: "1", CODAR_PLUGIN_DISABLE_NATIVE: "1" } })
+        execFileSync(cmd, args, { cwd: pkg, stdio: "inherit", env: cleanEnv({ CODAR_TARBALL_GATE: "1", CODAR_PLUGIN_DISABLE_NATIVE: "1" }, innerEnv) })
       } catch (e) {
         if (e?.code === "ENOENT") {
           const missing = new Error(`${cmd} was not found in PATH; this check needs it`)

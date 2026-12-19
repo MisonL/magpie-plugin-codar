@@ -6010,7 +6010,7 @@ test("the embedded catalog is a well-formed model list", async () => {
 // its outside world injected, so the tool that writes the file is itself
 // pinned, offline.
 const { recordsOf, render, parseCatalog, main, sortRows, configPathOf } = await import("../scripts/catalog.mjs")
-const { quoteArg } = await import("../scripts/tarball.mjs")
+const { quoteArg, cleanEnv } = await import("../scripts/tarball.mjs")
 
 // genRun drives the generator against a stub vendor and a scratch directory.
 const genRun = async ({ body, argv = [], seeded, out = "catalog.mjs", throwOnFetch, onReady, onDone, token, fetchImpl } = {}) => {
@@ -8296,6 +8296,19 @@ test("the gate quotes every character cmd.exe acts on", async () => {
   assert.equal(quoteArg("a<b>c^d(e)", true), '"a<b>c^d(e)"', "redirection, caret and parentheses")
   assert.equal(quoteArg('a"b', true), '"a""b"', "an embedded quote is doubled")
   assert.equal(quoteArg("C:\\Temp&x", false), "C:\\Temp&x", "POSIX passes arguments untouched")
+})
+
+test("the tarball gate hands every child an environment without the caller's npm flags", () => {
+  // `npm publish --dry-run` exports npm_config_dry_run; a child that inherits
+  // it packs or installs nothing while saying it did (2026-12-19 review). The
+  // gate's own registry and cache settings are the point of the call, so they
+  // survive.
+  const stripped = cleanEnv({}, { npm_config_dry_run: "true", NPM_CONFIG_CACHE: "/x", PATH: "/bin" })
+  assert.equal("npm_config_dry_run" in stripped, false, "the lowercase flag went through")
+  assert.equal("NPM_CONFIG_CACHE" in stripped, false, "and so did its Windows spelling")
+  assert.equal(stripped.PATH, "/bin", "the rest of the environment stays")
+  const kept = cleanEnv({ npm_config_registry: "http://127.0.0.1:1/" }, { npm_config_dry_run: "true" })
+  assert.equal(kept.npm_config_registry, "http://127.0.0.1:1/", "the flag this script sets itself is kept")
 })
 
 test("a missing Bun is a skip, and --require-bun makes it exit 2", { skip: process.platform === "win32" || Boolean(process.env.CODAR_TARBALL_GATE), timeout: 240000 }, async () => {
