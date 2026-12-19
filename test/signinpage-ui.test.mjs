@@ -750,6 +750,28 @@ test("a widget that never calls back is bounded too", async () => {
     5000,
   )
   await assert.rejects(bad.initCaptcha(), /captcha refused/, "the widget's own error is the rejection")
+  // A widget that answers after the bound rejected is a box nobody asked for:
+  // appended then, it sat over the retry line while the page believed it had no
+  // widget at all, and the next click put a second one under it
+  // (2026-12-19 review).
+  let appended = 0
+  let hidden = 0
+  const late = run(
+    {
+      initAlicom4: (cfg, cb) =>
+        setTimeout(() => cb({ appendTo() { appended += 1 }, onError() {}, hideBox() { hidden += 1 } }), 20),
+    },
+    setTimeout,
+    clearTimeout,
+    (v) => JSON.stringify(v),
+    "cid",
+    5,
+  )
+  await assert.rejects(late.initCaptcha(), /人机验证初始化超时/, "the wait is bounded and says why")
+  await new Promise((r) => setTimeout(r, 80))
+  assert.equal(appended, 0, "a widget that answers after the bound is not appended")
+  assert.equal(hidden, 1, "and the page tells it to go away")
+  assert.equal(late.widget(), null, "cap stays the widget the page says it does not have")
 })
 
 test("a failed captcha load puts the flag back and frees the button", async () => {

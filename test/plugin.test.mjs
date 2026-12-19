@@ -1940,6 +1940,41 @@ test("a poll's own tab does not rewrite the tab the page last announced", async 
   }
 })
 
+test("a QR failure that lands after a switch to SMS is held for the QR tab", async () => {
+  // The decision read the tab the poll was made on, frozen when the handler
+  // started: a QR long poll in flight for up to 35 s while the person moved to
+  // the SMS form ended the sign-in with 扫码登录失败 the moment the vendor
+  // answered, and closed the page under a code they were typing. The page's
+  // own guarded() parks that answer for the QR tab; the listener now judges by
+  // the side the person is on when the answer lands (2026-12-19 review).
+  const { startSignIn } = await import("../lib/signinpage.mjs")
+  let release
+  const held = new Promise((res) => { release = res })
+  const page = await startSignIn({
+    qrcode: async () => ({ scene: "scene-3", qrUrl: "https://codar-web.speedai.com/qr.png" }),
+    status: async () => { await held; return { state: "error", message: "扫码登录失败" } },
+    pollMs: 60000,
+  })
+  try {
+    const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    // the poll is made on the QR side and stays in flight
+    const poll = pageFetch(`${page.url}status`, json({ scene: "scene-3", tab: "scan" }))
+    await new Promise((r) => setTimeout(r, 50))
+    // the person moves to SMS, then the vendor answers the QR poll
+    const switched = await pageFetch(`${page.url}tab`, json({ tab: "sms" }))
+    assert.equal((await switched.json()).tab, "sms")
+    release()
+    const answered = await (await poll).json()
+    assert.equal(answered.state, "error")
+    const state = await Promise.race([page.wait().then(() => "settled"), new Promise((res) => setTimeout(() => res("pending"), 400))])
+    // the page holds it for the QR tab; the listener must not answer the host
+    // with a failure over the SMS form
+    assert.equal(state, "pending", "a QR failure ending the sign-in after the switch to SMS")
+  } finally {
+    page.close()
+  }
+})
+
 test("a QR state the vendor will not finish settles the wait, not five minutes later", async () => {
   // The page stopped polling on an error, but the listener's deferred never
   // settled: magpie sat on the sign-in dialog until the page's TTL ran out,
