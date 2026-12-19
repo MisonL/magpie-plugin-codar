@@ -178,8 +178,12 @@ Node on Windows and macOS. The install path is proven on linux-x64 (the
 `tarball` job), win32-x64 (the Windows job, which starts the real binary and
 asks it to refuse a missing token and a foreign host) and darwin for whatever
 architecture the `macos` runner is. darwin-x64 and linux-arm64 have no runner,
-so verify those locally with `node scripts/check-packed-install.mjs` before a
-release. The `tarball` job packs the artifact, copies the checkout's `test/`
+and `node scripts/check-packed-install.mjs` proves the platform of the machine
+it runs on (its own `process.platform`/`process.arch`): run it on a machine of
+the target platform if you have one; otherwise those two paths are covered only
+by the manifest and binary checks (`native-packages.mjs --check`,
+`build-native.mjs --check --strict`, `--buildinfo`) and say so in the release
+notes. The `tarball` job packs the artifact, copies the checkout's `test/`
 into the unpacked package (the package ships no tests) and runs the suite on
 both runtimes: `files` decides what ships, and a test that references a file
 outside it passes in a checkout and fails for users. The Windows job runs the
@@ -202,8 +206,11 @@ the smaller number on purpose: a step that outruns its budget *fails* and keeps
 its log, where a cancelled job has nothing to read. `test/style.test.mjs` holds
 that every job has a budget above the sum of its steps', that every step which
 runs a process carries one of its own, that the suite steps set
-`CODAR_OFFLINE=1`, and that a job running the suite checks out tags
-(`fetch-depth: 0`) so the CHANGELOG's tag check is not skipped there.
+`CODAR_OFFLINE=1`, and that a job whose step runs the suite in the checkout
+(`node --test`, `bun test` — inline or as a named block step) checks out tags
+(`fetch-depth: 0`) so the CHANGELOG's tag check is not skipped there; the
+tarball job runs its suite inside the unpacked package, which has no `.git`
+at all, so it does not fetch tags and can not.
 
 ## The native proxy binaries
 
@@ -275,7 +282,7 @@ Where the builds come from:
 
 **The darwin builds are not signed or notarized.** They run on an ordinary Mac, but a machine with a mandatory-signing policy or an MDM allow-list can refuse to `spawn` them, and the plugin then falls back to its ordinary fetch — the request still goes out, with the runtime's own TLS shape instead of the desktop's, and nothing tells the person which one carried it. Signing needs a Developer ID certificate at build time; until then, a managed Mac may use the fallback without noticing.
 
-What the proxy does, briefly: it listens on a private socket in the temp directory (loopback TCP on Windows) and forwards only the four vendor hosts the desktop's cloud-network controller accepts, with only the headers the plugin lists. It holds no credential of its own — the token is passed in per request — and it writes one file, the ready file in its own temp directory that tells the plugin where it is listening, its own pid (so a later start can tell a dead shell from a wedged live one), on Linux its PID namespace (so a sweep running in another namespace cannot read its live proxy as gone), and on Windows the per-run header token that proves a request came from the plugin (written with mode 0600, which on Windows is the read-only bit; see the note above). It writes nothing else.
+What the proxy does, briefly: it listens on a private socket in the temp directory (loopback TCP on Windows) and forwards only the four vendor hosts the desktop's cloud-network controller accepts, with only the headers the plugin lists. It holds no credential of its own — the token is passed in per request — and it writes one file, the ready file in its own temp directory that tells the plugin where it is listening, its own pid (so a later start can tell a dead shell from a wedged live one), the nonce the parent handed it over stdin (so a ready planted by another process is not taken as this start's), on Linux its PID namespace (so a sweep running in another namespace cannot read its live proxy as gone), and on Windows the per-run header token that proves a request came from the plugin (written with mode 0600, which on Windows is the read-only bit; see the note above). It writes nothing else.
 
 ### What the request itself looks like
 
@@ -433,9 +440,15 @@ npm version <patch|minor|major> --no-git-tag-version
 # then edit the five pins to the same version. The section to date is the
 # one with entries — today that is [0.3.5] - unreleased; rename THAT to
 # [X.Y.Z] - <today's date> and leave an empty [Unreleased] above it.
+# Also fix the two footer link refs at the bottom of CHANGELOG.md:
+#   [Unreleased]: .../compare/v<prev>...HEAD   -> .../compare/v<X.Y.Z>...HEAD
+#   [X.Y.Z]:      .../compare/v<prev>...HEAD   -> .../compare/v<prev>...v<X.Y.Z>
+# (the compare target is only right once the tag exists; leave the release
+# section itself pointing at the new tag).
 git add -u && git add CHANGELOG.md && git commit -m "release: v<version>"
 node scripts/build-native.mjs --check --strict   # builds are real, fresh, this source
 node scripts/native-packages.mjs                 # stage the five from native/bin
+node scripts/native-packages.mjs --stage         # stage and stop (this is what CI runs)
 node scripts/native-packages.mjs --check         # staged set agrees with package.json
 node scripts/build-native.mjs --buildinfo        # each Go record says this repo, this toolchain
 node scripts/check-packed-install.mjs            # packed install starts the proxy
