@@ -1443,6 +1443,50 @@ if (n < 2) {
 }
 `
 
+// fakeProxyScripted follows FAKE_PROXY_STEPS, one entry per start: "ok"
+// listens and answers, "fail" exits before writing a ready, "deaf" writes a
+// ready naming the requested address without listening on it. The shaped
+// sequence is what the retry-pause test needs: a failure arms the pause, a
+// success must clear the memory, and a later deaf replacement must arm it
+// again.
+const fakeProxyScripted = `#!/usr/bin/env node
+process.stdin.on("end", () => process.exit(0))
+process.stdin.on("error", () => process.exit(0))
+process.stdin.resume()
+import { createServer } from "node:net"
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+const argv = process.argv.slice(2)
+const arg = (n) => argv[argv.indexOf(n) + 1]
+const log = process.env.FAKE_PROXY_LOG
+const started = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\\n").filter(Boolean).length : 0)
+const n = started()
+appendFileSync(log, process.pid + "\\n")
+const steps = (process.env.FAKE_PROXY_STEPS || "ok").split(",")
+const mode = steps[n] || steps[steps.length - 1] || "ok"
+if (mode === "fail") process.exit(1)
+const transport = arg("-listen")
+const address = arg("-address")
+const ready = arg("-ready")
+const readyBody = () => JSON.stringify({ transport, address, pid: String(process.pid), ...(process.env.CODAR_PROXY_NONCE ? { nonce: process.env.CODAR_PROXY_NONCE } : {}) })
+if (mode === "deaf") {
+  writeFileSync(ready, readyBody())
+  setTimeout(() => {}, 60000)
+} else {
+  if (transport === "unix") rmSync(address, { force: true })
+  const server = createServer((socket) => {
+    let buf = ""
+    socket.on("error", () => {})
+    socket.on("data", (d) => {
+      buf += d.toString("latin1")
+      if (!buf.includes("\\r\\n\\r\\n")) return
+      const body = JSON.stringify({ code: 200, from: "fake" })
+      socket.end("HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: " + Buffer.byteLength(body) + "\\r\\n\\r\\n" + body)
+    })
+  })
+  server.listen(address, () => writeFileSync(ready, readyBody()))
+}
+`
+
 // withProxyEnv runs body with this test's fake proxy named, and puts every
 // environment variable back whatever happens.
 async function withProxyEnv(files, body) {
@@ -1485,7 +1529,7 @@ const later = (ms) => new Promise((r) => setTimeout(r, ms))
 // in a fresh clone and inside the gate's own run.
 const shippedProxy = join(dirname(fileURLToPath(import.meta.url)), "..", "native", "bin", binaryFile(process.platform, process.arch === "x64" ? "amd64" : process.arch))
 
-test("the shipped proxy's ready is recognised, which is what the stdin nonce buys", { skip: process.platform === "win32" || !existsSync(shippedProxy), timeout: 60_000 }, async () => {
+test("the shipped proxy's ready is recognised, which is what the stdin nonce buys", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1" || !existsSync(shippedProxy), timeout: 60_000 }, async () => {
   // The nonce used to travel in the child's environment, where a same-user
   // process on Linux can read it from /proc/<pid>/environ — the very adversary
   // a planted ready file defends against (2026-12-14 review). It goes down the
@@ -1508,15 +1552,25 @@ test("the shipped proxy's ready is recognised, which is what the stdin nonce buy
   await native.closeProxy?.()
   try {
     const started = Date.now()
-    const res = await native.chatFetch("https://api.claw.speedai.com/v1/codar/models", { method: "GET" })
-    await res.body?.cancel?.()
+    // The handshake, not a round trip: `proxy()` is the function that reads
+    // the ready file and decides whether it is this start's, which is exactly
+    // what the nonce buys. The earlier cut asked the proxy to carry a real
+    // request to `api.claw.speedai.com`, so the suite reached the vendor under
+    // CODAR_OFFLINE=1 (2026-12-19 review) — and it proved nothing the start
+    // does not: an unrecognised ready makes `proxy()` wait out its deadline and
+    // answer null, which is asserted here.
+    const p = await native.proxy()
     const took = Date.now() - started
-    assert.equal(native.chatFetch.transportOf(res), "proxy", "the shipped proxy's ready was not recognised")
+    assert.ok(p, "the shipped proxy's ready was not recognised: the start answered nothing, or nothing that was its own")
+    assert.ok(p.info?.address, "the recognised ready named no listener")
+    // And the listener that answered is the proxy's own: a host it does not
+    // carry is refused at its own gate, before anything is forwarded, so this
+    // asks it a question the vendor never sees.
+    const refused = await sendVia(p.info, new URL("https://not-the-vendor.example/v1/models"), { method: "POST", body: "{}" })
+    assert.equal(refused.status, 403, `the proxy did not refuse a host it does not carry: ${refused.status}`)
     // The time is not asserted: on a loaded machine (load average 539,
     // 2026-12-18) a recognised start was seen at 3.6 s and 5.6 s, past the
-    // 5 s deadline an unrecognised ready would also wait out. The label is
-    // the signal — without the nonce the plugin waits out its deadline and
-    // transportOf says "fetch", which the assertion above already refuses.
+    // 5 s deadline an unrecognised ready would also wait out.
     void took
   } finally {
     if (saved !== undefined) process.env.CODAR_PROXY_BIN = saved
@@ -1610,6 +1664,49 @@ test("a dead proxy whose replacement also refuses is retried after a pause, not 
     assert.equal(second.status, 200, "the request after the pause did not reach a working proxy")
     assert.equal(starts().length, 3, "the transport stayed latched off instead of trying again")
   })
+})
+
+test("a successful start re-arms the retry pause for a later outage", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: 60_000 }, async () => {
+  // failedAt was set on a failed start and never cleared on a successful one:
+  // after the first outage the pause was disarmed for the rest of the
+  // process, so a later dead proxy with a deaf replacement spawned a fresh
+  // start on every request (2026-12-19 review, reproduced with the scripted
+  // fixture: starts 1 -> 3 -> 4 where the pause should have held at 3).
+  const saved = process.env.FAKE_PROXY_STEPS
+  process.env.FAKE_PROXY_STEPS = "fail,ok,deaf,deaf,ok"
+  try {
+    await withProxyEnv(fakeProxyScripted, async ({ starts }) => {
+      const first = await proxyFetch("https://api.claw.speedai.com/v1/codar/models").catch((e) => e)
+      assert.equal(first?.name, "NativeUnavailable", `a failed start must be NativeUnavailable, not ${first}`)
+      assert.equal(starts().length, 1, "the failing start ran")
+      await later(120)
+      const ok = await proxyFetch("https://api.claw.speedai.com/v1/codar/models")
+      assert.equal(ok.status, 200, "the start after the pause did not serve")
+      assert.equal(starts().length, 2, "the successful start ran")
+      // Kill the healthy proxy; the next request finds it dead and its
+      // replacement (start 3) publishes a ready without listening.
+      process.kill(starts()[1], "SIGKILL")
+      await later(150)
+      const dead = await proxyFetch("https://api.claw.speedai.com/v1/codar/models").catch((e) => e)
+      assert.equal(/not listening/.test(dead?.message ?? ""), true, `dead proxy + deaf replacement said: ${dead?.message}`)
+      // however many starts that outage cost (the killed proxy is restarted
+      // once inside the same request), the count is the baseline the pause
+      // must hold at.
+      const armed = starts().length
+      assert.ok(armed >= 3, `the dead proxy and its replacement did not both run: ${armed} starts`)
+      // Inside that pause no new start may run.
+      const paused = await proxyFetch("https://api.claw.speedai.com/v1/codar/models").catch((e) => e)
+      assert.equal(/not listening/.test(paused?.message ?? ""), true, `the pause said: ${paused?.message}`)
+      assert.equal(starts().length, armed, "the pause did not hold after an earlier successful start: a new start ran")
+      await later(120)
+      const back = await proxyFetch("https://api.claw.speedai.com/v1/codar/models")
+      assert.equal(back.status, 200, "the transport did not recover after the pause")
+      assert.ok(starts().length > armed, "no start ran after the pause")
+    })
+  } finally {
+    if (saved === undefined) delete process.env.FAKE_PROXY_STEPS
+    else process.env.FAKE_PROXY_STEPS = saved
+  }
 })
 
 test("the release digest says the same thing the build manifest does", { skip: process.platform === "win32" || !existsSync(join(here, "..", "native", "bin", "builds.json")), timeout: 120_000 }, async () => {

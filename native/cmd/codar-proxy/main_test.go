@@ -1113,6 +1113,45 @@ func TestWriteReadyReplacesItsOwnStaleSideFile(t *testing.T) {
 	}
 }
 
+// TestWriteReadySerialisesConcurrentPublishes pins the `.part` name against two
+// publishers at once. The late-stdin goroutine and the first publish at the end
+// of startup can both call publish() — the line may arrive while the first
+// write is still in flight — and both wrote the same `<ready>.part`: the first
+// rename took the name, the second answered ENOENT, and failStartup killed a
+// proxy that was up and listening (2026-12-19 review). Sixteen at once is the
+// shape; the answer must be one complete file, no error and no side file left.
+func TestWriteReadySerialisesConcurrentPublishes(t *testing.T) {
+	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready.json")
+	const n = 16
+	errs := make(chan error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			errs <- writeReady(ready, []byte(fmt.Sprintf(`{"n":%d}`, i)))
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("a concurrent publish failed: %v", err)
+		}
+	}
+	if _, err := os.Lstat(ready + ".part"); !os.IsNotExist(err) {
+		t.Fatalf("the side file was left behind: %v", err)
+	}
+	got, err := os.ReadFile(ready)
+	if err != nil {
+		t.Fatalf("the ready file is missing: %v", err)
+	}
+	if !strings.HasPrefix(string(got), `{"n":`) || !strings.HasSuffix(string(got), "}") {
+		t.Fatalf("the ready file is not one whole write: %q", got)
+	}
+}
+
 // TestRemoveReadyAndOwnDirKeepsADirectoryThatIsNotOurs pins the prefix rule on
 // the one cleanup path that deletes a directory. "Whatever holds the ready
 // file" is wider than "this process's own directory": removing it once took a

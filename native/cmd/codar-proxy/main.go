@@ -67,8 +67,10 @@
 // the wire from this binary and from the 0.3.17 sidecars, and match.
 //
 // The socket's mode is 0600 and it is removed on exit. When ready-file is
-// given, the listener's JSON {"transport", "address", "pid", "token"} is written
-// there once the listener is up and removed on exit. SIGTERM and SIGINT stop
+// given, the listener's JSON {"transport", "address", "pid", "nonce", "nsid",
+// "token"} is written there once the listener is up and removed on exit: `nonce`
+// is the parent's handle read from stdin (absent when unnamed), `nsid` the Linux
+// PID namespace, `token` the per-run header token in TCP mode. SIGTERM and SIGINT stop
 // it; with a ready-file it also stops when stdin closes, the way the sidecar
 // stops when the desktop it serves goes away.
 package main
@@ -243,10 +245,22 @@ func main() {
 	}()
 	nonce := ""
 	var nonceMu sync.Mutex
+	// publishMu covers the nonce snapshot and the write together: the
+	// late-stdin goroutine and the first publish at the end of startup can
+	// both publish, and the two share one side file (`<ready>.part`). The
+	// goroutine's late line could land while the first write held it, so the
+	// two renames raced for the same name and the loser failed with ENOENT
+	// (2026-12-19 review; `writeReady` itself serialises, see there). Holding
+	// the snapshot inside the same critical section also keeps a stale
+	// no-nonce write from overwriting a nonce that arrived meanwhile: whoever
+	// writes second reads the nonce as it is then.
+	var publishMu sync.Mutex
 	publish := func() {
 		if *ready == "" {
 			return
 		}
+		publishMu.Lock()
+		defer publishMu.Unlock()
 		nonceMu.Lock()
 		nonce := nonce
 		nonceMu.Unlock()
@@ -611,7 +625,17 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 // after the proxy exited (measured 2026-12-12). A stale `.part` of our own is
 // the case that must still work, so EEXIST unlinks the name once and retries —
 // removing a planted link, never the file it names.
+// readyMu serialises the side-file write. publish() already holds publishMu
+// around its snapshot-and-write, but writeReady is the primitive that owns
+// `<ready>.part`, and two concurrent calls — from publish's two paths, or from
+// a caller of this function — share that one name: the first rename takes it
+// away, and the second's rename answers ENOENT. The test
+// TestWriteReadySerialisesConcurrentPublishes fires sixteen at once.
+var readyMu sync.Mutex
+
 func writeReady(path string, data []byte) error {
+	readyMu.Lock()
+	defer readyMu.Unlock()
 	tmp := path + ".part"
 	open := func() (*os.File, error) {
 		return os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
