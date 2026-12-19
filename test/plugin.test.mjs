@@ -2031,6 +2031,68 @@ test("a QR failure that lands after a switch to SMS is held for the QR tab", asy
   }
 })
 
+test("a script's own /tab cannot settle a failure the page is holding", async () => {
+  // The hold was written as "the announcement count grew and the shared tab
+  // says SMS", so a script that POSTed {tab:"scan"} between the page's
+  // announcement and the answer turned the tab back and the QR failure
+  // settled the sign-in — the very thing the page's own guarded() holds
+  // (2026-12-19 review). The announcement count alone carries the hold.
+  const { startSignIn } = await import("../lib/signinpage.mjs")
+  let release
+  const held = new Promise((res) => { release = res })
+  const page = await startSignIn({
+    qrcode: async () => ({ scene: "scene-5", qrUrl: "https://codar-web.speedai.com/qr.png" }),
+    status: async () => { await held; return { state: "error", message: "扫码登录失败" } },
+    pollMs: 60000,
+  })
+  try {
+    const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    const poll = pageFetch(`${page.url}status`, json({ scene: "scene-5", tab: "scan" }))
+    await new Promise((r) => setTimeout(r, 50))
+    await pageFetch(`${page.url}tab`, json({ tab: "sms" })) // the page moves to SMS
+    await pageFetch(`${page.url}tab`, json({ tab: "scan" })) // a script's word
+    release()
+    const answered = await (await poll).json()
+    assert.equal(answered.state, "error")
+    const state = await Promise.race([page.wait().then(() => "settled"), new Promise((res) => setTimeout(() => res("pending"), 400))])
+    assert.equal(state, "pending", "a script's /tab settled a failure the page was holding")
+  } finally {
+    page.close()
+  }
+})
+
+test("a page that announces its side again still holds the failure", async () => {
+  // The announcement count moved only when the side changed, so after a reload
+  // — where the listener still holds the tab from before and the fresh page
+  // starts on QR — the page's first announcement of SMS was no change at all
+  // and could hold nothing: the QR failure ended a sign-in the person was
+  // doing by SMS (2026-12-19 review). What may hold a failure is the page's
+  // word about its side, not a change of it.
+  const { startSignIn } = await import("../lib/signinpage.mjs")
+  let release
+  const held = new Promise((res) => { release = res })
+  const page = await startSignIn({
+    qrcode: async () => ({ scene: "scene-6", qrUrl: "https://codar-web.speedai.com/qr.png" }),
+    status: async () => { await held; return { state: "error", message: "扫码登录失败" } },
+    pollMs: 60000,
+  })
+  try {
+    const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    await pageFetch(`${page.url}tab`, json({ tab: "sms" })) // before the reload: the listener holds SMS
+    const poll = pageFetch(`${page.url}status`, json({ scene: "scene-6", tab: "scan" })) // the fresh page is on QR
+    await new Promise((r) => setTimeout(r, 50))
+    const said = await (await pageFetch(`${page.url}tab`, json({ tab: "sms" }))).json()
+    assert.equal(said.tab, "sms")
+    release()
+    const answered = await (await poll).json()
+    assert.equal(answered.state, "error")
+    const state = await Promise.race([page.wait().then(() => "settled"), new Promise((res) => setTimeout(() => res("pending"), 400))])
+    assert.equal(state, "pending", "the page's own announcement could not hold the failure")
+  } finally {
+    page.close()
+  }
+})
+
 test("a /tab a script sends cannot end a sign-in the page is doing by SMS", async () => {
   // Reading the terminal failure against the announced tab made any POST /tab
   // authoritative: a script on the leaked URL could send {tab:"scan"} while
