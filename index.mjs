@@ -534,7 +534,15 @@ export async function CodarPlugin(input) {
                 request(`${ACCOUNT}/v1/verification-code`, {
                   method: "POST",
                   body: { phone, name: "user", type: "login", ...captcha },
-                  businessCodes: true,
+                  // No businessCodes gate here: this endpoint's own rule is
+                  // "0 or 200 is a sent code" (sentOk below), and the gate
+                  // refused every code but 200 before sentOk ever saw the
+                  // body — so a top-level {code:0} answered the page a raw
+                  // "code 0" while the same success one wrapper down
+                  // ({code:200,data:{code:0}}) was accepted. sentOk reads
+                  // every refusal itself (refusalWithin), so this endpoint has
+                  // one reader, and it is the one the other shapes of the same
+                  // answer already went through (2026-12-19 review).
                   signal,
                 }),
               (phone, code, signal) => login(phone, code, { signal }),
@@ -1407,9 +1415,14 @@ export async function CodarPlugin(input) {
             if (claimFirst && !claimDenied(words) && !deniedFlat) return withFreeModels({ outcome: "claimed", ...(secs ? { until: safeTime(Date.now() + secs * 1000) } : {}), message: scrub(words, token) || "签到成功" })
             if (pair) return alreadyAnswer(secs)
             // Same gate as the wording above: a code that can carry the day's
-            // statement, no explicit refusal in the chain, and no success word
-            // claiming this attempt first.
-            if (alreadyWordNode && !claimFirst && !deniedFlat && (bc === 200 || bc === 400 || Number.isNaN(bc))) return alreadyAnswer(secs)
+            // statement, no explicit refusal in the chain, no success word
+            // claiming this attempt first — and no failure word, no denial.
+            // The wording roads veto on those two, and the word code must
+            // not be a second road past them: a body that says the request
+            // was too frequent and still carries the day's word code settled
+            // the day over 400/429, so magpie stopped asking and the day's
+            // claim was lost (2026-12-19 review).
+            if (alreadyWordNode && !claimFirst && !deniedFlat && !failedWords(words) && !claimDenied(words) && (bc === 200 || bc === 400 || Number.isNaN(bc))) return alreadyAnswer(secs)
             if (deniedSaid) return { outcome: "failed", message: (secs ? waitIn(scrub(whyOf(e), token), secs) : scrub(whyOf(e), token)) || "签到失败" }
             // The words that name the day ("24小时内仅可领取一次") are the day's
             // statement on the codes that can carry it: 200 (it already went
@@ -1615,7 +1628,12 @@ export async function CodarPlugin(input) {
           }
           return null
         })()
-        if (alreadyWordNode && !claimFirst) return alreadyAnswer(earlySecs)
+        // The same two vetoes the wording road uses: a body that names a
+        // failure (a rate limit, maintenance) or denies the day is not a
+        // settled day, whatever word code it carries. The refusal answer
+        // above reads them the same way, so the two roads cannot settle a
+        // day the vendor only said was busy (2026-12-19 review).
+        if (alreadyWordNode && !claimFirst && !failedWords(words) && !claimDenied(words)) return alreadyAnswer(earlySecs)
         // 401/403 is an expired sign-in (or an account restriction), and what
         // the user sees is the fix, not a code — also read before
         // success:false: in `{code:401, success:false}` the success:false is

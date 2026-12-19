@@ -1383,6 +1383,42 @@ test("a code the vendor refused in the body is not a code it sent", async () => 
   }
 })
 
+test("this endpoint's own success word is 0 at any depth", async () => {
+  // The /send request carried businessCodes: true, whose gate refuses every
+  // code but 200 before sentOk sees the body: a top-level {code:0} — this
+  // endpoint's stated success word, the one sentOk accepts — answered the page
+  // a raw "code 0", while the same success one wrapper down
+  // ({code:200, data:{code:0}}) was accepted (2026-12-19 review). sentOk is
+  // the endpoint's single reader now, so both spellings agree.
+  const captcha = { lot_number: "l", captcha_output: "o", pass_token: "p", gen_time: "1" }
+  for (const body of [{ code: 0 }, { code: 200, data: { code: 0 } }, { code: 200 }, { code: 0, data: {} }]) {
+    const p = await CodarPlugin()
+    const sms = p.auth.methods.find((x) => x.label === "科搭OAuth登录")
+    const ctl = new AbortController()
+    const opened = await sms.authorize({}, { signal: ctl.signal })
+    const real = globalThis.fetch
+    testables.nativeFetch = null
+    globalThis.fetch = async (url, init) => {
+      const u = String(url instanceof Request ? url.url : url)
+      if (u.startsWith("http://127.0.0.1")) return real(url, init)
+      if (new URL(u).pathname === "/v1/verification-code") return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } })
+      return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 })
+    }
+    try {
+      const sent = await pageFetch(`${opened.url}send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: "13800138000", captcha }),
+      })
+      assert.equal(sent.status, 200, `a sent code answered ${sent.status}: ${JSON.stringify(body)}`)
+      assert.equal((await sent.json()).ok, true, `and the page may start its countdown: ${JSON.stringify(body)}`)
+    } finally {
+      globalThis.fetch = real
+      ctl.abort()
+    }
+  }
+})
+
 test("a refusal is the deepest wrapper's answer, and a balance it hides is no balance", async () => {
   // The wrapper can carry a refusal with live-looking fields beside it: an
   // inner 401 whose data still holds a token, an inner success:false whose
@@ -10795,6 +10831,19 @@ test("the same refusal is read the same way whatever HTTP status carries it", as
     const wordCode = await read({ code: 200, data: { code: "already_claimed", retry_after: 82800 } }, status)
     assert.equal(wordCode.outcome, "done", `already_claimed under data settles the day (HTTP ${status})`)
     assert.ok(wordCode.until > Date.now() + 80000000, `with the wait it stated (HTTP ${status})`)
+  }
+  // The word code is not a second road past the two vetoes the wording road
+  // applies: a rate limit, maintenance or "not claimed" sentence beside the
+  // day's word code answered `done` on every status — the error branch took
+  // the word before it read `failedWords`, and the 2xx branch's road had no
+  // veto either (2026-12-19 review). Magpie would stop asking on a day that
+  // was never settled.
+  for (const status of [200, 400, 409, 500]) {
+    for (const message of ["请求过于频繁，请稍后重试", "系统维护中", "You have not already claimed today"]) {
+      const refused = await read({ code: 200, message, data: { code: "already_claimed", retry_after: 3600 } }, status)
+      assert.equal(refused.outcome, "failed", `${message} beside the word code is a failure (HTTP ${status})`)
+      assert.equal(refused.until, undefined, `and no day is settled (HTTP ${status})`)
+    }
   }
 })
 

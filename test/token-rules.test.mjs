@@ -5,7 +5,10 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
+import { readFileSync } from "node:fs"
+
 import { CodarPlugin } from "../index.mjs"
+import { expiredWord, refusalOf } from "../lib/internal.mjs"
 import { testables } from "../lib/internal.mjs"
 
 const {
@@ -167,6 +170,29 @@ test("an account restriction is never marked as an expired sign-in", async () =>
       )
     })
   }
+})
+
+test("one list of expiry words, and the refusal reader reads it", () => {
+  // The words that name a dead sign-in lived in six places with five lists:
+  // `token_invalid` was in three of them and in none of the others, so a
+  // renewal refused with that word was a plain failure on one path and an
+  // expiry on another, and the card showed a generic error where a re-login
+  // is the fix (2026-12-19 review). One exported list now, and this test
+  // holds the refusal reader to it.
+  for (const word of ["invalid_token", "token_expired", "token_invalid", "unauthorized"]) {
+    assert.ok(expiredWord(word), `${word} is not in the shared list`)
+    const refused = refusalOf({ code: 200, error: { code: word } }, 200)
+    assert.equal(refused.signIn, "expired", `${word} is not an expiry to the refusal reader`)
+  }
+  assert.equal(expiredWord("some_other_error"), false, "a word that names no expiry is not one")
+  // and the list is spelled once: a second copy is how the drift started. The
+  // alternation itself is counted, not a single word, because the words also
+  // appear in prose about the defect.
+  const source = readFileSync(new URL("../lib/internal.mjs", import.meta.url), "utf8")
+  assert.equal((source.match(/invalid_token\|token_expired\|token_invalid\|unauthorized/g) ?? []).length, 1, "the expiry words are spelled in more than one place")
+  const plugin = readFileSync(new URL("../index.mjs", import.meta.url), "utf8")
+  const pluginCode = plugin.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n")
+  assert.equal(/token_expired|invalid_token/.test(pluginCode), false, "index.mjs keeps its own copy of the list")
 })
 
 test("the expiry words are classified the same way at every depth", async () => {
