@@ -578,6 +578,29 @@ test("a refusal the page shows has what the page knows cut out of it", async () 
   }
 })
 
+test("an oversized body is answered with 413, and the listener still takes the next request", async () => {
+  // readJson destroyed the request the moment the body crossed MAX_BODY. The
+  // client saw ECONNRESET, no status and no sentence, because a reset killed
+  // the response before the listener could write it (measured 2026-12-19: a
+  // 20 KB POST to /send answered {"error":"ECONNRESET"} and no body).
+  const { startSignIn } = await import("../lib/signinpage.mjs")
+  const page = await startSignIn({
+    sendCode: async () => {},
+    verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
+  })
+  try {
+    const big = JSON.stringify({ phone: "1".repeat(20 * 1024) })
+    const res = await pageFetch(`${page.url}send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: big })
+    assert.equal(res.status, 413, `the oversized body was reset instead of answered: ${res.status}`)
+    assert.match((await res.json()).error, /请求内容过大/, "and says what happened")
+    const after = await pageFetch(`${page.url}send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: "bad" }) })
+    assert.equal(after.status, 400, "the listener still answers the next request")
+    assert.match((await after.json()).error, /手机号/, "and the next request was read, not swallowed")
+  } finally {
+    page.close()
+  }
+})
+
 test("a request body that never arrives is answered, not held open", async () => {
   // readJson had no bound: a client that sent its headers and stopped left the
   // promise pending until the runtime's own five-minute request timeout, with
@@ -1842,6 +1865,40 @@ test("the page hands the vendor's captcha widget the captchaId itself, not a var
     } finally {
       odd.close()
     }
+  } finally {
+    page.close()
+  }
+})
+
+test("a poll's own tab does not rewrite the tab the page last announced", async () => {
+  // The /status handler wrote the poll's tab back into the shared `tab`, and a
+  // poll that was already in flight when the person switched sides put the old
+  // side back — the next request that names no tab was then judged against the
+  // tab the person had left (2026-12-19 review). The poll is still judged by
+  // the tab it was made on; only the shared "page is on" tab stays the page's.
+  const { startSignIn } = await import("../lib/signinpage.mjs")
+  let call = 0
+  const page = await startSignIn({
+    qrcode: async () => ({ scene: "scene-1", qrUrl: "https://codar-web.speedai.com/qr.png" }),
+    status: async () => {
+      call += 1
+      return call === 1 ? { state: "waiting" } : { state: "error", message: "扫码登录失败" }
+    },
+    pollMs: 60000,
+  })
+  try {
+    const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    let r = await pageFetch(`${page.url}tab`, json({ tab: "sms" }))
+    assert.equal((await r.json()).tab, "sms")
+    // a poll made on the QR side, answered while the page is on SMS
+    r = await pageFetch(`${page.url}status`, json({ scene: "scene-1", tab: "scan" }))
+    assert.equal((await r.json()).state, "waiting")
+    // a later request that names no tab is read against the tab the page is
+    // on (SMS): the failure is held for the QR tab, not answered to the host
+    r = await pageFetch(`${page.url}status`, json({ scene: "scene-1" }))
+    assert.equal(r.status, 200)
+    const pending = await Promise.race([page.wait().then(() => "settled"), new Promise((res) => setTimeout(() => res("pending"), 400))])
+    assert.equal(pending, "pending", "the failed QR poll ended the sign-in while the page was on the SMS tab")
   } finally {
     page.close()
   }

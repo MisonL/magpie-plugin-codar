@@ -708,6 +708,50 @@ test("a captcha request that never answers is bounded, and a click during it say
   assert.match(script, /if \(capLoading\) say\("人机验证正在加载/, "a click during the load is answered in words")
 })
 
+test("a widget that never calls back is bounded too", async () => {
+  // The 2026-12-13 bound covered the script load only: a widget whose config
+  // request neither called the init callback nor fired onError left the await
+  // pending, capLoading stayed true, and every click said 人机验证正在加载
+  // with no way out but a reload (2026-12-19 review). Run the page's own
+  // initCaptcha here with the same constant shortened.
+  const html = await pageScript()
+  const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? ""
+  const at = script.indexOf("const initCaptcha")
+  assert.ok(at >= 0, "the page carries the widget init as its own bounded step")
+  const end = script.indexOf("\n})", at)
+  assert.ok(end > at, "and the step is a unit the test can lift out")
+  const source = script.slice(at, end + 3)
+  const run = new Function(
+    "window",
+    "setTimeout",
+    "clearTimeout",
+    "js",
+    "captchaId",
+    "CAPTCHA_MS",
+    `let cap = null\n${source}\nreturn { initCaptcha, widget: () => cap }`,
+  )
+  // A widget that is asked and never answers.
+  const silent = run({ initAlicom4: () => {} }, setTimeout, clearTimeout, (v) => JSON.stringify(v), "cid", 60)
+  const started = Date.now()
+  await assert.rejects(silent.initCaptcha(), /人机验证初始化超时/, "the wait is bounded and says why")
+  assert.ok(Date.now() - started < 5000, "and it does not wait the page's full life")
+  // A widget that answers resolves, and a late second answer cannot settle it
+  // twice.
+  const ok = run({ initAlicom4: (cfg, cb) => { cb({ appendTo() {}, onError() {} }); cb({ appendTo() {}, onError() {} }) } }, setTimeout, clearTimeout, (v) => JSON.stringify(v), "cid", 60)
+  assert.ok(await ok.initCaptcha(), "a widget that answers is the widget")
+  // and a widget that refuses through the config's own onError rejects with
+  // that reason instead of waiting out the bound
+  const bad = run(
+    { initAlicom4: (cfg) => cfg.onError(new Error("captcha refused")) },
+    setTimeout,
+    clearTimeout,
+    (v) => JSON.stringify(v),
+    "cid",
+    5000,
+  )
+  await assert.rejects(bad.initCaptcha(), /captcha refused/, "the widget's own error is the rejection")
+})
+
 test("a failed captcha load puts the flag back and frees the button", async () => {
   const html = await pageScript()
   // the catch of the load, not the `let capReady = false` three lines above it:
@@ -795,6 +839,17 @@ test("a poll that dies after the page finished cannot write over 登录成功", 
   assert.match(script, /const fail = \(m\) => \{\s*\n\s*\/\/[\s\S]*?\n\s*if \(finished\) return/, "fail() refuses to write over a finished screen")
   // and there is still exactly one guard: the screen ends once, from done()
   assert.equal((script.match(/const end = \(id\)/g) ?? []).length, 1, "one last screen")
+})
+
+test("a fresh code and a cleared veil both drop the click-to-redraw handler", async () => {
+  // veil() put a drawQr click handler on the box for the "点击重试" state, and
+  // showQr() never took it off: a fresh code drawn afterwards still redrew
+  // itself on a click (and a cleared veil left the handler behind) (2026-12-19
+  // review). The page script is checked here, so the rule runs on every runner.
+  const html = await pageScript()
+  const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? ""
+  assert.match(script, /const showQr = \(url\) => \{[\s\S]{0,220}?box\.onclick = null/, "showQr clears the box's click handler")
+  assert.match(script, /if \(!text\) \{ box\.className = "qr"; box\.onclick = null; return \}/, "a cleared veil clears it too")
 })
 
 test("a failed redraw is held as a failure, with the refresh button usable", async () => {
