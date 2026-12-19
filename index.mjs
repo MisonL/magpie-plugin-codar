@@ -2057,6 +2057,14 @@ export async function CodarPlugin(input) {
               if (Number.isFinite(n) && n !== 200) numericRefused = true
             }
           }
+          // And the codes under error/detail one wrapper deeper — the walk
+          // the refusal readers make: a word at error.detail.code was read by
+          // the check-in and not here, so the card offered a claim the
+          // check-in called 「今天已领」 (2026-12-20 review).
+          for (const c of deepCodes(node)) {
+            if (c.word) saidCodes.push(c.word)
+            if (Number.isFinite(c.number) && c.number !== 200) numericRefused = true
+          }
         }
         const refusedWord = saidCodes.some((c) => expiredWord(c) || restrictedWord(c))
         const statusRefused = Boolean(status) && (Boolean(refusalWithin(status)) || numericRefused || refusedWord)

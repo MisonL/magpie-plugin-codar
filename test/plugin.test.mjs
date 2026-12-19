@@ -11934,6 +11934,12 @@ test("a refusal one wrapper deeper is named like the one above it", async () => 
   const mixed = { code: 200, error: { code: 401, message: "Invalid token" }, data: { code: 200, data: { code: "already_claimed" } } }
   assert.equal(refusalOf(mixed).code, "401", "the 401 is named, not the word that came with it")
   assert.equal(refusalOf(mixed).signIn, "expired", "and the sign-in is marked expired")
+  // The deep spelling of the pinned restriction-beside-a-day-word body reads
+  // like the one above it: the restriction beside the day's word is named,
+  // not the day's word (2026-12-20 review).
+  const deepMixed = { code: 200, data: { data: { code: "already_claimed", detail: { code: "account_restricted" } } } }
+  assert.equal(errorCodeOf(deepMixed), "account_restricted", "the restriction beside the word is named, at depth too")
+  assert.equal(errorCodeOf({ code: 200, data: { code: "already_claimed", detail: { code: "account_restricted" } } }), "account_restricted", "and the spelling one level up agrees")
   const models = [{ id: "m", context_window: 100, protocol: { type: "openai_chat_completions" } }]
   assert.equal(catalogOf({ code: 200, error: { detail: { code: 500 } }, data: models }), null, "and the catalog refuses it")
   assert.equal(freeModelOf({ code: 200, error: { detail: { code: 500 } }, data: { status: "available", activity_id: "a", free_until: 123 } }), null, "and so does the free model")
@@ -11963,6 +11969,51 @@ test("the check-in reads a word refusal and a sentence one wrapper deeper", asyn
     assert.equal(got.outcome, "failed", `a refusal is a failure over HTTP ${status}`)
     assert.equal(got.message, "失败", `the vendor's sentence survives HTTP ${status}, not ${got.message}`)
   }
+})
+
+
+test("the card and the check-in settle the day the same way", async () => {
+  // The status row read the codes one level deep, while the check-in read
+  // them as deep as the other readers do: a day's word at error.detail.code
+  // settled the day for the check-in and not for the card, which offered a
+  // claim that was already claimed (2026-12-20 review).
+  const p = await CodarPlugin()
+  for (const body of [
+    { code: 200, error: { detail: { code: "already_claimed" } }, data: { isSigned: false, retry_after: 0 } },
+    { code: 200, error: { data: { code: "already_claimed" } }, data: { isSigned: false, retry_after: 0 } },
+    { code: 200, error: { code: "already_claimed" }, data: { isSigned: false, retry_after: 0 } },
+  ]) {
+    const card = await withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 1, agent_token: 0 } },
+        "/v1/agent/balance": { body: { code: 200, data: { balance: 1 } } },
+        "/v1/daily-sign/status": { body },
+        "/api/codar/activities/mine": { body: { code: 200, data: [] } },
+      },
+      async () => p.auth.usage(auth),
+    )
+    const row = (card.windows ?? []).find((w) => w.name === "每日签到")
+    assert.equal(row?.display, "今天已领", `the card settles the day the check-in settled: ${JSON.stringify(row)}`)
+    const got = await withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 1, agent_token: 0 } },
+        "/v1/daily-sign": { body },
+      },
+      async () => p.auth.checkin(auth),
+    )
+    assert.equal(got.outcome, "done", "and the check-in says the same")
+  }
+  const open = await withFetch(
+    {
+      "/v1/gettoken": { body: { code: 200, token: 1, agent_token: 0 } },
+      "/v1/agent/balance": { body: { code: 200, data: { balance: 1 } } },
+      "/v1/daily-sign/status": { body: { code: 200, data: { isSigned: false, retry_after: 0 } } },
+      "/api/codar/activities/mine": { body: { code: 200, data: [] } },
+    },
+    async () => p.auth.usage(auth),
+  )
+  const row = (open.windows ?? []).find((w) => w.name === "每日签到")
+  assert.equal(row?.display, "今天还没领，现在可以领", "and a day nobody claimed is still offered")
 })
 
 test("a dead sign-in is marked expired wherever the gateway put the 401", async () => {
