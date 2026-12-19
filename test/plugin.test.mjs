@@ -1975,6 +1975,58 @@ test("a QR failure that lands after a switch to SMS is held for the QR tab", asy
   }
 })
 
+test("a /tab a script sends cannot end a sign-in the page is doing by SMS", async () => {
+  // Reading the terminal failure against the announced tab made any POST /tab
+  // authoritative: a script on the leaked URL could send {tab:"scan"} while
+  // the person was typing an SMS code, and the next QR failure ended the
+  // sign-in the page's own guarded() was holding for the QR tab. The page
+  // names its own side in every poll, and that word outranks an announcement
+  // (2026-12-19 review).
+  const { startSignIn } = await import("../lib/signinpage.mjs")
+  const page = await startSignIn({
+    qrcode: async () => ({ scene: "scene-4", qrUrl: "https://codar-web.speedai.com/qr.png" }),
+    status: async () => ({ state: "error", message: "扫码登录失败" }),
+    pollMs: 60000,
+  })
+  try {
+    const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    await pageFetch(`${page.url}tab`, json({ tab: "sms" }))
+    await pageFetch(`${page.url}tab`, json({ tab: "scan" })) // the script's word
+    const answered = await (await pageFetch(`${page.url}status`, json({ scene: "scene-4", tab: "sms" }))).json()
+    assert.equal(answered.state, "error")
+    const state = await Promise.race([page.wait().then(() => "settled"), new Promise((res) => setTimeout(() => res("pending"), 400))])
+    assert.equal(state, "pending", "a script's /tab ended the sign-in while the page was on SMS")
+  } finally {
+    page.close()
+  }
+})
+
+test("a reloaded page's own poll is read by the side it names, not the side before it", async () => {
+  // A reload starts a fresh page on the QR tab while the listener still held
+  // the SMS side from before: its poll was held, the page ended its own
+  // screen, and the host sat on the sign-in until the TTL. The poll names the
+  // side the page is on; an announcement older than the poll does not
+  // outrank it (2026-12-19 review).
+  const { startSignIn } = await import("../lib/signinpage.mjs")
+  const page = await startSignIn({
+    qrcode: async () => ({ scene: "scene-5", qrUrl: "https://codar-web.speedai.com/qr.png" }),
+    status: async () => ({ state: "error", message: "该账号当前网络需要短信安全验证" }),
+    pollMs: 60000,
+  })
+  try {
+    const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    await pageFetch(`${page.url}tab`, json({ tab: "sms" }))
+    // the fresh page is on the QR side and asks about its own scene
+    const answered = await (await pageFetch(`${page.url}status`, json({ scene: "scene-5", tab: "scan" }))).json()
+    assert.equal(answered.state, "error")
+    const answer = await Promise.race([page.wait(), new Promise((res) => setTimeout(() => res("timeout"), 2000))])
+    assert.notEqual(answer, "timeout", "the reloaded page's failure never reached the host")
+    assert.match(answer.error, /短信安全验证/, "and it is the vendor's sentence")
+  } finally {
+    page.close()
+  }
+})
+
 test("a QR state the vendor will not finish settles the wait, not five minutes later", async () => {
   // The page stopped polling on an error, but the listener's deferred never
   // settled: magpie sat on the sign-in dialog until the page's TTL ran out,
