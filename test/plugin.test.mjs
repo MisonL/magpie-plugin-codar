@@ -11288,9 +11288,17 @@ test("a body that states code 200 answers alike over the statuses", async () => 
       assert.equal(got.outcome, "claimed", `${label} is a claim over HTTP ${status}, not ${got.outcome}: ${JSON.stringify(body)}`)
     }
   }
+  // A code-less body is still not trusted under an HTTP error: the word (or
+  // the flag) alone may be a gateway shell's text, and that stays pinned here
+  // and at the other gate (a bare success word under an HTTP error is failed).
   for (const status of [400, 409, 500]) {
-    const codeLess = await read({ message: "签到成功" }, status)
-    assert.equal(codeLess.outcome, "failed", `a code-less success word is not a claim over HTTP ${status}, not ${codeLess.outcome}`)
+    for (const [label, body] of [
+      ["a code-less success word", { message: "签到成功" }],
+      ["a code-less success flag", { success: true }],
+    ]) {
+      const codeLess = await read(body, status)
+      assert.equal(codeLess.outcome, "failed", `${label} is not a claim over HTTP ${status}, not ${codeLess.outcome}`)
+    }
   }
 })
 

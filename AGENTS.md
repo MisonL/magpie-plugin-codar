@@ -83,6 +83,7 @@ holds three of them to the same answer.
 - The 403 `client_not_supported` gate is the vendor's policy about which
   clients may use a login credential. It is not a defect and is never worked
   around; the plugin only says so in words the person can act on.
+- A success answer carries no error object. The public catalog answer is `{config_version, data, object, schema_version}` — no `code`, no `error`, no `detail` (measured 2026-12-20). The family's rule reads a 0 under `error`/`detail` as a refusal everywhere, so a success answer carrying `error:{code:0}` would cost the catalog, the balances and the sign-in at once. Nothing of that shape has been seen.
 - The catalog grows and shrinks on the vendor's side. Regenerate, do not edit.
 
 ## Known unknowns
@@ -111,7 +112,7 @@ Measured gaps, not open bugs. Do not "fix" them by guessing:
 
 ## Pending measurements
 
-Two checks are dated rather than done, and neither is a bug. They are here so
+These checks are dated rather than done, and none is a bug. They are here so
 that "we will look at it when the window opens" is a date and a command instead
 of a memory. Nothing in this repository can remind anyone — no timer, no
 watcher — so a check nobody runs is a check that does not exist.
@@ -119,6 +120,7 @@ watcher — so a check nobody runs is a check that does not exist.
 | When | What | How |
 | --- | --- | --- |
 | Monday 2026-12-21, after 03:17 UTC | that the schedule trigger fires at all — checked on 2026-12-14 at 09:12 UTC, six hours after the first slot it could have taken, and **no scheduled run existed**: the only run of this workflow is the `workflow_dispatch` from 2026-12-07. That is measured, not inferred; the reason is not known from here (the workflow is `active`, is on the default branch, and the file parsed well enough for the manual run) | `gh api repos/MisonL/magpie-plugin-codar/actions/workflows/catalog.yml/runs?per_page=20 --jq '.workflow_runs[] \| "\(.created_at) \(.event) \(.conclusion)"'` — if the second slot also passes with no `schedule` event, the weekly gate is not running and the README's note about it is wrong |
+| with the next live credential | whether a success answer ever carries an `error` or `detail` object — the family refuses a 0 there (`{code:200, error:{code:0}}` costs the catalog, the balances and the sign-in at once), and the public catalog answer carries no such object (measured 2026-12-20) | sign in with a live credential and read the login, points and check-in answers, looking at their `error`/`detail` fields |
 | from 2026-12-26, before the token's own expiry (2026-12-28T07:41Z) | whether a renewed sign-in retires the previous token — the vendor refuses to renew early (`400 "Token is not close to expiration"`), so the window is the last day or two of the token's life | back up `~/.config/magpie/plugin-auth.json`, call the refresh hook, then ask the vendor with **both** tokens (check-in is the cheapest read) and note which one answers; write the new token back either way and delete the backup |
 
 ## Traps

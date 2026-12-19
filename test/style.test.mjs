@@ -818,19 +818,50 @@ test("the catalog drift gate runs on a weekly schedule", { timeout: 30000 }, asy
   // bundled catalog drifting from the vendor's (2026-12-19 review). The
   // pending measurement in AGENTS.md is about whether the trigger fires at
   // all; this test holds the file's own shape, which no run can prove.
+  //
+  // A trigger is not a comment and not a schedule in the file's prose: the
+  // first version of this test read any `- cron: "..."` line and never asked
+  // for a `schedule:` at all, so a workflow whose schedule had been deleted
+  // (the cron left in a comment) passed it (2026-12-20 review).
   const file = join(root, ".github", "workflows", "catalog.yml")
   if (!existsSync(file)) {
     t.skip("this is the packed package, not a checkout: the workflows live in the repository")
     return
   }
   const text = readFileSync(file, "utf8")
-  const cron = /- cron:\s*["']([^"']+)["']/.exec(text)?.[1]
-  assert.ok(cron, "catalog.yml states no schedule cron")
+  // Comments are not triggers.
+  const lines = text.split("\n").filter((l) => !/^\s*#/.test(l))
+  const onAt = lines.findIndex((l) => /^on:/.test(l))
+  assert.ok(onAt >= 0, "catalog.yml has no `on:` block")
+  const onBlock = []
+  for (const line of lines.slice(onAt + 1)) {
+    if (/^[A-Za-z_][A-Za-z0-9_-]*:/.test(line)) break
+    onBlock.push(line)
+  }
+  assert.ok(onBlock.some((l) => /^\s*schedule:/.test(l)), "catalog.yml schedules nothing: the weekly drift gate never fires")
+  const cron = onBlock.map((l) => /^\s*-\s*cron:\s*["']([^"']+)["']/.exec(l)).find(Boolean)?.[1]
+  assert.ok(cron, "the schedule states no cron")
   const fields = cron.trim().split(/\s+/)
   assert.equal(fields.length, 5, `cron "${cron}" is a five-field expression`)
-  // A day of the week, not every day: the drift check is a weekly gate, and a
-  // `*` in that field would run it every day against the vendor.
-  assert.match(fields[4], /^(?:\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*|[1-7]|mon|tue|wed|thu|fri|sat|sun)$/i, `cron "${cron}" names a day of the week, not every day`)
-  // The schedule runs the same check a maintainer runs by hand.
-  assert.match(text, /^\s+run: node scripts\/catalog\.mjs --check$/m, "the scheduled job runs catalog.mjs --check")
+  // One day of the week: a range ("1-5", "1-7") runs the check five times a
+  // week or every day, which is not the weekly gate this is, and only the
+  // literal `*` was refused before (2026-12-20 review).
+  assert.match(fields[4], /^(?:[1-7]|mon|tue|wed|thu|fri|sat|sun)$/i, `cron "${cron}" names one day of the week, not a range or a list`)
+  // The scheduled run has to run the check. The step may be written either
+  // way YAML allows (`- run: cmd` and a `run:` on its own line), and it may
+  // not be gated to another event — the schedule would not run it then
+  // (2026-12-20 review).
+  const scope = text.slice(text.indexOf("\njobs:"))
+  const blocks = scope.split(/^ {2}(?=[A-Za-z_][A-Za-z0-9_-]*:$)/m).slice(1)
+  const runs = []
+  for (const block of blocks) {
+    for (const step of parseSteps(block)) {
+      if (runBody(step).trim() === "node scripts/catalog.mjs --check") runs.push({ block, step })
+    }
+  }
+  assert.ok(runs.length > 0, "no job runs node scripts/catalog.mjs --check")
+  for (const { block, step } of runs) {
+    const gates = [...block.split("\n"), ...step.lines].filter((l) => /^\s*if:/.test(l)).join(" ")
+    assert.ok(!/event_name/.test(gates) || /schedule/.test(gates), "the catalog check is gated to another event, so the schedule never runs it")
+  }
 })
