@@ -76,6 +76,7 @@ import {
   expiresAt,
   failureSaid,
   failureSaidWithin,
+  deepCodes,
   refusalSaidWithin,
   sentencesWithin,
   nestedRefusalCode,
@@ -1351,6 +1352,12 @@ export async function CodarPlugin(input) {
               if (num === 401 || num === 403) return true
               const word = typeof c === "string" ? c.trim() : ""
               if (word && !Number.isFinite(Number(word)) && expiredWord(word)) return true
+            }
+            // And one wrapper deeper (error.detail.code): a dead sign-in is
+            // dead wherever the gateway put the 401 (2026-12-20 review).
+            for (const c of deepCodes(node)) {
+              if (c.number === 401 || c.number === 403) return true
+              if (c.word && expiredWord(c.word)) return true
             }
           }
           return false

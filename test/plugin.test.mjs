@@ -11911,6 +11911,53 @@ test("a refusal is the same refusal wherever the gateway put the code", () => {
   assert.equal(runningActivities({ code: 200, data: [act] }).length, 1, "a healthy activities answer still reads")
 })
 
+
+test("a refusal one wrapper deeper is named like the one above it", async () => {
+  // The refusal walk finds a refusal three levels down, and the readers that
+  // name it read one level: the same body was a refusal to one reader and an
+  // empty answer to another — a card with no reason, a dead sign-in that was
+  // not marked expired, and a word refusal nobody read at all (2026-12-20
+  // review).
+  const { refusalOf, errorCodeOf, saidBy, restrictedWithin, catalogOf, freeModelOf } = testables
+  const deep = { code: 200, error: { detail: { code: 401, message: "Invalid token" } } }
+  const shallow = { code: 200, error: { code: 401, message: "Invalid token" } }
+  assert.deepEqual(refusalOf(deep), refusalOf(shallow), "the refusal one wrapper deeper is named the same way")
+  assert.equal(refusalOf(deep).signIn, "expired", "a dead sign-in is marked expired wherever the gateway put the 401")
+  assert.equal(errorCodeOf({ code: 200, error: { detail: { code: "account_restricted" } } }), "account_restricted", "a word refusal one wrapper deeper is read")
+  assert.equal(errorCodeOf({ code: 200, error: { detail: { code: "already_claimed" } } }), "already_claimed", "and so is the day's own word")
+  assert.equal(restrictedWithin({ code: 200, error: { detail: { code: "account_restricted" } } }), true, "a restriction one wrapper deeper is a restriction")
+  assert.equal(saidBy({ code: 200, error: { detail: { message: "失败" } } }), "失败", "the sentence one wrapper deeper is the vendor's sentence")
+  const models = [{ id: "m", context_window: 100, protocol: { type: "openai_chat_completions" } }]
+  assert.equal(catalogOf({ code: 200, error: { detail: { code: 500 } }, data: models }), null, "and the catalog refuses it")
+  assert.equal(freeModelOf({ code: 200, error: { detail: { code: 500 } }, data: { status: "available", activity_id: "a", free_until: 123 } }), null, "and so does the free model")
+})
+
+test("the check-in reads a word refusal and a sentence one wrapper deeper", async () => {
+  // The word code and the sentence a refusal carried one wrapper down were
+  // read by nobody: the check-in answered 「签到成功」 over an
+  // account_restricted it was never told about, and the failure line said
+  // "HTTP 400" where the vendor said 失败 (2026-12-20 review).
+  const p = await CodarPlugin()
+  const read = (body, status) =>
+    withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 1, agent_token: 0 } },
+        "/v1/daily-sign": { body, status },
+      },
+      async () => p.auth.checkin(auth),
+    )
+  const restricted = await read({ code: 200, error: { detail: { code: "account_restricted" } } })
+  assert.equal(restricted.outcome, "failed", "an account restriction is a failure")
+  assert.match(restricted.message, /account_restricted/, `the restriction is named: ${restricted.message}`)
+  const claimed = await read({ code: 200, error: { detail: { code: "already_claimed" } } })
+  assert.equal(claimed.outcome, "done", "the day's own word one wrapper deeper settles the day")
+  for (const status of [200, 400, 500]) {
+    const got = await read({ code: 200, error: { detail: { message: "失败" } } }, status)
+    assert.equal(got.outcome, "failed", `a refusal is a failure over HTTP ${status}`)
+    assert.equal(got.message, "失败", `the vendor's sentence survives HTTP ${status}, not ${got.message}`)
+  }
+})
+
 test("a dead sign-in is marked expired wherever the gateway put the 401", async () => {
   // pointsOf and agentPointsOf took the status from the node's own `code`,
   // which for `{code:200, error:{code:401}}` is the envelope's 200: the
@@ -11921,6 +11968,12 @@ test("a dead sign-in is marked expired wherever the gateway put the 401", async 
     { code: 200, error: { code: 401 }, message: "Invalid token" },
     { code: 200, detail: { code: 401 }, message: "Invalid token" },
     { code: 200, data: { code: 401 }, message: "Invalid token" },
+    // and one wrapper deeper: the same refusal, moved down (2026-12-20
+    // review — the refusal walk found it, and the readers that name it read
+    // one level, so the card lost the reason and the sign-in was not marked
+    // expired)
+    { code: 200, error: { detail: { code: 401, message: "Invalid token" } } },
+    { code: 200, error: { data: { code: 401, message: "Invalid token" } } },
   ]) {
     await withFetch(
       { "POST /v1/gettoken": { body }, "POST /v1/agent/balance": { body } },
