@@ -11227,6 +11227,93 @@ test("the day's wording is read at every wrapper node, like its word code", asyn
   }
 })
 
+test("a denial in any field vetoes the day, and a refusal beside it does too", async () => {
+  // The failure walk reads every field of every node; the denial walk read the
+  // first non-blank string of each node, so a denial in error.message was a
+  // refusal to one reader and nothing to the other and the day settled over
+  // it (2026-12-20 review). The day's statement at a deeper node had the same
+  // shadowing: the deep-word road read it without the chain's vetoes, so
+  // {code:200, message:"失败", data:{code:400, message:"24小时内仅可领取一次"}}
+  // settled the day while the same body without the inner code did not.
+  const p = await CodarPlugin()
+  const read = (body, status) =>
+    withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 1, agent_token: 0 } },
+        "/v1/daily-sign": { body, status },
+      },
+      async () => p.auth.checkin(auth),
+    )
+  const cases = [
+    ["a denial in error.message", { code: 200, message: "24小时内仅可领取一次", error: { message: "Check-in successful? No, not yet" } }],
+    ["a denial in detail.message", { code: 200, message: "24小时内仅可领取一次", detail: { message: "You have not already claimed today" } }],
+    ["a denial in msg", { code: 200, message: "24小时内仅可领取一次", msg: "Check-in successful? No, not yet" }],
+    ["a denial beside a success word", { code: 200, message: "签到成功", error: { message: "Check-in successful? No, not yet" } }],
+    ["a refusal beside the day's statement at depth", { code: 200, message: "失败", data: { code: 400, message: "24小时内仅可领取一次", retry_after: 3600 } }],
+    ["a denial beside the day's statement at depth", { code: 200, message: "Check-in successful? No, not yet", data: { code: 400, message: "24小时内仅可领取一次", retry_after: 3600 } }],
+    ["retry advice beside the day's statement at depth", { code: 200, message: "请稍后再试", data: { code: 400, message: "24小时内仅可领取一次", retry_after: 3600 } }],
+  ]
+  for (const [label, body] of cases) {
+    for (const status of [200, 400, 409, 500]) {
+      const got = await read(body, status)
+      assert.equal(got.outcome, "failed", `${label} is a failure over HTTP ${status}, not ${got.outcome}: ${JSON.stringify(body)}`)
+      assert.equal(got.until, undefined, `${label} settles no day over HTTP ${status}`)
+    }
+  }
+})
+
+test("a body that states code 200 answers alike over the statuses", async () => {
+  // The 2xx road reads the body's own code 200 as the business layer saying
+  // the attempt landed; the HTTP-error road had no such road and read a bare
+  // {code:200} as failed while the same body at HTTP 200 read claimed — the
+  // shape "the same body answers alike whatever HTTP status carries it"
+  // exists to prevent (2026-12-20 review). A code-less body is still not
+  // trusted under an HTTP error: the word alone may be a gateway shell's text,
+  // and that stays pinned below.
+  const p = await CodarPlugin()
+  const read = (body, status) =>
+    withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 1, agent_token: 0 } },
+        "/v1/daily-sign": { body, status },
+      },
+      async () => p.auth.checkin(auth),
+    )
+  for (const [label, body] of [
+    ["a bare code 200", { code: 200 }],
+    ["a code 200 beside a plain word", { code: 200, message: "OK" }],
+  ]) {
+    for (const status of [200, 400, 409, 500]) {
+      const got = await read(body, status)
+      assert.equal(got.outcome, "claimed", `${label} is a claim over HTTP ${status}, not ${got.outcome}: ${JSON.stringify(body)}`)
+    }
+  }
+  for (const status of [400, 409, 500]) {
+    const codeLess = await read({ message: "签到成功" }, status)
+    assert.equal(codeLess.outcome, "failed", `a code-less success word is not a claim over HTTP ${status}, not ${codeLess.outcome}`)
+  }
+})
+
+test("every reader refuses a 0 under error, not only the check-in and the send", async () => {
+  // refusalWithin dropped every 0 because the envelope's own 0 is the send
+  // endpoint's success word, so {code:200, error:{code:0}} was a refusal to
+  // the check-in and the send and nothing at all to the catalog and the
+  // free-model read: the catalog served its list and the free model answered
+  // {available:true}, a campaign the claim write would spend (2026-12-20
+  // review). The envelope's own 0 stays the send's success word; a 0 under
+  // error/detail is a business code that is not 200.
+  const { catalogOf, freeModelOf } = testables
+  const models = [{ id: "m", context_window: 100, protocol: { type: "openai_chat_completions" } }]
+  assert.equal(catalogOf({ code: 200, error: { code: 0 }, data: models }), null, "the catalog refuses it")
+  assert.equal(catalogOf({ code: 200, data: models }).length, 1, "and still serves a clean answer")
+  assert.equal(freeModelOf({ code: 200, error: { code: 0 }, data: { status: "available", activity_id: "a", free_until: 123 } }), null, "the free model refuses it")
+  assert.equal(
+    freeModelOf({ code: 200, data: { status: "available", activity_id: "a", free_until: 123 } }).available,
+    true,
+    "and still answers a clean one",
+  )
+})
+
 test("a code-less success sentence does not settle the day over an HTTP error", async () => {
   // {message:"签到成功，24小时内仅可领取一次"} is this attempt's claim with
   // the rule appended: the success word comes first, so the wording road must

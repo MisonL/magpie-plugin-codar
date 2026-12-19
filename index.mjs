@@ -77,6 +77,7 @@ import {
   failureSaid,
   failureSaidWithin,
   refusalSaidWithin,
+  sentencesWithin,
   nestedRefusalCode,
   NO_ERRORS,
   gateWithin,
@@ -531,11 +532,13 @@ export async function CodarPlugin(input) {
               // 「稍后再试」 there never settled a day.
               if (refusalSaidWithin(body)) return false
               // A numeric refusal under error/detail is a refusal here as it is
-              // to the check-in, a stated 0 included: refusalWithin drops every
-              // 0 because the envelope's own 0 is this endpoint's success word,
+              // to the check-in, a stated 0 included: refusalWithin drops the
+              // envelope's own 0 because that is this endpoint's success word,
               // and a 0 under error.code is not the envelope (2026-12-20
               // review: the check-in refused {code:200,error:{code:0}} while
-              // the send answered {"ok":true}).
+              // the send answered {"ok":true}). A null or a false that codeOf
+              // folds to 0 is the same rule as a stated 0 — a business code
+              // that is not 200 is a refusal, the family's own reading.
               if (nestedRefusalCode(body)) return false
               // codeOf answers NaN for a field that is not there, and NaN ?? x
               // is NaN: a success wrapper with no inner code (`{code:200,
@@ -1127,18 +1130,9 @@ export async function CodarPlugin(input) {
         // middle node of a three-wrapper chain belonged to neither and the same
         // body read `claimed` over HTTP 200 and `failed` over 400/500 while
         // its word-code spelling settled the day everywhere (2026-12-20
-        // review). saidBy(node) already looks one `data` level down, so the
-        // chain repeats a value; the repeat is dropped.
-        const saidChain = (r) => {
-          const out = []
-          let node = r
-          for (let i = 0; i < 9 && node && typeof node === "object" && !Array.isArray(node); i++) {
-            const s = saidBy(node)
-            if (s && out[out.length - 1] !== s) out.push(s)
-            node = node.data
-          }
-          return out
-        }
+        // review). Every field of every node is read, not the first non-blank
+        // string of each: a denial or a day's wording in a second field was
+        // invisible to the readers that used saidBy (2026-12-20 review).
         // dayWords is the sentence the day's checks read when the answer
         // carries more than one: the deepest sentence that names the day wins
         // over the envelope's own words (an outer generic "success" beside an
@@ -1148,7 +1142,7 @@ export async function CodarPlugin(input) {
         const dayWords = (r) => {
           let day = ""
           let first = ""
-          for (const s of saidChain(r)) {
+          for (const s of sentencesWithin(r)) {
             if (!first) first = s
             if (claimedWord(s)) day = s
           }
@@ -1263,7 +1257,7 @@ export async function CodarPlugin(input) {
         // from the whole chain, a denial sitting in another node used to be
         // read by the chosen-words checks alone and the day settled over it
         // (2026-12-20 review).
-        const deniedAnywhere = (r) => saidChain(r).some((s) => claimDenied(s) || successDenied(s))
+        const deniedAnywhere = (r) => sentencesWithin(r).some((s) => claimDenied(s) || successDenied(s))
         // waitIn says how long a refusal lasts, without saying it twice: request()
         // already wrote the header's Retry-After into the message it threw, and the
         // body's own retry_after would otherwise be appended beside it.
@@ -1472,7 +1466,11 @@ export async function CodarPlugin(input) {
             const deniedFlat = saidNo(body.success) || wRefused || Boolean(wordCode && wordCode !== "already_claimed")
             const successSaid = successSaidIn(words) && !failedAnywhere && !deniedSomewhere
             const deep = deepRefusal(body)
-            if (deep && deepAlready(deep)) return alreadyAnswer(deepSecs(deep, secs))
+            // The day's statement at that depth is the day's statement only
+            // when the answer names no failure and no denial anywhere: a
+            // refusal in another node settled the day over a body that says
+            // 失败 (2026-12-20 review).
+            if (deep && deepAlready(deep) && !failedAnywhere && !deniedSomewhere) return alreadyAnswer(deepSecs(deep, secs))
             if (deep) return deepAnswer(deep, secs ? waitIn(failureLine() || "签到失败", secs) : failureLine() || "签到失败")
             // A numeric refusal under error/detail, at any wrapper depth, is a
             // refusal by the same rule the root code follows: the send refused
@@ -1558,6 +1556,15 @@ export async function CodarPlugin(input) {
             const claimStated = claimedWord(words) && !wRefused && !(wordCode && wordCode !== "already_claimed") && !failedAnywhere && !deniedSomewhere && alreadyFirst(words) && (bc === 400 || bc === 200 || Number.isNaN(bc))
             if (claimStated) return alreadyAnswer(secs)
             if (deniedFlat) return { outcome: "failed", message: secs ? waitIn(failureLine() || "签到失败", secs) : failureLine() || "签到失败" }
+            // The body's own code 200 is the business layer saying the attempt
+            // landed, whatever the hop in front of it answered — the 2xx road
+            // reads the same body the same way, and a bare {code:200} read
+            // `failed` here and `claimed` there (2026-12-20 review). A
+            // code-less body is not trusted here: the word alone is a gateway
+            // shell's text (the pinned {message:"签到成功"} at 400 is failed).
+            if (bc === 200 && !claimDenied(words) && !successDenied(words) && !deniedSomewhere && !failedAnywhere) {
+              return withFreeModels({ outcome: "claimed", ...(secs ? { until: safeTime(Date.now() + secs * 1000) } : {}), message: scrub(words, token) || "签到成功" })
+            }
             if (secs) return { outcome: "failed", message: waitIn(failureLine() || "签到失败", secs) }
           }
           return { outcome: "failed", message: failureLine() || "签到失败" }
@@ -1746,7 +1753,11 @@ export async function CodarPlugin(input) {
         // success:false}}}): the envelope says 200 and the refusal is two
         // levels in; read as a claim it settled the day at 0 points.
         const deep = deepRefusal(r)
-        if (deep && deepAlready(deep)) return alreadyAnswer(deepSecs(deep, earlySecs))
+        // The day's statement at that depth is the day's statement only when
+        // the answer names no failure and no denial anywhere: a refusal in
+        // another node settled the day over a body that says 失败
+        // (2026-12-20 review).
+        if (deep && deepAlready(deep) && !failedAnywhere && !deniedSomewhere) return alreadyAnswer(deepSecs(deep, earlySecs))
         if (deep) return deepAnswer(deep, saidCard(waitSaid) || "签到失败")
         // A numeric refusal under error/detail, at any wrapper depth, is a
         // refusal by the same rule the root code follows: the send refused
