@@ -152,11 +152,12 @@ node scripts/catalog.mjs --check   # is lib/catalog.mjs still what the vendor sa
 ```
 
 The tests stub `fetch`; nothing here talks to the vendor. One preflight
-(`scripts/tarball.mjs`, `scripts/check-packed-install.mjs`) reads a
-`127.0.0.1` registry, and a bare `node --test` run may ask
-`registry.npmjs.org` for one check — `CODAR_OFFLINE=1` skips the one ask to
-`registry.npmjs.org`; the local-registry preflights still run, since they need
-no outside network, and no test sends a request to a speedai host. Fixtures follow the
+(`scripts/tarball.mjs`) serves a `127.0.0.1` registry, and a bare
+`node --test` run may ask `registry.npmjs.org` for one check —
+`CODAR_OFFLINE=1` skips the one ask to `registry.npmjs.org`; the local-registry
+preflight still runs, since it needs no outside network, and no test sends a
+request to a speedai host. `scripts/check-packed-install.mjs` installs the two
+local tarballs directly and needs no registry at all. Fixtures follow the
 clock, so they don't expire on a given day. `test/style.test.mjs` pins the
 formatting rules in `.editorconfig` (LF for every shipped text file, one final
 newline for `.mjs` and `.md`, no trailing whitespace and two-space indent for
