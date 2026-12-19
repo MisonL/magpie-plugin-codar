@@ -1516,6 +1516,9 @@ test("the send reads a refusal at any wrapper depth, and a code-less answer is n
     ["a refusal under a top-level success sentence", { code: 200, message: "验证码发送成功", data: { message: "发送失败" } }],
     ["a code-less refusal sentence", { message: "手机号不存在" }],
     ["an empty answer", {}],
+    ["a refusal nested under error.detail", { code: 200, data: { code: 0, error: { detail: { message: "发送失败" } } } }],
+    ["a numeric refusal nested under error.detail", { code: 200, data: { code: 0, error: { detail: { code: 500 } } } }],
+    ["a stated 0 under error", { code: 200, error: { code: 0 } }],
   ]) {
     const got = await send(body)
     assert.equal(got.status, 429, `${label} is not a sent code (${got.status})`)
@@ -11183,11 +11186,43 @@ test("a refusal sentence in error or detail vetoes both spellings of the day's s
     ["the word code beside a detail refusal", { code: 200, detail: { code: 429, message: "太频繁" }, data: { code: "already_claimed", retry_after: 3600 } }],
     ["a success word beside a numeric error refusal", { code: 200, message: "签到成功", error: { code: 500 } }],
     ["a numeric error refusal alone", { code: 200, error: { code: 500 } }],
+    ["the wording beside a nested error refusal", { code: 200, message: "24小时内仅可领取一次", error: { detail: { message: "失败" } } }],
+    ["the wording beside a nested numeric refusal", { code: 200, message: "24小时内仅可领取一次", error: { detail: { code: 500 } } }],
+    ["a stated 0 under error", { code: 200, error: { code: 0 } }],
   ]
   for (const [label, body] of cases) {
     for (const status of [200, 400, 409, 500]) {
       const got = await read(body, status)
       assert.equal(got.outcome, "failed", `${label} is a failure over HTTP ${status}, not ${got.outcome}: ${JSON.stringify(body)}`)
+    }
+  }
+})
+
+test("the day's wording is read at every wrapper node, like its word code", async () => {
+  // The day's word code walked all nine nodes, but the wording was chosen from
+  // the envelope and the deepest node only: a wording at a middle node of a
+  // three-wrapper chain belonged to neither, so the same body read `claimed`
+  // over HTTP 200 and `failed` over 400/500 while its word-code spelling
+  // settled the day everywhere (2026-12-20 review). Both spellings now read
+  // every node, and a denial in another node still vetoes the day.
+  const p = await CodarPlugin()
+  const read = (body, status) =>
+    withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 1, agent_token: 0 } },
+        "/v1/daily-sign": { body, status },
+      },
+      async () => p.auth.checkin(auth),
+    )
+  const cases = [
+    ["the wording at a middle node", { code: 200, data: { data: { message: "24小时内仅可领取一次", data: { message: "x" } } } }, "done"],
+    ["the word code at a middle node", { code: 200, data: { data: { code: "already_claimed", data: { message: "x" } } } }, "done"],
+    ["the wording at a middle node beside a denial", { code: 200, data: { data: { message: "24小时内仅可领取一次", data: { message: "Check-in successful? No, not yet" } } } }, "failed"],
+  ]
+  for (const [label, body, want] of cases) {
+    for (const status of [200, 400, 409, 500]) {
+      const got = await read(body, status)
+      assert.equal(got.outcome, want, `${label} is ${want} over HTTP ${status}, not ${got.outcome}: ${JSON.stringify(body)}`)
     }
   }
 })
