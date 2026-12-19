@@ -11927,6 +11927,13 @@ test("a refusal one wrapper deeper is named like the one above it", async () => 
   assert.equal(errorCodeOf({ code: 200, error: { detail: { code: "already_claimed" } } }), "already_claimed", "and so is the day's own word")
   assert.equal(restrictedWithin({ code: 200, error: { detail: { code: "account_restricted" } } }), true, "a restriction one wrapper deeper is a restriction")
   assert.equal(saidBy({ code: 200, error: { detail: { message: "失败" } } }), "失败", "the sentence one wrapper deeper is the vendor's sentence")
+  // A dead sign-in beside a day-statement word: the sign-in is dead wherever
+  // the gateway put the 401, and the word riding along in the wrapper does
+  // not make it alive — the balance, refresh and QR readers lost the status
+  // the host marks the account signed out by (2026-12-20 review).
+  const mixed = { code: 200, error: { code: 401, message: "Invalid token" }, data: { code: 200, data: { code: "already_claimed" } } }
+  assert.equal(refusalOf(mixed).code, "401", "the 401 is named, not the word that came with it")
+  assert.equal(refusalOf(mixed).signIn, "expired", "and the sign-in is marked expired")
   const models = [{ id: "m", context_window: 100, protocol: { type: "openai_chat_completions" } }]
   assert.equal(catalogOf({ code: 200, error: { detail: { code: 500 } }, data: models }), null, "and the catalog refuses it")
   assert.equal(freeModelOf({ code: 200, error: { detail: { code: 500 } }, data: { status: "available", activity_id: "a", free_until: 123 } }), null, "and so does the free model")
