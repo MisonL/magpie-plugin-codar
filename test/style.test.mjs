@@ -576,11 +576,11 @@ test("every CI job has a budget, and the step's is the one that speaks", async (
   for (const wfFile of wfFiles) {
     const text = readFileSync(join(wfDir, wfFile), "utf8")
     const scope = text.slice(text.indexOf("\njobs:"))
-    const blocks = scope.split(/^ {2}(?=[a-z][a-z0-9-]*:$)/m).slice(1)
+    const blocks = scope.split(/^ {2}(?=[A-Za-z_][A-Za-z0-9_-]*:$)/m).slice(1)
     assert.ok(blocks.length >= 1, `${wfFile} parsed into no jobs`)
     for (const block of blocks) {
       seenJobs++
-      const name = `${wfFile}:${/^([a-z][a-z0-9-]*):/m.exec(block)?.[1] ?? "?"}`
+      const name = `${wfFile}:${/^([A-Za-z_][A-Za-z0-9_-]*):/m.exec(block)?.[1] ?? "?"}`
       const job = / {4}timeout-minutes: (\d+)/.exec(block)?.[1]
       assert.ok(job, `${name} has no timeout-minutes: a job with no budget hangs to the platform default`)
       const jobSteps = parseSteps(block)
@@ -652,7 +652,7 @@ test("the one required check reads every job, and lets only the tag job be skipp
   // `jobs:` is the last top-level key in this file, so slicing from it keeps
   // the `on:` block's two-space keys (push, schedule) out of the list.
   const scope = text.slice(text.indexOf("\njobs:"))
-  const jobs = [...scope.matchAll(/^ {2}([a-z][a-z0-9-]*):$/gm)].map((m) => m[1])
+  const jobs = [...scope.matchAll(/^ {2}([A-Za-z_][A-Za-z0-9_-]*):$/gm)].map((m) => m[1])
   assert.ok(jobs.includes("conclusion"), "the workflow has the job this is about")
   const at = text.indexOf("\n  conclusion:")
   assert.ok(at > 0, "and it is where this reads it")
@@ -809,4 +809,28 @@ test("a link from one document to another lands on a real heading", READING, (t)
     }
   }
   assert.ok(checked > 0, "no cross-document link was checked; the parser or the files moved")
+})
+
+test("the catalog drift gate runs on a weekly schedule", { timeout: 30000 }, async (t) => {
+  // Nothing read this workflow's trigger: the cron could be deleted, turned
+  // into every minute, or left pointing at a day that never comes, and every
+  // test stayed green — while the schedule is the only thing that notices the
+  // bundled catalog drifting from the vendor's (2026-12-19 review). The
+  // pending measurement in AGENTS.md is about whether the trigger fires at
+  // all; this test holds the file's own shape, which no run can prove.
+  const file = join(root, ".github", "workflows", "catalog.yml")
+  if (!existsSync(file)) {
+    t.skip("this is the packed package, not a checkout: the workflows live in the repository")
+    return
+  }
+  const text = readFileSync(file, "utf8")
+  const cron = /- cron:\s*["']([^"']+)["']/.exec(text)?.[1]
+  assert.ok(cron, "catalog.yml states no schedule cron")
+  const fields = cron.trim().split(/\s+/)
+  assert.equal(fields.length, 5, `cron "${cron}" is a five-field expression`)
+  // A day of the week, not every day: the drift check is a weekly gate, and a
+  // `*` in that field would run it every day against the vendor.
+  assert.match(fields[4], /^(?:\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*|[1-7]|mon|tue|wed|thu|fri|sat|sun)$/i, `cron "${cron}" names a day of the week, not every day`)
+  // The schedule runs the same check a maintainer runs by hand.
+  assert.match(text, /^\s+run: node scripts\/catalog\.mjs --check$/m, "the scheduled job runs catalog.mjs --check")
 })
