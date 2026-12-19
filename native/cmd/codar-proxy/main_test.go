@@ -1152,6 +1152,84 @@ func TestWriteReadySerialisesConcurrentPublishes(t *testing.T) {
 	}
 }
 
+// TestPublishReadySerialisesSnapshotAndWrite pins the critical section
+// publishReady owns: the late-stdin goroutine takes its nonce snapshot and
+// writes while the startup publish may already be between the two. Without the
+// lock around both, a publish that read an empty nonce could rename its ready
+// after the one that carries the nonce, and the parent read its own child as
+// "another start" (2026-12-19 review: the mutex lived in a closure in main()
+// and removing it left the whole suite green). The first write is held until
+// the test releases it; the second must not reach its write while the first is
+// held inside publishReady.
+func TestPublishReadySerialisesSnapshotAndWrite(t *testing.T) {
+	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready.json")
+	var nonceMu sync.Mutex
+	nonce := ""
+	snapshot := func() string {
+		nonceMu.Lock()
+		defer nonceMu.Unlock()
+		return nonce
+	}
+	encode := func(n string) []byte { return []byte(n) }
+	firstHeld := make(chan struct{})
+	firstRelease := make(chan struct{})
+	secondReached := make(chan struct{})
+	var orderMu sync.Mutex
+	var writes []string
+	write := func(path string, data []byte) error {
+		orderMu.Lock()
+		first := len(writes) == 0
+		writes = append(writes, string(data))
+		orderMu.Unlock()
+		if first {
+			close(firstHeld)
+			<-firstRelease
+		} else {
+			close(secondReached)
+		}
+		return os.WriteFile(path, data, 0o600)
+	}
+	firstDone := make(chan struct{})
+	go func() {
+		_ = publishReady(ready, snapshot, encode, write)
+		close(firstDone)
+	}()
+	<-firstHeld
+	nonceMu.Lock()
+	nonce = "second"
+	nonceMu.Unlock()
+	secondDone := make(chan struct{})
+	go func() {
+		_ = publishReady(ready, snapshot, encode, write)
+		close(secondDone)
+	}()
+	select {
+	case <-secondReached:
+		close(firstRelease)
+		<-firstDone
+		<-secondDone
+		t.Fatal("the second publish reached its write while the first still held publishReady")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(firstRelease)
+	<-firstDone
+	<-secondDone
+	orderMu.Lock()
+	got := append([]string(nil), writes...)
+	orderMu.Unlock()
+	if len(got) != 2 || got[0] != "" || got[1] != "second" {
+		t.Fatalf("the publishes wrote %q; the newer nonce has to land last", got)
+	}
+	data, err := os.ReadFile(ready)
+	if err != nil {
+		t.Fatalf("the ready file is missing: %v", err)
+	}
+	if string(data) != "second" {
+		t.Fatalf("the ready file holds %q, not the newest nonce", data)
+	}
+}
+
 // TestRemoveReadyAndOwnDirKeepsADirectoryThatIsNotOurs pins the prefix rule on
 // the one cleanup path that deletes a directory. "Whatever holds the ready
 // file" is wider than "this process's own directory": removing it once took a

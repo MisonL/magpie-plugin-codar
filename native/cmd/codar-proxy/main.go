@@ -245,7 +245,7 @@ func main() {
 	}()
 	nonce := ""
 	var nonceMu sync.Mutex
-	// publishMu covers the nonce snapshot and the write together: the
+	// publishReady (below) serialises the nonce snapshot and the write: the
 	// late-stdin goroutine and the first publish at the end of startup can
 	// both publish, and the two share one side file (`<ready>.part`). The
 	// goroutine's late line could land while the first write held it, so the
@@ -254,18 +254,19 @@ func main() {
 	// the snapshot inside the same critical section also keeps a stale
 	// no-nonce write from overwriting a nonce that arrived meanwhile: whoever
 	// writes second reads the nonce as it is then.
-	var publishMu sync.Mutex
 	publish := func() {
 		if *ready == "" {
 			return
 		}
-		publishMu.Lock()
-		defer publishMu.Unlock()
-		nonceMu.Lock()
-		nonce := nonce
-		nonceMu.Unlock()
-		data, _ := json.Marshal(readyInfo(network, addr, os.Getpid(), token, nonce))
-		if err := writeReady(*ready, data); err != nil {
+		err := publishReady(*ready, func() string {
+			nonceMu.Lock()
+			defer nonceMu.Unlock()
+			return nonce
+		}, func(nonce string) []byte {
+			data, _ := json.Marshal(readyInfo(network, addr, os.Getpid(), token, nonce))
+			return data
+		}, writeReady)
+		if err != nil {
 			failStartup("ready file %s: %v", *ready, err)
 		}
 	}
@@ -632,6 +633,22 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 // away, and the second's rename answers ENOENT. The test
 // TestWriteReadySerialisesConcurrentPublishes fires sixteen at once.
 var readyMu sync.Mutex
+
+// publishReady is one publish of the ready file: the nonce snapshot and the
+// write are a single critical section. The late-stdin goroutine and the first
+// publish at the end of startup both come through here, and a publish that
+// started before a nonce arrived must not land after the one that carries it —
+// the ready would lose its nonce and the parent would read its own child as
+// "another start" (2026-12-19 review). The mutex lived in a closure in main()
+// with no test that went red when it was removed; the parameters are what let
+// TestPublishReadyKeepsTheNewestNonce interleave the two calls.
+var publishMu sync.Mutex
+
+func publishReady(path string, snapshot func() string, encode func(nonce string) []byte, write func(string, []byte) error) error {
+	publishMu.Lock()
+	defer publishMu.Unlock()
+	return write(path, encode(snapshot()))
+}
 
 func writeReady(path string, data []byte) error {
 	readyMu.Lock()
