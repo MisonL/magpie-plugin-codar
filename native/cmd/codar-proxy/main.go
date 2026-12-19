@@ -641,7 +641,10 @@ var readyMu sync.Mutex
 // the ready would lose its nonce and the parent would read its own child as
 // "another start" (2026-12-19 review). The mutex lived in a closure in main()
 // with no test that went red when it was removed; the parameters are what let
-// TestPublishReadyKeepsTheNewestNonce interleave the two calls.
+// TestPublishReadySerialisesSnapshotAndWrite interleave the two calls, and
+// TestPublishReadySnapshotsInsideTheCriticalSection pin the snapshot to the
+// section as well (a snapshot taken outside the lock could still read a nonce
+// another publish had already superseded).
 var publishMu sync.Mutex
 
 func publishReady(path string, snapshot func() string, encode func(nonce string) []byte, write func(string, []byte) error) error {

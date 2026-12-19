@@ -1160,15 +1160,18 @@ func TestWriteReadySerialisesConcurrentPublishes(t *testing.T) {
 // "another start" (2026-12-19 review: the mutex lived in a closure in main()
 // and removing it left the whole suite green). The first write is held until
 // the test releases it; the second must not reach its write while the first is
-// held inside publishReady.
+// held inside publishReady — and it must not take its snapshot either, which
+// TestPublishReadySnapshotsInsideTheCriticalSection below pins on its own.
 func TestPublishReadySerialisesSnapshotAndWrite(t *testing.T) {
 	dir := t.TempDir()
 	ready := filepath.Join(dir, "ready.json")
 	var nonceMu sync.Mutex
 	nonce := ""
+	snapshots := atomic.Int32{}
 	snapshot := func() string {
 		nonceMu.Lock()
 		defer nonceMu.Unlock()
+		snapshots.Add(1)
 		return nonce
 	}
 	encode := func(n string) []byte { return []byte(n) }
@@ -1212,6 +1215,16 @@ func TestPublishReadySerialisesSnapshotAndWrite(t *testing.T) {
 		t.Fatal("the second publish reached its write while the first still held publishReady")
 	case <-time.After(200 * time.Millisecond):
 	}
+	// The snapshot is part of the section, not only the write: a second
+	// publish waiting on the lock must not have read the nonce yet. Reading it
+	// outside the lock passed the write-order check above and still let a
+	// publish that started earlier land after the one carrying the nonce.
+	if got := snapshots.Load(); got != 1 {
+		close(firstRelease)
+		<-firstDone
+		<-secondDone
+		t.Fatalf("%d snapshots were taken while the first publish held publishReady; the snapshot has to sit inside the critical section", got)
+	}
 	close(firstRelease)
 	<-firstDone
 	<-secondDone
@@ -1235,6 +1248,70 @@ func TestPublishReadySerialisesSnapshotAndWrite(t *testing.T) {
 // file" is wider than "this process's own directory": removing it once took a
 // caller's directory with it, and nothing in the suite noticed when the rule
 // was deleted (found by mutation, 2026-12-01).
+// TestPublishReadySnapshotsInsideTheCriticalSection pins the snapshot to the
+// critical section directly: the publish that holds publishReady is blocked in
+// its write, and a second publish starting then must not have read the nonce
+// yet. Moving snapshot() above publishMu.Lock() left the interleaving test
+// above green (the writes still serialised) while a publish could read a nonce
+// another publish had already superseded (2026-12-19 review).
+func TestPublishReadySnapshotsInsideTheCriticalSection(t *testing.T) {
+	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready.json")
+	var nonceMu sync.Mutex
+	nonce := ""
+	var reads atomic.Int32
+	snapshot := func() string {
+		nonceMu.Lock()
+		defer nonceMu.Unlock()
+		reads.Add(1)
+		return nonce
+	}
+	encode := func(n string) []byte { return []byte(n) }
+	held := make(chan struct{})
+	release := make(chan struct{})
+	firstWrite := true
+	write := func(path string, data []byte) error {
+		if firstWrite {
+			firstWrite = false
+			close(held)
+			<-release
+		}
+		return os.WriteFile(path, data, 0o600)
+	}
+	firstDone := make(chan struct{})
+	go func() {
+		_ = publishReady(ready, snapshot, encode, write)
+		close(firstDone)
+	}()
+	<-held
+	nonceMu.Lock()
+	nonce = "newer"
+	nonceMu.Unlock()
+	secondDone := make(chan struct{})
+	go func() {
+		_ = publishReady(ready, snapshot, encode, write)
+		close(secondDone)
+	}()
+	time.Sleep(200 * time.Millisecond)
+	readWhileHeld := reads.Load()
+	close(release)
+	<-firstDone
+	<-secondDone
+	if readWhileHeld != 1 {
+		t.Fatalf("%d nonce snapshots were taken while the first publish held the section; the snapshot must wait with the write", readWhileHeld)
+	}
+	if got := reads.Load(); got != 2 {
+		t.Fatalf("want two snapshots (one per publish), got %d", got)
+	}
+	data, err := os.ReadFile(ready)
+	if err != nil {
+		t.Fatalf("reading the ready file: %v", err)
+	}
+	if string(data) != "newer" {
+		t.Fatalf("the ready file holds %q; the newer nonce has to land last", data)
+	}
+}
+
 func TestRemoveReadyAndOwnDirKeepsADirectoryThatIsNotOurs(t *testing.T) {
 	root := t.TempDir()
 
