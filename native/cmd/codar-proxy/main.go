@@ -626,7 +626,7 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 // after the proxy exited (measured 2026-12-12). A stale `.part` of our own is
 // the case that must still work, so EEXIST unlinks the name once and retries —
 // removing a planted link, never the file it names.
-// readyMu serialises the side-file write. publish() already holds publishMu
+// readyMu serialises the side-file write. publishReady (below) holds publishMu
 // around its snapshot-and-write, but writeReady is the primitive that owns
 // `<ready>.part`, and two concurrent calls — from publish's two paths, or from
 // a caller of this function — share that one name: the first rename takes it
