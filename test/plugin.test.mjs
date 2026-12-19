@@ -1419,6 +1419,62 @@ test("this endpoint's own success word is 0 at any depth", async () => {
   }
 })
 
+test("the send reads the vendor's sentence, and refuses alike whatever carried it", async () => {
+  // The code is this endpoint's success word (0 or 200), so the words beside
+  // it are the only thing that can say the code never went out: a body that
+  // numbers itself 0 while stating its own refusal answered {"ok":true} and
+  // the page painted 验证码已发送 over a code the vendor had not sent
+  // (2026-12-19 review). The word code the check-in's reader exempts is the
+  // check-in's day statement; this endpoint sends a code, so it refuses every
+  // word code. And a refusal the vendor spoke with an HTTP status is the same
+  // refusal, so the page answers 429 either way.
+  const captcha = { lot_number: "l", captcha_output: "o", pass_token: "p", gen_time: "1" }
+  const send = async (body, status = 200) => {
+    const p = await CodarPlugin()
+    const sms = p.auth.methods.find((x) => x.label === "科搭OAuth登录")
+    const ctl = new AbortController()
+    const opened = await sms.authorize({}, { signal: ctl.signal })
+    const real = globalThis.fetch
+    testables.nativeFetch = null
+    globalThis.fetch = async (url, init) => {
+      const u = String(url instanceof Request ? url.url : url)
+      if (u.startsWith("http://127.0.0.1")) return real(url, init)
+      if (new URL(u).pathname === "/v1/verification-code") return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
+      return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 })
+    }
+    try {
+      const sent = await pageFetch(`${opened.url}send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: "13800138000", captcha }),
+      })
+      return { status: sent.status, body: await sent.json() }
+    } finally {
+      globalThis.fetch = real
+      ctl.abort()
+    }
+  }
+  for (const [label, body] of [
+    ["a 0 that states a refusal", { code: 0, message: "发送过于频繁，请稍后再试" }],
+    ["a 0 one wrapper down that states a refusal", { code: 200, data: { code: 0, message: "发送失败" } }],
+    ["the check-in's own word code", { code: 200, error: { code: "already_claimed", message: "已领取" } }],
+  ]) {
+    const got = await send(body)
+    assert.equal(got.status, 429, `${label} is a refusal, not a sent code (${got.status})`)
+    assert.equal(got.body.ok, undefined, `${label} must not answer ok`)
+    assert.match(String(got.body.error ?? ""), /请稍后再试|发送失败|已领取/, `${label} keeps the vendor's sentence`)
+  }
+  const http = await send({ code: 429, message: "发送太频繁" }, 429)
+  assert.equal(http.status, 429, `an HTTP refusal is the page's 429 too (${http.status})`)
+  assert.match(String(http.body.error ?? ""), /发送太频繁/, "and it keeps the vendor's sentence")
+  // The success words still are success.
+  for (const body of [{ code: 0 }, { code: 200, data: { code: 0 } }, { code: 200 }, { code: 0, message: "发送成功" }]) {
+    const got = await send(body)
+    assert.equal(got.status, 200, `a sent code answers 200: ${JSON.stringify(body)} (${got.status})`)
+    assert.equal(got.body.ok, true, `and the page may start its countdown: ${JSON.stringify(body)}`)
+  }
+})
+
 test("a refusal is the deepest wrapper's answer, and a balance it hides is no balance", async () => {
   // The wrapper can carry a refusal with live-looking fields beside it: an
   // inner 401 whose data still holds a token, an inner success:false whose
@@ -10932,6 +10988,54 @@ test("the same refusal is read the same way whatever HTTP status carries it", as
       assert.equal(refused.until, undefined, `and no day is settled (HTTP ${status})`)
     }
   }
+})
+
+test("the day's two spellings read alike whatever HTTP status carries them", async () => {
+  // The day's statement is spelled two ways — the wording ("24小时内仅可领取
+  // 一次") and the word code (`already_claimed` under data) — and each was
+  // read by its own road with its own vetoes: the word-code road had no
+  // envelope-code gate and no wrapped-refusal veto, so the same body settled
+  // the day over HTTP 200 and refused it over 400/409/500, and a flat
+  // success:false beside it was refused by one road and settled by the other.
+  // One reading, both spellings, every status.
+  const p = await CodarPlugin()
+  const read = (body, status) =>
+    withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 1, agent_token: 0 } },
+        "/v1/daily-sign": { body, status },
+      },
+      async () => p.auth.checkin(auth),
+    )
+  // [label, body, outcome]
+  const cases = [
+    ["the word code", { code: 200, data: { code: "already_claimed", retry_after: 3600 } }, "done"],
+    ["the word code under a 500 envelope", { code: 500, data: { code: "already_claimed", retry_after: 3600 } }, "failed"],
+    ["the word code under a 0 envelope", { code: 0, data: { code: "already_claimed", retry_after: 3600 } }, "failed"],
+    ["the word code beside a flat success:false", { code: 200, success: false, data: { code: "already_claimed", retry_after: 3600 } }, "done"],
+    ["the word code beside a wrapped success:false", { code: 200, data: { code: "already_claimed", success: false, retry_after: 3600 } }, "failed"],
+    ["the word code beside a denial of the claim", { code: 200, message: "Check-in successful? No, not yet", data: { code: "already_claimed", retry_after: 3600 } }, "failed"],
+    ["the word code beside the day's wording and a denial", { code: 200, message: "Already signed today. Check-in successful? No, not yet", data: { code: "already_claimed", retry_after: 3600 } }, "failed"],
+    ["the wording", { code: 200, message: "24小时内仅可领取一次", data: { retry_after: 3600 } }, "done"],
+    ["the wording under a 500 envelope", { code: 500, message: "24小时内仅可领取一次", data: { retry_after: 3600 } }, "failed"],
+    ["the wording beside a flat success:false", { code: 200, success: false, message: "24小时内仅可领取一次", data: { retry_after: 3600 } }, "done"],
+    ["the wording beside a denial of the claim", { code: 200, message: "24小时内仅可领取一次。Check-in successful? No, not yet", data: { retry_after: 3600 } }, "failed"],
+    ["a rate limit beside the word code", { code: 200, message: "请求过于频繁，请稍后重试", data: { code: "already_claimed", retry_after: 3600 } }, "failed"],
+    ["a refusal wrapped beside the word code", { code: 200, data: { code: "already_claimed", error: { code: 401, message: "Invalid token" }, retry_after: 3600 } }, "failed"],
+    ["another word code at the root", { code: "rate_limited", message: "24小时内仅可领取一次", data: { retry_after: 3600 } }, "failed"],
+  ]
+  for (const [label, body, want] of cases) {
+    for (const status of [200, 400, 409, 500]) {
+      const got = await read(body, status)
+      assert.equal(got.outcome, want, `${label} is ${want} over HTTP ${status}, not ${got.outcome}: ${JSON.stringify(body)}`)
+    }
+  }
+  // and the failure wording is spelled once: the send reads the check-in's
+  // reader because there is one list, not two copies that can drift apart.
+  const source = readFileSync(new URL("../lib/internal.mjs", import.meta.url), "utf8")
+  assert.equal((source.match(/系统开小差/g) ?? []).length, 1, "the failure words are spelled in more than one place")
+  const plugin = readFileSync(new URL("../index.mjs", import.meta.url), "utf8")
+  assert.equal(plugin.includes("系统开小差"), false, "index.mjs keeps its own copy of the failure words")
 })
 
 test("an ordinary long account name and an ordinary long model id are not credentials", async () => {
