@@ -12056,6 +12056,72 @@ test("the card and the check-in settle the day the same way", async () => {
   assert.equal(row?.display, "今天还没领，现在可以领", "and a day nobody claimed is still offered")
 })
 
+test("a word the vendor rewrites is still the day's word, and a refusal beside it is the refusal", async () => {
+  // The gateway has rewritten words to upper case on other endpoints, and the
+  // check-in's readers and refusalWithin compared the literal spelling:
+  // "Already_Claimed" was the day's word to one reader and a refusal to
+  // another. A chain whose first word is the day's word and whose refusal
+  // sits beside it was read as no refusal at all, so the card settled the day
+  // over it (2026-12-20 review).
+  const { refusalOf, refusalWithin, errorCodeOf } = testables
+  for (const spelling of ["Already_Claimed", "already claimed", "ALREADY-CLAIMED"]) {
+    assert.ok(errorCodeOf({ code: 200, data: { code: spelling } }) === spelling, `errorCodeOf keeps ${spelling}`)
+  }
+  for (const body of [
+    { code: "already_claimed", error: { code: "client_not_supported" } },
+    { code: "already_claimed", detail: { code: "account_restricted" } },
+  ]) {
+    assert.notEqual(refusalWithin(body), null, `a refusal beside the day's word is a refusal: ${JSON.stringify(body)}`)
+  }
+  assert.equal(refusalOf({ code: "client_not_supported", detail: { code: "account_restricted" } }).code, "account_restricted", "the restriction is the refusal named when the body carries one")
+  const p = await CodarPlugin()
+  for (const spelling of ["Already_Claimed", "already claimed", "ALREADY-CLAIMED"]) {
+    const got = await withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 1, agent_token: 0 } },
+        "/v1/daily-sign": { body: { code: 200, data: { code: spelling, isSigned: false, retry_after: 3600 } } },
+      },
+      async () => p.auth.checkin(auth),
+    )
+    assert.equal(got.outcome, "done", `${spelling} is the day's word, not a refusal (${got.message})`)
+    const card = await withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 1, agent_token: 0 } },
+        "/v1/agent/balance": { body: { code: 200, data: { balance: 1 } } },
+        "/v1/daily-sign/status": { body: { code: 200, data: { code: spelling, isSigned: false, retry_after: 3600 } } },
+        "/api/codar/activities/mine": { body: { code: 200, data: [] } },
+      },
+      async () => p.auth.usage(auth),
+    )
+    const row = (card.windows ?? []).find((w) => w.name === "每日签到")
+    assert.match(row?.display ?? "", /今天已领/, `${spelling} draws the day as claimed: ${JSON.stringify(row)}`)
+  }
+  for (const body of [
+    { code: "already_claimed", error: { code: "client_not_supported" }, data: { isSigned: false, retry_after: 3600 } },
+    { code: 200, data: { error: { code: "already_claimed" }, detail: { code: "client_not_supported" }, isSigned: false, retry_after: 3600 } },
+  ]) {
+    const got = await withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 1, agent_token: 0 } },
+        "/v1/daily-sign": { body },
+      },
+      async () => p.auth.checkin(auth),
+    )
+    assert.equal(got.outcome, "failed", `the refusal beside the day's word refuses: ${got.message}`)
+    assert.match(got.message, /client_not_supported/, `and names the gate: ${got.message}`)
+    const card = await withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 1, agent_token: 0 } },
+        "/v1/agent/balance": { body: { code: 200, data: { balance: 1 } } },
+        "/v1/daily-sign/status": { body },
+        "/api/codar/activities/mine": { body: { code: 200, data: [] } },
+      },
+      async () => p.auth.usage(auth),
+    )
+    assert.equal((card.windows ?? []).some((w) => w.name === "每日签到"), false, "and the card draws no day over a refusal")
+  }
+})
+
 test("a dead sign-in is marked expired wherever the gateway put the 401", async () => {
   // pointsOf and agentPointsOf took the status from the node's own `code`,
   // which for `{code:200, error:{code:401}}` is the envelope's 200: the

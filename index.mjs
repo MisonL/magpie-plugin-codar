@@ -77,6 +77,7 @@ import {
   failureSaid,
   failureSaidWithin,
   deepCodes,
+  isDayWord,
   refusalSaidWithin,
   sentencesWithin,
   nestedRefusalCode,
@@ -1197,7 +1198,7 @@ export async function CodarPlugin(input) {
             // read as one, a wrapped "Already signed today" was a failure
             // where the day was settled. The wording path judges it.
             const wordCode = errorCodeOf(inner)
-            if (saidNo(inner.success) || refusedCode(innerCode) || (wordCode && wordCode !== "already_claimed")) return inner
+            if (saidNo(inner.success) || refusedCode(innerCode) || (wordCode && !isDayWord(wordCode))) return inner
             deep = inner
           }
           return null
@@ -1212,7 +1213,7 @@ export async function CodarPlugin(input) {
           const deepWords = saidBy(inner)
           const deepCode = codeOf(inner?.code)
           const deepWord = errorCodeOf(inner)
-          return claimedWord(deepWords) && alreadyFirst(deepWords) && !claimDenied(deepWords) && !saidNo(inner?.success) && (deepCode === 400 || deepCode === 200 || Number.isNaN(deepCode)) && (!deepWord || deepWord === "already_claimed")
+          return claimedWord(deepWords) && alreadyFirst(deepWords) && !claimDenied(deepWords) && !saidNo(inner?.success) && (deepCode === 400 || deepCode === 200 || Number.isNaN(deepCode)) && (!deepWord || isDayWord(deepWord))
         }
         // the wait a deep answer states, read where the daily-sign body carries
         // it (the inner object, or the wrapper's own retry_after)
@@ -1468,9 +1469,9 @@ export async function CodarPlugin(input) {
             const w = body.data && typeof body.data === "object" && !Array.isArray(body.data) ? body.data : null
             const wCode = codeOf(w?.code)
             const wWord = errorCodeOf(w)
-            const wRefused = Boolean(w) && (saidNo(w.success) || refusedCode(wCode) || Boolean(wWord && wWord !== "already_claimed"))
+            const wRefused = Boolean(w) && (saidNo(w.success) || refusedCode(wCode) || Boolean(wWord && !isDayWord(wWord)))
             const wordCode = errorCodeOf(body)
-            const deniedFlat = saidNo(body.success) || wRefused || Boolean(wordCode && wordCode !== "already_claimed")
+            const deniedFlat = saidNo(body.success) || wRefused || Boolean(wordCode && !isDayWord(wordCode))
             const successSaid = successSaidIn(words) && !failedAnywhere && !deniedSomewhere
             const deep = deepRefusal(body)
             // The day's statement at that depth is the day's statement only
@@ -1502,7 +1503,7 @@ export async function CodarPlugin(input) {
             const alreadyWordNode = (() => {
               let node = body
               for (let i = 0; i < 9 && node && typeof node === "object" && !Array.isArray(node); i++) {
-                if (errorCodeOf(node) === "already_claimed") return node
+                if (isDayWord(errorCodeOf(node))) return node
                 node = node.data
               }
               return null
@@ -1527,7 +1528,7 @@ export async function CodarPlugin(input) {
             // the vendor's "this attempt did not land" beside the day's
             // statement, and the wording road lets the day win over it (the
             // 2xx road has always read it that way too).
-            const dayRefused = wRefused || Boolean(wordCode && wordCode !== "already_claimed")
+            const dayRefused = wRefused || Boolean(wordCode && !isDayWord(wordCode))
             const pair = bc === 400 && secs && !failedAnywhere && !claimFirst && !claimDenied(words) && !deniedSomewhere && !deniedFlat
             if (claimFirst && !claimDenied(words) && !deniedFlat) return withFreeModels({ outcome: "claimed", ...(secs ? { until: safeTime(Date.now() + secs * 1000) } : {}), message: scrub(words, token) || "签到成功" })
             if (pair) return alreadyAnswer(secs)
@@ -1560,7 +1561,7 @@ export async function CodarPlugin(input) {
             // that can carry it, above), not the day's statement — read as
             // one it settled the day as `done` over HTTP 400 while the same
             // body at HTTP 200 read `claimed` (2026-12-19 review).
-            const claimStated = claimedWord(words) && !wRefused && !(wordCode && wordCode !== "already_claimed") && !failedAnywhere && !deniedSomewhere && alreadyFirst(words) && (bc === 400 || bc === 200 || Number.isNaN(bc))
+            const claimStated = claimedWord(words) && !wRefused && !(wordCode && !isDayWord(wordCode)) && !failedAnywhere && !deniedSomewhere && alreadyFirst(words) && (bc === 400 || bc === 200 || Number.isNaN(bc))
             if (claimStated) return alreadyAnswer(secs)
             if (deniedFlat) return { outcome: "failed", message: secs ? waitIn(failureLine() || "签到失败", secs) : failureLine() || "签到失败" }
             // The body's own code 200 is the business layer saying the attempt
@@ -1662,7 +1663,7 @@ export async function CodarPlugin(input) {
         // wording path below decides what it means); every other word code
         // under `data` is a refusal.
         const wrappedWord = errorCodeOf(wrapped)
-        const wrappedRefused = wrapped && (saidNo(wrapped.success) || refusedCode(wrappedCode) || Boolean(wrappedWord && wrappedWord !== "already_claimed"))
+        const wrappedRefused = wrapped && (saidNo(wrapped.success) || refusedCode(wrappedCode) || Boolean(wrappedWord && !isDayWord(wrappedWord)))
         // The card line: the vendor's words cut to leave the wait's room.
         const saidCard = (tail) => capped(said, tail)
         // A failed card must not read as a claim. The vendor answers some
@@ -1750,7 +1751,7 @@ export async function CodarPlugin(input) {
         // A business code in words is a refusal, as in the catch above: read
         // as "no code" it let the answer's success word settle the day.
         const wordCode = errorCodeOf(r)
-        if (wordCode && wordCode !== "already_claimed") {
+        if (wordCode && !isDayWord(wordCode)) {
           if (expiredWord(wordCode) || code === 401 || code === 403) return { outcome: "failed", message: "登录已过期，请重新登录" }
           if (restrictedWord(wordCode)) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
           if (wordCode === "client_not_supported") return { outcome: "failed", message: CLIENT_GATED }
@@ -1781,7 +1782,7 @@ export async function CodarPlugin(input) {
           // the root and the eight `data` wrappers unwrapped() walks: the same
           // nodes refusalWithin reads, so the two cannot disagree on a body
           for (let i = 0; i < 9 && node && typeof node === "object" && !Array.isArray(node); i++) {
-            if (errorCodeOf(node) === "already_claimed") return node
+            if (isDayWord(errorCodeOf(node))) return node
             node = node.data
           }
           return null
