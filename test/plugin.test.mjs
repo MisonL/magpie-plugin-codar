@@ -12710,9 +12710,10 @@ test("a campaign whose business code says 0 is a refusal to the claim reader too
   // The code review of 2026-12-05: freeModelOf served
   // `{code:200, data:{code:0, status:"available", activity_id:"a"}}` as
   // available while the balance readers refused the identical shape, and a
-  // claim made on it spent a write. refusalWithin ignores a stated 0 by design
-  // (only the send endpoint states 0 as its success word), so this
-  // endpoint carries its own rule, the way the vendor's client does.
+  // claim made on it spent a write. Only the send endpoint states 0 as its
+  // success word; the shared walk refuses it everywhere now, and this
+  // endpoint's own per-node rule still reads the same answer (2026-12-20
+  // review). The assertions below hold whichever of the two refuses first.
   assert.equal(freeModelOf({ code: 200, data: { code: 0, status: "available", activity_id: "a" } }), null, "a stated 0 is a refusal")
   assert.equal(freeModelOf({ code: 200, data: { code: 200, status: "available", activity_id: "a" } }).available, true, "and a healthy answer still reads")
   // The whole chain, not only the deepest node: the rule was applied to the
