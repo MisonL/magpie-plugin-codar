@@ -11966,6 +11966,14 @@ test("a refusal one wrapper deeper is named like the one above it", async () => 
     "client_not_supported",
     "and the same content in another slot answers the same way",
   )
+  // And a refusal inside the wrapper of a shallow day's word is still named:
+  // the day's word is never the refusal while a refusal is present.
+  assert.equal(
+    errorCodeOf({ code: 200, data: { code: "already_claimed", detail: { detail: { code: "client_not_supported" } } } }),
+    "client_not_supported",
+    "a refusal inside the day's word's wrapper is still the refusal",
+  )
+  assert.equal(errorCodeOf({ code: "already_claimed", detail: { code: "account_restricted" } }), "account_restricted", "and a restriction beside the day's word is the restriction")
   const models = [{ id: "m", context_window: 100, protocol: { type: "openai_chat_completions" } }]
   assert.equal(catalogOf({ code: 200, error: { detail: { code: 500 } }, data: models }), null, "and the catalog refuses it")
   assert.equal(freeModelOf({ code: 200, error: { detail: { code: 500 } }, data: { status: "available", activity_id: "a", free_until: 123 } }), null, "and so does the free model")
