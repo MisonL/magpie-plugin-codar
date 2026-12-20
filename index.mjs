@@ -252,6 +252,20 @@ const checkinInFlight = new Map()
 // the token due share one POST /v1/token/refresh; the entry goes when it
 // settles, so the next renewal is a new one (2026-12-02 review).
 const renewing = new Map()
+// earlyRenewals remembers, for a short while, a token the vendor said is too
+// early to renew. The host renews at a five-minute lead and calls the hook
+// from every request that finds the token due, so without this a renewal
+// window cost one guaranteed-refused POST per request. The entry is dropped
+// when the token changes or another failure happens (2026-12-20 review).
+const earlyRenewals = new Map()
+const EARLY_RENEWAL_MS = 60 * 1000
+const rememberEarly = (token) => {
+  if (earlyRenewals.size >= 16) earlyRenewals.delete(earlyRenewals.keys().next().value)
+  earlyRenewals.set(token, Date.now())
+}
+// The suite makes several hooks on one token in a row; a refused-early note
+// from one fixture must not answer the next one.
+testables.resetEarlyRenewal = () => earlyRenewals.clear()
 
 // catalogCache holds the vendor's model list per account for a few minutes.
 // The host draws the provider list more often than the vendor adds a model,
@@ -826,6 +840,8 @@ export async function CodarPlugin(input) {
             e.signIn = "expired"
             throw e
           }
+          const early = earlyRenewals.get(token)
+          if (early && Date.now() - early < EARLY_RENEWAL_MS) return renewResult(token)
           let next
           try {
             next = await refreshToken(token)
@@ -839,7 +855,11 @@ export async function CodarPlugin(input) {
             // vendor gives (status 400, no business code); if it ever changes,
             // this falls back to the error path below, which is what happens
             // today.
-            if (/not close to expiration/i.test(String(e?.message ?? ""))) return renewResult(token)
+            if (/not close to expiration/i.test(String(e?.message ?? ""))) {
+              rememberEarly(token)
+              return renewResult(token)
+            }
+            earlyRenewals.delete(token)
             // The host keeps a failed renewal's sentence in memory and shows or
             // logs it (host.js's unrenewed, renewed:false), and the request it
             // came from carried the token: cut it here as every card line is
@@ -857,6 +877,7 @@ export async function CodarPlugin(input) {
             if (typeof e?.signIn === "string" && e.signIn) out.signIn = e.signIn
             throw out
           }
+          earlyRenewals.delete(token)
           return renewResult(next)
         })().finally(() => renewing.delete(token))
         // Registered before it is awaited, so a caller that arrives while the
@@ -1272,11 +1293,11 @@ export async function CodarPlugin(input) {
         // waitIn says how long a refusal lasts, without saying it twice: request()
         // already wrote the header's Retry-After into the message it threw, and the
         // body's own retry_after would otherwise be appended beside it.
-        // The card reads at most 400 code points (see scrub). A message that
-        // appends its tail — the wait — after the cut pushed the whole line
-        // past the cap, so the tail's room is reserved before the vendor's
-        // words are cut.
-        const capped = (said, tail) => cut(said, Math.max(0, 400 - [...tail].length)) + tail
+        // The host keeps 300 code points of a check-in message (host.js's
+        // checkinOf slices r.message), not the 400 the card's scrub bound
+        // would allow. A tail appended after a 400-point cut was dropped by
+        // the host, so its room is reserved inside 300 (2026-12-20 review).
+        const capped = (said, tail) => cut(said, Math.max(0, 300 - [...tail].length)) + tail
         const waitIn = (said, secs) => capped(said, said.includes("后可重试") ? "" : `（约 ${humanSecs(secs)}后可重试）`)
 
 
@@ -1321,11 +1342,11 @@ export async function CodarPlugin(input) {
             got = null
           }
           if (!got) return answer
-          // The card reads at most 400 code points (see scrub), so the
-          // suffix's room is reserved before the vendor's words are cut —
-          // otherwise a long sentence pushed the whole suffix off the line.
+          // The host keeps 300 code points of the check-in message, so the
+          // suffix's room is reserved inside 300 — otherwise a long sentence
+          // pushed the whole suffix past the host's cut (2026-12-20 review).
           const tail = "；已领取免费模型"
-          return { ...answer, message: cut(String(answer.message ?? ""), Math.max(0, 400 - [...tail].length)) + tail }
+          return { ...answer, message: cut(String(answer.message ?? ""), Math.max(0, 300 - [...tail].length)) + tail }
         }
 
         // Points before claiming: the server's success answer carries no
@@ -2359,7 +2380,11 @@ export async function CodarPlugin(input) {
           // skipped that check entirely (2026-11-27 review). pasted tokens and
           // short keys are already cut from what reaches this point.
           const named = usernameOf(token)
-          const held = named ? catalogCache.get(who) : null
+          // The host asks for a fresh read (Fetch models / Refresh / sync) with
+          // options.refresh; the cache is what that flag exists to bypass
+          // (2026-12-20 review).
+          const force = options?.refresh === true
+          const held = named && !force ? catalogCache.get(who) : null
           if (held && Date.now() - held.at < CATALOG_TTL_MS) {
             // a held read is still a use: move it to the end, the same way
             // delete-before-set does on a refresh. Without this, LRU is only
@@ -2368,7 +2393,7 @@ export async function CodarPlugin(input) {
             catalogCache.delete(who)
             catalogCache.set(who, held)
           }
-          let list = held && Date.now() - held.at < CATALOG_TTL_MS ? held.list : null
+          let list = !force && held && Date.now() - held.at < CATALOG_TTL_MS ? held.list : null
           if (!list) {
             const body = await request(`${API}${CATALOG_PATH}`, { method: "GET", token, fetchImpl, ...(options?.signal ? { signal: options.signal } : {}) })
             // The key goes to catalogOf so the token is cut out of the raw
@@ -2401,10 +2426,13 @@ export async function CodarPlugin(input) {
           // already resolved (the api the user may have set, possibly a
           // self-hosted proxy), see apiBase.
           const known = new Set(CATALOG.map((m) => m.id))
-          // Each surviving user entry carries its id, as the config hook writes
-          // it: the host builds a row from m.id, and an entry saved by an older
-          // version (or written by hand) may lack it.
-          const own = Object.fromEntries(Object.entries(given).filter(([id]) => !known.has(id)))
+          // The live list merges the user's entry onto the vendor's for the
+          // same id, the way the config hook does: a price or limit the person
+          // changed stays, and the fields they did not touch stay the
+          // vendor's. An entry the user added and the vendor does not list
+          // still survives; one under an id the embedded catalog knows but the
+          // vendor has dropped follows the vendor (2026-12-20 review, README's
+          // "a price or limit you changed keeps your value").
           // If the vendor catalog has a record with id `__proto__`, it is an
           // own key after fromEntries/spread (it does not pollute this table),
           // but the host's next step with this list is bracket assignment
@@ -2414,7 +2442,15 @@ export async function CodarPlugin(input) {
           // vendor's rate) reaches the host here: modelOf carries it, and
           // only this hook's answer is read for it (host.js's config-model
           // path copies its own key list, which has no rate).
-          const merged = noMagicKeys({ ...own, ...modelsOf(list, (id) => apiBase(provider, id)) })
+          const vendor = modelsOf(list, (id) => apiBase(provider, id))
+          const pairs = Object.entries(vendor)
+          const at = new Map(pairs.map(([id], i) => [id, i]))
+          for (const [id, entry] of Object.entries(given)) {
+            if (MAGIC_KEYS.has(id)) continue
+            if (at.has(id)) pairs[at.get(id)] = [id, mergeModel(vendor[id], entry)]
+            else if (!known.has(id)) pairs.push([id, entry])
+          }
+          const merged = noMagicKeys(Object.fromEntries(pairs))
           // The records read together: a token split into pieces narrower
           // than a window, each with a label of its own, leaves no record
           // carrying a run — but the pieces in order are the token, and it

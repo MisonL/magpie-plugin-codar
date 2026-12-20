@@ -120,6 +120,8 @@ async function withFetch(routes, fn) {
   // The vendor's catalog is held per account for five minutes; a fixture's
   // answer must not be the next fixture's answer.
   testables.resetCatalogCache?.()
+  // One fixture's "too early to renew" note must not answer the next.
+  testables.resetEarlyRenewal?.()
   const real = globalThis.fetch
   // Every test in this file runs with the native transport off (see the top),
   // so a developer with a built native/bin does not see these routes bypassed.
@@ -333,7 +335,16 @@ test("a renewal the vendor says is early is not a failure", async () => {
   const live = await auth()
   const given = await withFetch(
     { "POST /v1/token/refresh": { status: 400, body: { message: "Token is not close to expiration" } } },
-    async () => p.auth.refresh(live),
+    async (calls) => {
+      const first = await p.auth.refresh(live)
+      // The host's five-minute lead calls this hook from every request that
+      // finds the token due; a guaranteed-refused POST each time is what the
+      // short memory prevents (2026-12-20 review).
+      const second = await p.auth.refresh({ ...live })
+      assert.equal(calls.length, 1, `the vendor was asked ${calls.length} times for one early renewal`)
+      assert.equal(second.access, TOKEN, "the remembered answer is the same token")
+      return first
+    },
   )
   assert.equal(given.type, "success", "the hook answers with a sign-in result, not an error")
   assert.equal(given.access, TOKEN, "and hands back the same token it was given")
@@ -2817,9 +2828,10 @@ test("a campaign read a level in refused is not claimed", async () => {
 })
 
 test("the claim's sentence leaves the vendor's words room to be cut, not cut short", async () => {
-  // The card reads at most 400 code points, and the vendor's own words are cut
-  // to that bound. Cutting first and appending the claim afterwards pushed the
-  // whole "；已领取免费模型" past the bound, so the card never said it.
+  // The host keeps 300 code points of a check-in message, and the vendor's own
+  // words are cut inside that bound. Cutting first and appending the claim
+  // afterwards pushed the whole "；已领取免费模型" past the host's cut, so the
+  // card never said it.
   const p = await CodarPlugin()
   const long = "签".repeat(500)
   const r = await withFetch(
@@ -2831,7 +2843,7 @@ test("the claim's sentence leaves the vendor's words room to be cut, not cut sho
     },
     async () => p.auth.checkin(auth),
   )
-  assert.equal([...r.message].length, 400, "the card's bound still holds")
+  assert.equal([...r.message].length, 300, "the host's check-in bound still holds")
   assert.match(r.message, /已领取免费模型$/, "and the claim survives at the end of it")
 })
 
@@ -3616,7 +3628,15 @@ test("the vendor's catalog is read once per account, not once per render", async
   // every few weeks; five minutes of staleness is cheaper than a picker that
   // waits on the network every time it opens.
   const p = await CodarPlugin()
-  const given = { id: "codar", models: { "mine": modelOf({ id: "mine" }) } }
+  const given = {
+    id: "codar",
+    models: {
+      "mine": modelOf({ id: "mine" }),
+      // an edit to a model the vendor still lists: name, a limit and the wire
+      // protocol the person set must survive the live read (README's promise)
+      "new-model": { name: "我的名字", limit: { output: 1234 }, provider: { npm: "user-wire" } },
+    },
+  }
   let reads = 0
   const body = { catalog: { data: [{ id: "new-model", display_name: "New", context_window: 2000, input_modalities: ["text"], output_modalities: ["text"], protocol: { type: "openai_chat_completions" } }] } }
   const real = globalThis.fetch
@@ -3629,6 +3649,14 @@ test("the vendor's catalog is read once per account, not once per render", async
     const a = await p.provider.models(given, { auth: await auth() })
     const b = await p.provider.models(given, { auth: await auth() })
     assert.equal(reads, 1, `the catalog was read ${reads} times for two renders`)
+    // the host's explicit refresh bypasses the held read (2026-12-20 review)
+    const c = await p.provider.models(given, { auth: await auth(), refresh: true })
+    assert.equal(reads, 2, `a forced refresh answered from the cache: ${reads} reads`)
+    assert.equal(c["new-model"]?.name, "我的名字", "the user's name survived the forced read")
+    assert.equal(c["new-model"]?.limit?.output, 1234, "the user's limit survived the forced read")
+    assert.equal(c["new-model"]?.provider?.npm, "user-wire", "the user's wire protocol survived the forced read")
+    assert.equal(a["new-model"]?.name, "我的名字", "the cached render kept the user's name too")
+    assert.equal(b["new-model"]?.limit?.output, 1234, "the second render kept the user's limit")
     // the vendor's entry arrives and the user's own survives, as on every other
     // road through this hook
     assert.deepEqual(Object.keys(a ?? {}).sort(), ["mine", "new-model"], "the first render did not use the vendor's answer")
@@ -5962,7 +5990,8 @@ test("the six promises no test used to pin", async () => {
   // 4. a vendor name a card can hold: no longer than 120 characters.
   const long = catalogOf({ data: [{ id: "m", display_name: "名".repeat(300), protocol: { type: "openai_chat_completions" } }] })
   assert.equal(long[0].name.length, 120, "an endless vendor name is cut to what a card reads")
-  // 5. a vendor message a card can hold: at most 400 characters.
+  // 5. a vendor message the host can hold: at most 300 characters (the
+  //    check-in's own bound; the card's scrub bound is 400).
   const shout = await withFetch(
     {
       "/v1/gettoken": { body: { code: 200, token: 500, agent_token: 0 } },
@@ -5970,7 +5999,7 @@ test("the six promises no test used to pin", async () => {
     },
     async () => p.auth.checkin(auth),
   )
-  assert.equal(shout.message.length, 400, "an endless vendor message is cut too")
+  assert.equal(shout.message.length, 300, "an endless vendor message is cut too")
   // 6. a base the user set keeps its path clean: one slash, so the URL magpie
   //    builds is not "...//chat/completions".
   const base = await withFetch(
@@ -9907,14 +9936,14 @@ test("an already-claimed statement is read whatever code the error carried", asy
 
 test("the card's cap counts code points, not UTF-16 units", async () => {
   // A message of CJK beside a wait: cutting by .length would keep half again
-  // as many characters as the card reads.
+  // as many characters as the host keeps.
   const p = await CodarPlugin()
   const long = "签到失败，请稍后重试。".repeat(60)
   const r = await withFetch(
     { "/v1/gettoken": { body: { code: 200, token: 100, agent_token: 0 } }, "/v1/daily-sign": { body: { code: 429, message: long, data: { retry_after: 60 } } } },
     async () => p.auth.checkin(auth),
   )
-  assert.ok([...r.message].length <= 400, `the card reads at most 400 code points: ${[...r.message].length}`)
+  assert.ok([...r.message].length <= 300, `the host keeps at most 300 code points: ${[...r.message].length}`)
   assert.match(r.message, /1 分钟后可重试/)
 })
 
@@ -12765,6 +12794,8 @@ test("the catalog cache evicts the least recently used credential, not the oldes
   // set line left all 468 tests green (2026-12-05 test review).
   const p = await CodarPlugin()
   testables.resetCatalogCache?.()
+  // One fixture's "too early to renew" note must not answer the next.
+  testables.resetEarlyRenewal?.()
   const given = { id: "codar", models: {} }
   const token = (n) => mkToken({ username: `user_${n}`, exp: 9999999999 })
   await withFetch(
@@ -12797,6 +12828,8 @@ test("an opaque token's catalog takes no held slot, and is asked for each time",
   // catalog (2026-12-19 review).
   const p = await CodarPlugin()
   testables.resetCatalogCache?.()
+  // One fixture's "too early to renew" note must not answer the next.
+  testables.resetEarlyRenewal?.()
   const given = { id: "codar", models: {} }
   const opaque = "opaque_credential_shape_0123456789abcdef"
   let asked = 0
