@@ -11953,6 +11953,19 @@ test("a refusal one wrapper deeper is named like the one above it", async () => 
     "account_restricted",
     "and so is a restriction",
   )
+  // The mirror of the gate body: the day's word at the node's own code and
+  // the gate one level inside it. The gate is still the refusal, and the same
+  // content in another slot answers the same way (2026-12-20 review).
+  assert.equal(
+    errorCodeOf({ code: 200, error: { detail: { code: "already_claimed", detail: { code: "client_not_supported" } } } }),
+    "client_not_supported",
+    "the gate inside the day's word is the refusal",
+  )
+  assert.equal(
+    errorCodeOf({ code: 200, data: { data: { code: "already_claimed", detail: { code: "client_not_supported" } } } }),
+    "client_not_supported",
+    "and the same content in another slot answers the same way",
+  )
   const models = [{ id: "m", context_window: 100, protocol: { type: "openai_chat_completions" } }]
   assert.equal(catalogOf({ code: 200, error: { detail: { code: 500 } }, data: models }), null, "and the catalog refuses it")
   assert.equal(freeModelOf({ code: 200, error: { detail: { code: 500 } }, data: { status: "available", activity_id: "a", free_until: 123 } }), null, "and so does the free model")
@@ -11980,6 +11993,9 @@ test("the check-in reads a word refusal and a sentence one wrapper deeper", asyn
   const gated = await read({ code: 200, error: { detail: { code: "client_not_supported", detail: { code: "already_claimed" } } } })
   assert.equal(gated.outcome, "failed", "a client gate one wrapper deeper is not settled by the day's word inside it")
   assert.match(gated.message, /client_not_supported/, `the gate is named: ${gated.message}`)
+  const gatedInside = await read({ code: 200, error: { detail: { code: "already_claimed", detail: { code: "client_not_supported" } } } })
+  assert.equal(gatedInside.outcome, "failed", "and the mirror body refuses too")
+  assert.match(gatedInside.message, /client_not_supported/, `the gate is named there as well: ${gatedInside.message}`)
   for (const status of [200, 400, 500]) {
     const got = await read({ code: 200, error: { detail: { message: "失败" } } }, status)
     assert.equal(got.outcome, "failed", `a refusal is a failure over HTTP ${status}`)
