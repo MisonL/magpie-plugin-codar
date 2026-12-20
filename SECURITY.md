@@ -46,7 +46,7 @@ you**. Against another process running as you it does not, and cannot: that
 process can read your `plugin-auth.json`, your shell history and this plugin's
 files, so it already has what the defences protect.
 
-Two consequences worth stating, because they look like findings and are not:
+Three consequences worth stating, because they look like findings and are not:
 
 - The Go proxy's ready file carries a nonce that proves the answer came from
   the child this plugin spawned. The nonce travels to the child on its stdin
@@ -56,6 +56,15 @@ Two consequences worth stating, because they look like findings and are not:
   (2026-12-14 review).
 - In unix-socket mode the proxy takes no request token: the socket is `0600` in
   a `0700` directory, which is a boundary between users, not within one.
+- The sign-in page's path token travels to the browser in the opener's command
+  line, so on a machine where other users can read process arguments they can
+  learn it and drive the listener with any headers they like — `Host` and
+  `Origin` are browser-side guards only, not authentication. What stands between
+  such a program and a finished sign-in is that the listener binds loopback, that
+  the token is random and short-lived, and that the vendor still asks for its
+  captcha and for the SMS code that arrives on the person's phone. A report that
+  consists only of "the header check does not stop a local program" is that
+  residual risk, documented here, not a new finding (2026-12-20 review).
 
 A report that needs a same-user attacker to be useful is a hardening
 suggestion, not a vulnerability. The exception is a same-user step that leads

@@ -1472,6 +1472,22 @@ func TestTheHostCheckedIsTheHostDialled(t *testing.T) {
 // process can read /proc/<pid>/environ, so a secret in there is one the process
 // this defends against could read too (2026-12-14 review). The environment is
 // still honoured for a hand-run, but only in main, never here.
+func TestLateStdinWinsOverTheEnvironmentFallback(t *testing.T) {
+	// After the grace, the start may hold an env-derived nonce. A line from
+	// this spawn must replace it, and the caller must republish; an empty line
+	// changes nothing. This is the rule, not a timed main(): the goroutine
+	// reads it through here.
+	if got, changed := lateNonce("from-stdin", "planted"); got != "from-stdin" || !changed {
+		t.Fatalf("lateNonce(from-stdin, planted) = %q, %v; want from-stdin, true", got, changed)
+	}
+	if got, changed := lateNonce("same", "same"); got != "same" || changed {
+		t.Fatalf("lateNonce(same, same) = %q, %v; want same, false", got, changed)
+	}
+	if got, changed := lateNonce("", "planted"); got != "planted" || changed {
+		t.Fatalf("lateNonce(, planted) = %q, %v; want planted, false", got, changed)
+	}
+}
+
 func TestTheReadyCarriesTheParentsNonce(t *testing.T) {
 	got := readyInfo("unix", "/tmp/x/proxy.sock", 4242, "", "0123456789abcdef")
 	if got["nonce"] != "0123456789abcdef" {
@@ -1633,5 +1649,110 @@ func TestFanInIsBounded(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("a full proxy answered %d, not 503", resp.StatusCode)
+	}
+}
+
+// dialTestUpstream points a provider transport at a local TLS test server, the
+// same escape hatch the forwarding tests use.
+func dialTestUpstream(upstream *httptest.Server) *http.Transport {
+	tr := newProviderTransport("https://api.claw.speedai.com")
+	tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := net.Dial("tcp", strings.TrimPrefix(upstream.URL, "https://"))
+		if err != nil {
+			return nil, err
+		}
+		tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"http/1.1"}})
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			conn.Close()
+			return nil, err
+		}
+		return tlsConn, nil
+	}
+	return tr
+}
+
+// TestBodylessPostKeepsTheSidecarsFraming pins the wire shape of a POST with
+// no body: the sidecar sends Content-Length: 0. Wrapping http.NoBody in the
+// size cap made Go's transport chunk-encode it instead (2026-12-20 review).
+func TestBodylessPostKeepsTheSidecarsFraming(t *testing.T) {
+	type seen struct {
+		method        string
+		contentLength int64
+		transfer      []string
+		header        http.Header
+	}
+	got := make(chan seen, 1)
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- seen{r.Method, r.ContentLength, r.TransferEncoding, r.Header.Clone()}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer upstream.Close()
+	f := &forwarder{clients: map[string]*http.Client{"api.claw.speedai.com": {Transport: dialTestUpstream(upstream)}}}
+	for _, setLength := range []bool{false, true} {
+		req := httptest.NewRequest("POST", "http://api.claw.speedai.com/v1/token/refresh", nil)
+		req.Host = "api.claw.speedai.com"
+		if setLength {
+			req.Header.Set("Content-Length", "0")
+		}
+		req.Header.Set("Authorization", "Bearer t")
+		rec := httptest.NewRecorder()
+		f.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("bodyless POST (Content-Length header %v) answered %d: %s", setLength, rec.Code, rec.Body.String())
+		}
+		s := <-got
+		if s.method != "POST" || s.contentLength != 0 {
+			t.Errorf("bodyless POST arrived as %s cl=%d, want POST cl=0", s.method, s.contentLength)
+		}
+		if len(s.transfer) != 0 {
+			t.Errorf("bodyless POST was forwarded with Transfer-Encoding %v, want none", s.transfer)
+		}
+		if got := s.header.Get("Content-Length"); got != "0" {
+			t.Errorf("bodyless POST carried Content-Length %q, want 0", got)
+		}
+	}
+}
+
+// TestOversizedRequestBodyAnswers413 pins the status of a body over the cap:
+// it is this proxy refusing its own caller, not an upstream failure.
+func TestOversizedRequestBodyAnswers413(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer upstream.Close()
+	f := &forwarder{clients: map[string]*http.Client{"api.claw.speedai.com": {Transport: dialTestUpstream(upstream)}}}
+	big := strings.Repeat("a", 33<<20)
+	req := httptest.NewRequest("POST", "http://api.claw.speedai.com/v1/daily-sign", strings.NewReader(big))
+	req.Host = "api.claw.speedai.com"
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	f.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("a 33 MiB body answered %d, want 413: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "http: request body too large") {
+		t.Errorf("the 413 carried Go's internal text: %q", rec.Body.String())
+	}
+}
+
+// TestLocalhostMustResolveToLoopback pins the resolved-address rule: a hosts
+// entry that points localhost somewhere else is not a loopback listener.
+func TestLocalhostMustResolveToLoopback(t *testing.T) {
+	old := lookupIP
+	defer func() { lookupIP = old }()
+	lookupIP = func(host string) ([]net.IP, error) { return []net.IP{net.ParseIP("192.0.2.1")}, nil }
+	if err := loopbackTCPAddress("localhost:0"); err == nil {
+		t.Fatal("localhost resolving to 192.0.2.1 was accepted")
+	}
+	lookupIP = func(host string) ([]net.IP, error) { return nil, errors.New("no such host") }
+	if err := loopbackTCPAddress("localhost:0"); err == nil {
+		t.Fatal("localhost that does not resolve was accepted")
+	}
+	lookupIP = func(host string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}, nil
+	}
+	if err := loopbackTCPAddress("localhost:0"); err != nil {
+		t.Fatalf("localhost resolving to loopback was refused: %v", err)
 	}
 }

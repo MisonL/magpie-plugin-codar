@@ -134,12 +134,21 @@ export function checkPackages({ dir, version, targets = buildTargets, bin = null
     const where = join(dir, p.name)
     const manifest = readManifest(join(where, "package.json"))
     if (!manifest) return { name: p.name, state: "broken", reason: "no package.json" }
-    // a package that states a licence without the text is not what it says it
-    // is. Asked of the package itself, not of wherever staging happens to
-    // sit: a temporary staging tree used to resolve ../../LICENSE to /tmp and
-    // skip the check (2026-11-28 review).
-    if (manifest.license && !existsSync(join(where, "LICENSE"))) {
+    // The licence travels with the package whatever its manifest claims:
+    // staging states MIT, and a manifest that omits the field must not turn
+    // the missing text into a pass. Asked of the package itself, not of
+    // wherever staging happens to sit: a temporary staging tree used to
+    // resolve ../../LICENSE to /tmp and skip the check (2026-11-28 review).
+    if (!existsSync(join(where, "LICENSE"))) {
       return { name: p.name, state: "broken", reason: "no LICENSE beside the build" }
+    }
+    // The manifest's file list is what npm packs. A list that does not carry
+    // bin and LICENSE ships a package npm installs and the runtime cannot
+    // spawn, or the licence text the manifest promises without it — and the
+    // check used to read neither field (2026-12-20 review).
+    const packed = Array.isArray(manifest.files) ? manifest.files : []
+    if (!packed.includes("bin") || !packed.includes("LICENSE")) {
+      return { name: p.name, state: "broken", reason: `files ${JSON.stringify(manifest.files)} does not carry bin and LICENSE` }
     }
     if (manifest.name !== p.name) return { name: p.name, state: "broken", reason: `its manifest names ${manifest.name}` }
     if (manifest.version !== version) return { name: p.name, state: "broken", reason: `version ${manifest.version}, the release is ${version}` }

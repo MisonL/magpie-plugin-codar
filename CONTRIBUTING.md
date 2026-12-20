@@ -157,7 +157,8 @@ The tests stub `fetch`; nothing here talks to the vendor. One preflight
 `CODAR_OFFLINE=1` skips the one ask to `registry.npmjs.org`; the local-registry
 preflight still runs, since it needs no outside network, and no test sends a
 request to a speedai host. `scripts/check-packed-install.mjs` installs the two
-local tarballs directly and needs no registry at all. Fixtures follow the
+local tarballs directly; npm may still ask a registry for the five optional
+platform packages, and the install succeeds without one. Fixtures follow the
 clock, so they don't expire on a given day. `test/style.test.mjs` pins the
 formatting rules in `.editorconfig` (LF for every shipped text file, one final
 newline for `.mjs` and `.md`, no trailing whitespace and two-space indent for
@@ -436,9 +437,11 @@ catches later. Then:
 ```bash
 node scripts/catalog.mjs --check # public endpoint, no token; exit 2 means ask again
 npm run native:all                # the five platform builds, freshly
-# bump package.json's version and the five optionalDependencies pins together
-npm version <patch|minor|major> --no-git-tag-version
-# then edit the five pins to the same version. The section to date is the
+# package.json is already 0.3.5 (the version this section is cutting): do NOT
+# run npm version then — it would bump a version that is already the release's.
+# Only when the working version is not the one being cut:
+#   npm version <patch|minor|major> --no-git-tag-version
+# and edit the five optionalDependencies pins to match. The section to date is the
 # one with entries — today that is [0.3.5] - unreleased; rename THAT to
 # [X.Y.Z] - <today's date> and leave an empty [Unreleased] above it.
 # Also fix the two footer link refs at the bottom of CHANGELOG.md:

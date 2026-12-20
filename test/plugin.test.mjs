@@ -666,6 +666,13 @@ test("a success with no token behind it is refused, not painted", async () => {
     assert.equal(res.status, 400, `a tokenless verify answered ${res.status}: ${JSON.stringify(said)}`)
     assert.match(String(said.error), /没有返回令牌/, "and says what is missing")
     assert.equal(verify.state?.stage === "done", false, "the page is not on its success screen")
+    // and wait() is still open: waking it here answered the host "cancelled",
+    // which closed a page whose own reply said 请重试 (2026-12-20 review)
+    const woke = await Promise.race([
+      verify.wait(new AbortController().signal).then(() => "settled"),
+      new Promise((r) => setTimeout(() => r("pending"), 80)),
+    ])
+    assert.equal(woke, "pending", "a tokenless verify left wait() for the next try")
   } finally {
     verify.close()
   }
@@ -932,12 +939,20 @@ test("a refusal in error.code or detail.code is a refusal, not a sign-in", async
   // {"code":200,"message":"生成成功"} for the scene and {"code":200,"message":
   // "查询成功","data":{"status":"pending"}} for the poll. A stated code that is
   // not 200 is therefore no answer, whatever stale SUCCESS body rides beside
-  // it — the shared refusal walk skips a stated 0 on purpose, because the
-  // catalog and the check-in use 0 as their success word (2026-12-12 review).
+  // it — only the send endpoint states 0 as its success word, and the shared
+  // walk refuses it for every other endpoint (2026-12-12 review; 2026-12-20
+  // review).
   const signed = (code) => wechatStatusOf({ ...(code === undefined ? {} : { code }), data: { status: "SUCCESS", token: TOKEN } }).state
   assert.equal(signed(200), "done", "the vendor's own code is a sign-in")
   assert.equal(signed(undefined), "done", "and so is an answer that states none")
   for (const code of [0, null, false, [], 500, "0"]) assert.equal(signed(code), "error", `code ${JSON.stringify(code)} beside SUCCESS finished the page`)
+  // The same rule one wrapper down: this endpoint's answers are 200 at every
+  // level it has been measured at, and a 0 that only the top level refused let
+  // {code:200, data:{code:0, status:"SUCCESS", token}} finish the page on the
+  // token inside the refusal (2026-12-20 review).
+  const wrapped = (code) => wechatStatusOf({ code: 200, data: { code, status: "SUCCESS", token: TOKEN } }).state
+  assert.equal(wrapped(200), "done", "a 200 under data is still the vendor's own code")
+  for (const code of [0, null, false, [], 500, "0"]) assert.equal(wrapped(code), "error", `code ${JSON.stringify(code)} under data finished the page`)
   assert.equal(wechatStatusOf({ code: 200, message: "查询成功", success: true, data: { status: "pending", token: null, username: null } }).state, "waiting", "the measured pending shape still waits")
 })
 
@@ -1780,6 +1795,14 @@ test("the scan status reads the vendor's words as the page's own states", () => 
   const { wechatStatusOf, wechatQrOf } = testables
   const done = wechatStatusOf({ code: 200, data: { status: "success", token: TOKEN, username: "user_1" } })
   assert.deepEqual(done, { state: "done", token: TOKEN, username: "user_1" })
+  // The scene reader ran no refusal walk at all: a refusal that still carried
+  // a scene and an image URL was drawn and polled by the page (2026-12-20
+  // review).
+  const scene = "https://mp.weixin.qq.com/cgi-bin/showqrcode?ticket=t"
+  assert.deepEqual(wechatQrOf({ code: 200, data: { scene: "s", qr_url: scene } }), { scene: "s", qrUrl: scene }, "the vendor's own shape still draws")
+  assert.equal(wechatQrOf({ code: 503, data: { scene: "s", qr_url: scene } }), null, "a top-level refusal is no scene")
+  assert.equal(wechatQrOf({ code: 200, data: { code: 500, message: "系统繁忙", scene: "s", qr_url: scene } }), null, "nor is one under data")
+  assert.equal(wechatQrOf({ code: 200, error: { code: 500 }, data: { scene: "s", qr_url: scene } }), null, "nor one under error")
   assert.equal(wechatStatusOf({ data: { status: "AUTHORIZED", token: TOKEN } }).state, "done", "the case is not the vendor's")
   assert.equal(wechatStatusOf({ data: { status: "completed", token: TOKEN } }).state, "done")
   assert.equal(wechatStatusOf({ data: { status: "scanned" } }).state, "scanned")
@@ -2293,9 +2316,12 @@ test("a local sign-in page answers its own origin only, and only JSON", async ()
       const crossSite = await pageCall(at, { method: "POST", headers: { Host: real, Origin: "https://evil.example", "Content-Type": "application/json" }, body: json })
       assert.equal(crossSite.status, 403, `${label}: a foreign Origin was answered`)
 
-      // A request with no Origin at all is what a local program sends: curl,
-      // or anything that read the path token out of the opener's argv. It was
-      // answered, which made the token the only gate on /send and /verify.
+      // A request with no Origin at all is refused on a POST. This is the
+      // browser-side guard (the page's own fetch always names the origin);
+      // it is not a defence against a local program that read the token out of
+      // the opener's argv, which can send any header it likes — the remaining
+      // gates there are loopback, the token's entropy and TTL, and the vendor's
+      // captcha and SMS code (2026-12-20 review).
       const bare = await pageCall(at, { method: "POST", origin: false, headers: { Host: real, "Content-Type": "application/json" }, body: json })
       assert.equal(bare.status, 403, `${label}: a POST with no Origin was answered`)
 
@@ -8743,7 +8769,8 @@ test("every file the package ships is one the gate would notice missing", async 
   // tarball gate now copies it in from the checkout to run it, so nothing has
   // to ship it. A test/ entry reappearing here would go unnoticed by the check
   // above (the gate's own list would simply grow with it).
-  const tests = shipped.filter((f) => f === "test" || f.startsWith("test/") || f.endsWith("_test.go"))
+  const TEST_FILE = /(?:^|[._-])(?:test|spec)\.(?:[cm]?[jt]sx?|go)$/i
+  const tests = shipped.filter((f) => f === "test" || f.startsWith("test/") || TEST_FILE.test(f))
   assert.deepEqual(tests, [], "test code is in the published package")
 })
 
@@ -11913,7 +11940,7 @@ test("a refusal is the same refusal wherever the gateway put the code", () => {
 
 
 test("a refusal one wrapper deeper is named like the one above it", async () => {
-  // The refusal walk finds a refusal three levels down, and the readers that
+  // The refusal walk finds a refusal five levels down, and the readers that
   // name it read one level: the same body was a refusal to one reader and an
   // empty answer to another — a card with no reason, a dead sign-in that was
   // not marked expired, and a word refusal nobody read at all (2026-12-20
@@ -12168,6 +12195,55 @@ test("a campaign is not claimed without an activity_id to claim it by", () => {
   assert.equal(freeModelOf({ code: 200, data: { status: "available", activity_id: "a" } }).available, true, "and one that names an id still is")
 })
 
+test("a caller that arrives after the last waiter left writes the day itself", async () => {
+  // The shared entry stays in the map until its run settles, and its own
+  // controller is already aborted once the last waiter has gone. A caller
+  // arriving in that window joined the dead write, was handed a cancellation
+  // it never asked for, and nobody wrote the day (2026-12-20 review).
+  const token = mkToken({ username: "user_late", exp: Math.floor(Date.now() / 1000) + 86400 })
+  const p = await CodarPlugin()
+  const auth = async () => ({ type: "api", key: token })
+  await withFetch(
+    {
+      "POST /v1/gettoken": { body: { code: 200, token: 10 } },
+      // The stub answers 150 ms after the cancel rather than at once, which is
+      // what a real transport does on an aborted request and is the only way to
+      // hold the entry open across the window the test is about.
+      "POST /v1/daily-sign": (_url, init) =>
+        new Promise((resolve, reject) => {
+          let aborted = false
+          init?.signal?.addEventListener("abort", () => {
+            aborted = true
+            setTimeout(() => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), 150)
+          }, { once: true })
+          setTimeout(
+            () =>
+              resolve(
+                new Response(JSON.stringify({ code: 200, message: "签到成功", data: {} }), {
+                  status: 200,
+                  headers: { "Content-Type": "application/json" },
+                }),
+              ),
+            aborted ? 400 : 600,
+          )
+        }),
+    },
+    async (calls) => {
+      const ctl = new AbortController()
+      const first = p.auth.checkin(auth, undefined, { signal: ctl.signal })
+      await new Promise((r) => setTimeout(r, 60))
+      ctl.abort(new Error("the only waiter gave up"))
+      const second = await p.auth.checkin(auth, undefined, {})
+      const settled = await first
+      assert.equal(settled.outcome, "failed", "the caller that cancelled was told it cancelled")
+      const posts = calls.filter((c) => c.url.endsWith("/v1/daily-sign"))
+      assert.equal(posts.length, 2, `the late caller wrote the day ${posts.length - 1} times of its own`)
+      assert.notEqual(second.message, "签到已取消", `a fresh caller was handed someone else's cancel: ${second.message}`)
+      assert.equal(second.outcome, "claimed", `and its answer was: ${second.outcome} ${second.message}`)
+    },
+  )
+})
+
 test("one caller's cancel does not decide a shared check-in", async () => {
   // The shared write was handed the first caller's args, so its AbortSignal
   // aborted a POST every waiter was sharing: both callers were told the
@@ -12351,12 +12427,14 @@ test("a credential spelled in character references is cut too", async () => {
   assert.equal(r.message, "服务暂时不可用，请稍后再试", `an ordinary refusal was rewritten: ${r.message}`)
 })
 
-test("a refusal with no code this reader counts still says why", async () => {
-  // 0 is a success word in much of the vendor's API, so the refusal walk does
-  // not read it as a refusal — but the answer still carries a sentence, and
-  // the card used to say "there was no token in it", which describes the
-  // symptom to someone who needs the reason. The vendor's own words are what
-  // the card shows everywhere else (2026-12-02 review).
+test("a stated 0 refuses, and the vendor's reason still reaches the card", async () => {
+  // A stated 0 is the send endpoint's success word, and the shared walk used
+  // to skip it everywhere. That let a login answer with an inner code 0 carry
+  // a stale token through, while its top-level 0 was refused by the business
+  // gate; only the send asks for the 0 reading now (zeroOk), so the other
+  // endpoints refuse it at every node (2026-12-20 review). The card still
+  // shows the vendor's own reason instead of "there was no token in it"
+  // (2026-12-02 review).
   const p = await CodarPlugin()
   await withFetch({ "POST /v1/login": { body: { code: 200, data: { code: 0, message: "账号已被禁用" } } } }, async () => {
     const out = await p.auth.methods.find((x) => x.label === "科搭账号密码登录").authorize({ username: "u1", password: "pw" })
@@ -12372,15 +12450,21 @@ test("a refusal with no code this reader counts still says why", async () => {
         fetchImpl: async () => new Response(JSON.stringify({ code: 200, data: { code: 0, message: "账号已被禁用" } }), { status: 200, headers: { "content-type": "application/json" } }),
       })
       .catch((x) => x)
-    assert.equal(e?.code, "no_token")
+    assert.equal(e?.code, "0", `the refusal's stated code was ${JSON.stringify(e?.code)}`)
     assert.equal(e?.message, "账号已被禁用", `the refusal's own message was ${JSON.stringify(e?.message)}`)
   })
-  // and an answer that says nothing still gets this module's own sentence,
-  // rather than an empty line on the card
+  // and an answer that says nothing but the refusal code still gets a line,
+  // rather than an empty one: the code it stated is named
   await withFetch({ "POST /v1/login": { body: { code: 200, data: { code: 0 } } } }, async () => {
     const out = await p.auth.methods.find((x) => x.label === "科搭账号密码登录").authorize({ username: "u1", password: "pw" })
     assert.equal(out.type, "failed")
-    assert.match(out.error, /没有令牌|登录/, `an answer with no sentence left ${JSON.stringify(out.error)}`)
+    assert.match(out.error, /code 0|没有令牌|登录/, `an answer with no sentence left ${JSON.stringify(out.error)}`)
+  })
+  // a body that truly carries no code or sentence still gets the module's own
+  await withFetch({ "POST /v1/login": { body: { code: 200, data: {} } } }, async () => {
+    const out = await p.auth.methods.find((x) => x.label === "科搭账号密码登录").authorize({ username: "u1", password: "pw" })
+    assert.equal(out.type, "failed")
+    assert.match(out.error, /没有令牌|登录/, `an empty answer left ${JSON.stringify(out.error)}`)
   })
 })
 
@@ -12423,6 +12507,89 @@ test("every reader refuses the same refusals", () => {
   assert.equal(runningActivities({ code: 200, data: [act] }).length, 1, "a healthy activities answer still reads")
   assert.equal(freeModelOf({ code: 200, data: free }).available, true, "a healthy campaign still reads")
 })
+test("the deep error/detail spellings refuse for every reader", async () => {
+  const { refusalWithin, refusalOf, wechatStatusOf } = testables
+  // The 2026-12-20 review's reader findings, one shape each: the refusal walk
+  // read three levels under error/detail while deepCodes read five; the
+  // nested catalog object was outside the walk; a wrapper's detail word lost
+  // to a rate-limit word; the sentence walk stopped one level short; and
+  // refusalOf dropped a stated 0 or Infinity, or named one code twice.
+  const rec = { id: "m1", name: "m1", protocol: { type: "openai_chat_completions" }, context_window: 1000 }
+  const act = { free_until: Math.floor(Date.now() / 1000) + 3600, remaining_quota: null, model_ids: ["m"] }
+  const free = { status: "available", activity_id: "a" }
+  for (const code of [500, 401, 0, null, "client_not_supported"]) {
+    const body = { code: 200, error: { error: { error: { error: { code } } } } }
+    const said = JSON.stringify(code)
+    assert.ok(refusalWithin(body), `error.error.error.error.code ${said} is a refusal`)
+    assert.equal(catalogOf({ ...body, data: [rec] }), null, `catalog served error^4 ${said}`)
+    assert.equal(runningActivities({ ...body, data: [act] }).length, 0, `activities served error^4 ${said}`)
+    const model = freeModelOf({ ...body, data: free })
+    assert.ok(model === null || model.available === false, `free model served error^4 ${said}`)
+    const refused = refusalOf(body)
+    assert.equal(refused.code, code === 0 || code === null ? "0" : String(code), `refusalOf named error^4 ${said} as ${JSON.stringify(refused.code)}`)
+  }
+  assert.equal(refusalOf({ code: 200, error: { error: { error: { error: { code: 401 } } } } }).signIn, "expired", "an error^4 401 is a dead sign-in")
+
+  // The nested catalog object is the same answer one field over.
+  for (const inner of [{ error: { code: 500 } }, { detail: { code: 401 } }, { error: { code: 0 } }, { code: 0 }]) {
+    assert.equal(catalogOf({ code: 200, catalog: { ...inner, data: [rec] } }), null, `catalog served ${JSON.stringify(inner)}`)
+  }
+  assert.equal(catalogOf({ code: 200, catalog: { data: [rec] } })?.length, 1, "a healthy nested catalog still reads")
+
+  // A wrapper's detail/error word is the refusal before its own business word.
+  assert.equal(errorCodeOf({ code: "rate_limited", detail: { code: "client_not_supported", message: "gate" } }), "client_not_supported")
+  assert.equal(errorCodeOf({ code: "rate_limited", error: { code: "client_not_supported" } }), "client_not_supported")
+  assert.equal(errorCodeOf({ code: "client_not_supported", detail: { code: "account_restricted" } }), "account_restricted")
+
+  // The sentence walk reaches the same fourth error level deepCodes does.
+  const { failureSaidWithin, deepCodes } = await import("../lib/internal.mjs")
+  assert.equal(
+    failureSaidWithin({ code: 200, error: { error: { error: { error: { message: "签到失败，请稍后重试" } } } } }),
+    true,
+    "an error^4 failure sentence was missed",
+  )
+  const p = await CodarPlugin()
+  const deepSaid = await withFetch(
+    {
+      "/v1/gettoken": { body: { code: 200, token: 1, agent_token: 0 } },
+      "POST /v1/daily-sign": { body: { code: 200, message: "签到成功", error: { error: { error: { error: { message: "签到失败，请稍后重试" } } } } } },
+    },
+    async () => p.auth.checkin(async () => ({ type: "api", key: TOKEN })),
+  )
+  assert.equal(deepSaid.outcome, "failed", `the day was settled beside an error^4 failure: ${JSON.stringify(deepSaid)}`)
+  assert.doesNotMatch(deepSaid.message, /签到成功/, "the card drew the success word over the failure")
+
+  // A 404 expiry reads error/detail at every depth, not only the node's own
+  // two code fields.
+  for (const where of [
+    { error: { detail: { code: 404 } } },
+    { error: { error: { code: 404 } } },
+    { detail: { detail: { code: 404 } } },
+  ]) {
+    assert.equal(wechatStatusOf({ code: 200, data: { status: "SUCCESS", token: "x", ...where } }).state, "expired", `${JSON.stringify(where)} was not an expiry`)
+  }
+
+  // "1e999" is a code, not a word: refusalOf names Infinity, as codeOf reads it.
+  assert.equal(errorCodeOf({ code: "1e999" }), "", "a numeric string was read as a business word")
+  assert.equal(refusalOf({ code: 1e999 }).code, "Infinity")
+  assert.equal(refusalOf({ code: "1e999" }).code, "Infinity")
+
+  // A stated 0 is the code the refusal states, wherever it sits, and a code is
+  // named once.
+  assert.equal(refusalOf({ code: 200, error: { code: 0 } }).code, "0")
+  assert.equal(refusalOf({ code: 200, error: { code: 0, message: "系统繁忙" } }).message, "系统繁忙")
+  assert.deepEqual(
+    deepCodes({ code: 200, error: { code: 401 } }).map((c) => c.number),
+    [401, 200],
+    "deepCodes stated the error's code twice",
+  )
+  assert.deepEqual(
+    deepCodes({ code: 200, detail: { code: 401 } }).map((c) => c.number),
+    [401, 200],
+    "a detail code is read once, before the node's own",
+  )
+})
+
 
 test("a client gate on the chat path reads the way the card reads it", async () => {
   // Issue #9: the model test showed the vendor's sentence verbatim —
@@ -12544,7 +12711,7 @@ test("a campaign whose business code says 0 is a refusal to the claim reader too
   // `{code:200, data:{code:0, status:"available", activity_id:"a"}}` as
   // available while the balance readers refused the identical shape, and a
   // claim made on it spent a write. refusalWithin ignores a stated 0 by design
-  // (the catalog and the check-in use 0 as their success word), so this
+  // (only the send endpoint states 0 as its success word), so this
   // endpoint carries its own rule, the way the vendor's client does.
   assert.equal(freeModelOf({ code: 200, data: { code: 0, status: "available", activity_id: "a" } }), null, "a stated 0 is a refusal")
   assert.equal(freeModelOf({ code: 200, data: { code: 200, status: "available", activity_id: "a" } }).available, true, "and a healthy answer still reads")

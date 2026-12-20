@@ -278,16 +278,21 @@ jobs:
         with:
           go-version: "1.24.3"
           cache: false
-      - run: node --test
-        timeout-minutes: 12
-        env:
-          CODAR_OFFLINE: "1"
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: native-bin
           path: native/bin
       - run: chmod +x native/bin/*
         timeout-minutes: 2
+      # The darwin build is here before the suite: the five build-dependent
+      # tests (release-digest, buildinfo, installed proxy) run on this job
+      # only if the artifact is already unpacked. Run first, they were skip
+      # lines on the one runner that can execute the darwin binary
+      # (2026-12-20 review).
+      - run: node --test
+        timeout-minutes: 12
+        env:
+          CODAR_OFFLINE: "1"
       - run: node scripts/build-native.mjs --check --strict
         timeout-minutes: 3
       - run: node scripts/build-native.mjs --buildinfo

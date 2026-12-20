@@ -69,6 +69,25 @@ const read = (rel) => {
 // seconds and Node's is none, and these ten tests wait on the disk, not on
 // logic. Slack is for the machine, not for a slow rule.
 const READING = { timeout: 30_000 }
+// The suite is also reachable by the package's own aliases: `npm test` and
+// `npm run test:tarball` run the same commands, and a guard that matched only
+// the literal `node --test`/`scripts/tarball.mjs` text let a workflow run them
+// without the offline flag or the tags (2026-12-20 review).
+const PKG_SCRIPTS = (() => {
+  try {
+    return JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts ?? {}
+  } catch {
+    return {}
+  }
+})()
+const SUITE_SCRIPTS = Object.entries(PKG_SCRIPTS)
+  .filter(([, cmd]) => /(?:^|\s)(?:node --test|bun test)(?:\s|$)|scripts\/tarball\.mjs/.test(cmd))
+  .map(([name]) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+const SUITE_ALIAS = SUITE_SCRIPTS.length
+  ? new RegExp(`(?:^|\\s)(?:npm(?:\\s+run)?|bun(?:\\s+run)?)\\s+(?:${SUITE_SCRIPTS.join("|")})(?=\\s|$)`)
+  : null
+const suiteCall = (body) =>
+  /(?:^|\s)(?:node --test|bun test)(?:\s|$)|scripts\/tarball\.mjs/.test(body) || Boolean(SUITE_ALIAS && SUITE_ALIAS.test(body))
 
 const sortedFiles = (files) => [...files].sort()
 
@@ -154,45 +173,75 @@ test("a test that lets a child run long allows itself more time", READING, () =>
       }
       return out
     }
+    // A test spawns when its own body calls a spawner, and also when it calls
+    // a helper whose body does: the browser tests call launch(), which starts
+    // Chrome, and a guard that read only the literal spawn text skipped every
+    // one of them (2026-12-20 review).
+    const SPAWN = /\b(?:execFileSync|execFile|execSync|spawnSync|spawn)\s*\(/
+    const fnBody = (at) => {
+      const open = source.indexOf("{", at)
+      if (open < 0) return ""
+      let depth = 0
+      for (let k = open; k < source.length; k++) {
+        if (source[k] === "{") depth++
+        else if (source[k] === "}" && --depth === 0) return source.slice(open, k + 1)
+      }
+      return source.slice(open)
+    }
+    const spawning = new Set()
+    for (const m of source.matchAll(/(?:^|\s)(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g)) {
+      const at = m.index + m[0].lastIndexOf("function")
+      if (SPAWN.test(fnBody(at))) spawning.add(m[1])
+    }
+    for (const m of source.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>/g)) {
+      if (SPAWN.test(fnBody(m.index + m[0].indexOf("=>")))) spawning.add(m[1])
+    }
     const lines = source.split("\n")
     const starts = []
     lines.forEach((line, at) => {
-      if (/^test\(/.test(line)) starts.push(at)
+      if (/^\s*test\(/.test(line)) starts.push(at)
     })
     for (let i = 0; i < starts.length; i++) {
       const from = starts[i]
       const to = i + 1 < starts.length ? starts[i + 1] : lines.length
       const span = lines.slice(from, to).join("\n")
-      // Split at the arrow: what is before it is the declaration (where this
-      // test's own budget lives), what is after it is the body (where the
-      // child's does). Reading the whole span counted the test's own number
-      // as a child's, and then demanded a budget larger than itself.
-      const arrow = span.indexOf("=>")
-      if (arrow < 0) continue
-      const heading = span.slice(0, arrow)
-      const body = span.slice(arrow)
-      if (!new RegExp("\\b(?:execFileSync|execFile|execSync|spawnSync|spawn)\\s*\\(").test(body)) continue
+      // Split at the callback start: what is before it is the declaration
+      // (where this test's own budget lives), what is after it is the body
+      // (where the child's does). A function-style test states no arrow, and
+      // the first version skipped it entirely (2026-12-20 review).
+      const bits = [span.indexOf("=>"), span.indexOf("function")].filter((n) => n >= 0)
+      if (!bits.length) continue
+      const at = Math.min(...bits)
+      const heading = span.slice(0, at)
+      const body = span.slice(at)
+      const helper = [...spawning].find((name) => new RegExp(`\\b${name}\\s*\\(`).test(body))
+      if (!SPAWN.test(body) && !helper) continue
       const own = /timeout:\s*([^\n,}]+)/.exec(heading)
       const kids = [...body.matchAll(/timeout:\s*([^\n,}]+)/g)].map((mm) => ({ raw: mm[1].trim(), value: valueOf(mm[1]) }))
-      const unreadable = kids.filter((k) => k.value === undefined || Number.isNaN(k.value))
-      const readableKids = kids.filter((k) => k.value !== undefined && !Number.isNaN(k.value))
+      // Zero is "no limit" on Node, so it is not a budget that can speak — and
+      // a child given no limit can outlast any test budget (2026-12-20
+      // review).
+      const unreadable = kids.filter((k) => k.value === undefined || Number.isNaN(k.value) || k.value <= 0)
+      const readableKids = kids.filter((k) => k.value !== undefined && !Number.isNaN(k.value) && k.value > 0)
       // A spawn with no budget of its own is the worst case, not the exempt
       // one: the child may run until the platform's patience ends while the
       // test has already been given 5 s by Bun. So any test that spawns must
-      // state its own budget, and if the child states a numeric one at least
-      // as large, the test's must be larger still.
+      // state its own budget, and if the child states a numeric one, the
+      // test's must be larger still.
       const budget = own ? valueOf(own[1]) : null
       const child = readableKids.length ? Math.max(...readableKids.map((k) => k.value)) : null
       const unreadableOwn = own && (budget === undefined || Number.isNaN(budget))
-      if (budget === null || unreadableOwn || (child !== null && child >= 1000 && budget <= child) || unreadable.length) {
+      if (budget === null || budget <= 0 || unreadableOwn || (child !== null && budget <= child) || unreadable.length) {
         const why =
           budget === null
             ? `spawns a child with no readable budget of its own${own ? ` (${own[1].trim()})` : ""}`
-            : unreadableOwn
-              ? `states a budget (${own[1].trim()}) this rule cannot read; a budget nobody can compare decides nothing`
-              : unreadable.length
-                ? `states a child budget this rule cannot read (${unreadable.map((k) => k.raw).join(", ")})`
-                : `child ${child} vs test ${budget}`
+            : budget <= 0
+              ? `spawns a child and states a budget (${own[1].trim()}) that is no limit`
+              : unreadableOwn
+                ? `states a budget (${own[1].trim()}) this rule cannot read; a budget nobody can compare decides nothing`
+                : unreadable.length
+                  ? `states a child budget this rule cannot read (${unreadable.map((k) => k.raw).join(", ")})`
+                  : `child ${child} vs test ${budget}`
         problems.push(`${f}:${from + 1} (${lines[from].slice(0, 48)}…) ${why}`)
       }
     }
@@ -208,7 +257,7 @@ test("every action a workflow uses is pinned to a commit", READING, (t) => {
   // a full sha with the version in a trailing comment; the catalog check was
   // added with floating tags and broke that without anything noticing
   // (2026-12-08 review), which is why this is a test and not a habit.
-  const files = walk("", ".yml").filter((f) => /^\.github\/workflows\//.test(f))
+  const files = [...walk("", ".yml"), ...walk("", ".yaml")].filter((f) => /^\.github\/workflows\//.test(f))
   if (files.length === 0) {
     t.skip("this tree ships no workflows (the packed package); the release machine is a checkout")
     return
@@ -223,6 +272,50 @@ test("every action a workflow uses is pinned to a commit", READING, (t) => {
     }
   }
   assert.ok(pinned > 0, "the workflows carry no `uses:` line; the parser or the files moved")
+})
+
+test("no workflow step is written in a form the guards cannot read", READING, (t) => {
+  // The step parser reads one YAML spelling: a dash at six spaces, keys under
+  // it. A flow-style step (`- { run: node --test }`) opens no step at all, so
+  // its suite step escaped the offline, budget and fetch-depth rules. A
+  // step-level `if:`/`continue-on-error:` can make a gate step not run while
+  // the file still lists it. Reject both spellings instead of pretending to
+  // read them (2026-12-20 review).
+  const wfDir = join(root, ".github", "workflows")
+  if (!existsSync(wfDir)) {
+    t.skip("this is the packed package, not a checkout: the workflows live in the repository")
+    return
+  }
+  const files = readdirSync(wfDir).filter((f) => /\.ya?ml$/.test(f))
+  assert.ok(files.length > 0, "there are workflows to read")
+  for (const f of files) {
+    const text = readFileSync(join(wfDir, f), "utf8")
+    assert.doesNotMatch(text, /^ {6}-\s*\{/m, `${f}: a flow-style step is not read by parseSteps`)
+    assert.doesNotMatch(text, /^ {8}(?:if|continue-on-error):/m, `${f}: a step-level condition is not read by parseSteps`)
+  }
+})
+
+test("a tag is tested, and only the tag's digest job is conditional", READING, (t) => {
+  // A tag is what a release publishes: the workflow has to run on it, and the
+  // release-digest job has to be the one that is skipped everywhere else.
+  // Losing either line leaves the release commit untested, or runs the digest
+  // on a branch push with no artifact to read (2026-12-20 review).
+  const wfDir = join(root, ".github", "workflows")
+  if (!existsSync(wfDir)) {
+    t.skip("this is the packed package, not a checkout: the workflows live in the repository")
+    return
+  }
+  const file = readdirSync(wfDir).find((f) => /^test\.ya?ml$/.test(f))
+  assert.ok(file, "test.yml is where the tag trigger lives")
+  const text = readFileSync(join(wfDir, file), "utf8")
+  const on = text.slice(0, text.indexOf("\njobs:"))
+  assert.match(on, /\n {2}push:[\s\S]*?\n {4}tags:\s*\[[^\]]*["']?v\*["']?[^\]]*\]/, `${file}: push does not run on a release tag`)
+  const at = text.indexOf("\n  release-digest:")
+  assert.ok(at > 0, `${file}: the release-digest job moved`)
+  const rest = text.slice(at + 1)
+  const next = /\n  [A-Za-z_][A-Za-z0-9_-]*:/.exec(rest)
+  const block = rest.slice(0, next ? next.index : undefined)
+  assert.match(block, /\n {4}if:\s*startsWith\(github\.ref,\s*['"]refs\/tags\/v['"]\)/, `${file}: release-digest is not limited to a tag`)
 })
 
 test("every JSON and YAML text file is LF, with no CR anywhere", READING, () => {
@@ -467,15 +560,23 @@ test("every script is wired into something that runs it", READING, (t) => {
   // named `run scripts/orphan-probe.mjs someday` whose body was `echo hi`
   // passed this guard, and so did the same script named only in a sentence
   // (2026-12-19 review; the comment case was 2026-12-18's).
+  const executed = (body) =>
+    body
+      .split("\n")
+      .map((line) => line.replace(/#.*$/, ""))
+      .filter((line) => !/^\s*(?:echo|printf)\b/.test(line))
+      .join("\n")
   const workflows = readdirSync(join(root, ".github", "workflows"))
     .flatMap((f) => parseSteps(readFileSync(join(root, ".github", "workflows", f), "utf8")))
-    .map((step) => runBody(step))
+    .map((step) => executed(runBody(step)))
     .join("\n")
   // CONTRIBUTING still counts — one check cannot be automated, the vendor
   // token it needs is a person's, and the release sequence is where it lives —
   // but only its fenced blocks: those are the commands a person pastes, while
   // a mention in running prose describes rather than runs.
-  const contributing = (readFileSync(join(root, "CONTRIBUTING.md"), "utf8").match(/^```[^\n]*\n[\s\S]*?^```/gm) ?? []).join("\n")
+  const contributing = (readFileSync(join(root, "CONTRIBUTING.md"), "utf8").match(/^```[^\n]*\n[\s\S]*?^```/gm) ?? [])
+    .map(executed)
+    .join("\n")
   const unwired = scripts.filter((name) => {
     // a path, so `catalog.mjs` in a sentence about the file does not count as
     // running it: the call site is what has to name it
@@ -570,7 +671,7 @@ test("every CI job has a budget, and the step's is the one that speaks", async (
     t.skip("this is the packed package, not a checkout: the workflows live in the repository")
     return
   }
-  const wfFiles = readdirSync(wfDir).filter((f) => f.endsWith(".yml"))
+  const wfFiles = readdirSync(wfDir).filter((f) => /\.ya?ml$/.test(f))
   assert.ok(wfFiles.length >= 2, `expected the workflow files, found ${wfFiles.join(", ") || "none"}`)
   let seenJobs = 0
   for (const wfFile of wfFiles) {
@@ -611,7 +712,12 @@ test("every CI job has a budget, and the step's is the one that speaks", async (
       // the tag check needs: `scripts/tarball.mjs` runs its suite inside the
       // unpacked package, which has no `.git` at all, so fetching tags there
       // would change nothing (the wording in CONTRIBUTING says which is which).
-      const checkoutSuite = jobSteps.filter((step) => step.runs && /(?:^|\s)(?:node --test|bun test)(?:\s|$)/.test(runBody(step)))
+      // The tarball's suite runs inside the unpacked package, which has no
+      // .git: fetching tags there changes nothing, so only a checkout suite
+      // needs them. `npm test` is a checkout suite; `test:tarball` is not.
+      const checkoutSuite = jobSteps.filter(
+        (step) => step.runs && suiteCall(runBody(step)) && !/scripts\/tarball\.mjs|test:tarball/.test(runBody(step)),
+      )
       if (checkoutSuite.length) {
         // The setting on the checkout step itself, not anywhere in the job:
         // the guard used to search the whole block for the spelling, so a
@@ -626,7 +732,7 @@ test("every CI job has a budget, and the step's is the one that speaks", async (
       }
       for (const step of jobSteps) {
         if (!step.runs) continue
-        if (!/(?:^|\s)(?:node --test|bun test)(?:\s|$)|scripts\/tarball\.mjs/.test(runBody(step))) continue
+        if (!suiteCall(runBody(step))) continue
         // the step's own lines, not a window that can reach into the next one
         assert.ok(/CODAR_OFFLINE:\s*["']?1/.test(step.text), `${name}'s step \`${step.title.slice(0, 48)}\` does not set CODAR_OFFLINE=1; a live registry test runs in CI`)
       }
@@ -642,11 +748,16 @@ test("the one required check reads every job, and lets only the tag job be skipp
   // runtime dependencies, and the shape here is two lines deep.
   // A packed tarball ships no .github/, and the gate runs this file inside one:
   // the same guard the script-wiring test uses a few tests above.
-  if (!existsSync(join(root, ".github", "workflows", "test.yml"))) {
+  const wfDir = join(root, ".github", "workflows")
+  if (!existsSync(wfDir)) {
     t.skip("this is the packed package, not a checkout: the workflows live in the repository")
     return
   }
-  const text = readFileSync(join(root, ".github", "workflows", "test.yml"), "utf8")
+  const text = readdirSync(wfDir)
+    .filter((f) => /\.ya?ml$/.test(f))
+    .map((f) => readFileSync(join(wfDir, f), "utf8"))
+    .find((t) => /^ {2}conclusion:$/m.test(t))
+  assert.ok(text, "a workflow has the conclusion job this is about")
   // Only the jobs block: `on:` also has two-space keys (push, schedule), and
   // the first version of this counted them as jobs.
   // `jobs:` is the last top-level key in this file, so slicing from it keeps

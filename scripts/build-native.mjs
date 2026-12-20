@@ -566,12 +566,17 @@ function build(argv) {
     // not this one's answer.
     const manifestPath = join(out, BUILD_MANIFEST)
     if (existsSync(manifestPath)) {
-      let recorded = {}
-      try {
-        recorded = JSON.parse(readFileSync(manifestPath, "utf8"))?.builds ?? {}
-      } catch {
-        recorded = {}
+      // A manifest that cannot be parsed used to become {} and skip the byte
+      // comparison, so a corrupt file (a half-written one after a killed
+      // build) let --check --strict exit 0 over builds nothing had vouched
+      // for (2026-12-20 review). It is a refusal to answer, not an empty
+      // answer.
+      const held = readManifest(out)
+      if (!held) {
+        console.error(`build-native: ${manifestPath} cannot be read as a build manifest; run node scripts/build-native.mjs --all`)
+        return 2
       }
+      const recorded = held.builds
       for (const r of rows) {
         const want = recorded[r.name]?.sha256
         if (r.state !== "present" || !want) continue

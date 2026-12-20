@@ -165,13 +165,24 @@ export const requireNativeBin = (unpacked) => {
 // was 52% of the unpacked size. A tree that re-adds either path to `files`
 // fails here rather than silently growing the package again.
 export const requireNoTests = (unpacked) => {
+  // A test file is not always under test/ and not always a Go file: a stray
+  // foo.test.mjs or lib/bar_test.mjs added to `files` shipped the suite's
+  // fixtures with the plugin, and the gate only knew the two spellings it had
+  // been written against (2026-12-20 review).
+  const TEST_FILE = /(?:^|[._-])(?:test|spec)\.(?:[cm]?[jt]sx?|go)$/i
   const found = []
-  if (existsSync(join(unpacked, "test"))) found.push("test/")
-  const goDir = join(unpacked, "native", "cmd", "codar-proxy")
-  if (existsSync(goDir)) {
-    for (const n of readdirSync(goDir)) if (n.endsWith("_test.go")) found.push(`native/cmd/codar-proxy/${n}`)
+  const walk = (dir, rel) => {
+    for (const entry of readdirSync(join(unpacked, dir === "" ? "." : dir), { withFileTypes: true })) {
+      if (entry.name === "node_modules") continue
+      const path = rel ? `${rel}/${entry.name}` : entry.name
+      if (entry.isDirectory()) {
+        if (entry.name === "test" || entry.name === "tests") found.push(`${path}/`)
+        else walk(join(dir, entry.name), path)
+      } else if (TEST_FILE.test(entry.name)) found.push(path)
+    }
   }
-  if (found.length) throw new Error(`the tarball carries test code (${found.join(", ")}): the published package ships the plugin, not its suite`)
+  walk("", "")
+  if (found.length) throw new Error(`the tarball carries test code (${found.sort().join(", ")}): the published package ships the plugin, not its suite`)
   return 0
 }
 

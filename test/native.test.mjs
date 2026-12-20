@@ -11,7 +11,7 @@ import { createServer } from "node:net"
 import { createServer as createServer2 } from "node:http"
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { basename, dirname, join } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { binaryPath, chatFetch, closeProxy, hosts, officialURL, proxyFetch, sendVia } from "../lib/native.mjs"
@@ -661,6 +661,27 @@ test("a streamed answer is bounded by the smaller of its own cap and the caller'
   } finally {
     await s.close()
   }
+  // And a caller that states no ceiling gets the stream's own, not the 8 MiB
+  // buffered default: the same 9 MiB answer used to fail with a message about
+  // a bound a streamed answer never had (2026-12-20 review).
+  const plain = await listen((r, socket) => {
+    socket.on("error", () => {})
+    socket.write(`HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: ${size}\r\n\r\n`)
+    socket.write(Buffer.alloc(size, 97))
+  })
+  try {
+    const ans = await request(plain.path, { stream: true })
+    const reader = ans.body.getReader()
+    let total = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+    }
+    assert.equal(total, size, "a stream without a caller ceiling is bounded by the stream's own cap")
+  } finally {
+    await plain.close()
+  }
 })
 
 test("a caller's ceiling cuts a stream, and the sentence names that ceiling", { ...NO_UNIX, timeout: 30_000 }, async () => {
@@ -1105,6 +1126,7 @@ test("the gate refuses a package that carries the test suite", { timeout: 60_000
   const bare = mkdtempSync(join(tmpdir(), "codar-gate-notests-"))
   const withJs = mkdtempSync(join(tmpdir(), "codar-gate-withjs-"))
   const withGo = mkdtempSync(join(tmpdir(), "codar-gate-withgo-"))
+  const withStray = mkdtempSync(join(tmpdir(), "codar-gate-stray-"))
   try {
     assert.equal(requireNoTests(bare), 0, "a package with no test code was refused")
     mkdirSync(join(withJs, "test"), { recursive: true })
@@ -1113,8 +1135,12 @@ test("the gate refuses a package that carries the test suite", { timeout: 60_000
     mkdirSync(join(withGo, "native", "cmd", "codar-proxy"), { recursive: true })
     writeFileSync(join(withGo, "native", "cmd", "codar-proxy", "main_test.go"), "package main\n")
     assert.throws(() => requireNoTests(withGo), /main_test\.go/, "a shipped Go test passed the gate")
+    mkdirSync(join(withStray, "lib"), { recursive: true })
+    writeFileSync(join(withStray, "lib", "helper.test.mjs"), "// shipped by mistake\n")
+    writeFileSync(join(withStray, "stray_test.mjs"), "// shipped by mistake\n")
+    assert.throws(() => requireNoTests(withStray), /helper\.test\.mjs/, "a stray test file outside test/ passed the gate")
   } finally {
-    for (const dir of [bare, withJs, withGo]) rmSync(dir, { recursive: true, force: true })
+    for (const dir of [bare, withJs, withGo, withStray]) rmSync(dir, { recursive: true, force: true })
   }
 })
 
@@ -1539,6 +1565,44 @@ const later = (ms) => new Promise((r) => setTimeout(r, ms))
 // in a fresh clone and inside the gate's own run.
 const shippedProxy = join(dirname(fileURLToPath(import.meta.url)), "..", "native", "bin", binaryFile(process.platform, process.arch === "x64" ? "amd64" : process.arch))
 
+test("a stale CODAR_PROXY_NONCE in the environment is not handed to a native child", { ...NO_UNIX, skip: process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: 60_000 }, async () => {
+  // The nonce goes down stdin for a native child; the environment keeps it
+  // only for a JS fixture. An inherited value would be read as the handshake
+  // and published in the ready, which this spawn cannot recognise
+  // (2026-12-20 review).
+  const dir = mkdtempSync(join(tmpdir(), "codar-stale-nonce-"))
+  const seen = join(dir, "env.txt")
+  const bin = join(dir, "fixture-proxy")
+  writeFileSync(bin, `#!/bin/sh\nenv > "${seen}"\nexit 0\n`)
+  chmodSync(bin, 0o755)
+  const saved = { bin: process.env.CODAR_PROXY_BIN, nonce: process.env.CODAR_PROXY_NONCE, retry: process.env.CODAR_PROXY_RETRY_MS }
+  // A proxy another test left running answers instead of starting this
+  // fixture, and the environment file is then never written. Start clean (the
+  // packed suite runs all six files in one process).
+  await closeProxy()
+  process.env.CODAR_PROXY_BIN = bin
+  process.env.CODAR_PROXY_NONCE = "stale-nonce"
+  process.env.CODAR_PROXY_RETRY_MS = "1"
+  try {
+    const got = await proxyFetch("https://api.claw.speedai.com/v1/codar/models").catch((e) => e)
+    assert.equal(got?.name, "NativeUnavailable", `the fixture start answered ${got}`)
+    let env = ""
+    for (let i = 0; i < 200 && !existsSync(seen); i++) await later(10)
+    if (existsSync(seen)) env = readFileSync(seen, "utf8")
+    assert.match(env, /^CODAR_MODE=desktop$/m, "the child did not run, so this test proved nothing")
+    assert.doesNotMatch(env, /^CODAR_PROXY_NONCE=/m, "the inherited nonce reached the child's environment")
+  } finally {
+    if (saved.bin === undefined) delete process.env.CODAR_PROXY_BIN
+    else process.env.CODAR_PROXY_BIN = saved.bin
+    if (saved.nonce === undefined) delete process.env.CODAR_PROXY_NONCE
+    else process.env.CODAR_PROXY_NONCE = saved.nonce
+    if (saved.retry === undefined) delete process.env.CODAR_PROXY_RETRY_MS
+    else process.env.CODAR_PROXY_RETRY_MS = saved.retry
+    await closeProxy()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("the shipped proxy's ready is recognised, which is what the stdin nonce buys", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1" || !existsSync(shippedProxy), timeout: 60_000 }, async () => {
   // The nonce used to travel in the child's environment, where a same-user
   // process on Linux can read it from /proc/<pid>/environ — the very adversary
@@ -1921,6 +1985,51 @@ test("a staged package that is not the build it claims is refused", async () => 
   }
 })
 
+test("a staged package carries its licence and a file list that packs both", async () => {
+  // npm packs what `files` names, and the package states MIT. A manifest that
+  // omits the field must not turn a missing licence into a pass, and a list
+  // without bin/LICENSE must not ship a package the runtime cannot spawn
+  // (2026-12-20 review).
+  const { stagePackages, checkPackages } = await import("../scripts/native-packages.mjs")
+  const root = mkdtempSync(join(tmpdir(), "codar-license-"))
+  const bin = join(root, "bin")
+  const out = join(root, "packages")
+  mkdirSync(bin, { recursive: true })
+  const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version
+  const targets = [{ os: "darwin", arch: "arm64", file: binaryFile("darwin", "arm64") }]
+  try {
+    writeFileSync(join(bin, targets[0].file), Buffer.concat([headerFor("darwin", "arm64"), Buffer.alloc(8192)]))
+    chmodSync(join(bin, targets[0].file), 0o755)
+    const [staged] = stagePackages({ bin, out, version, targets })
+    const dir = join(out, staged.name)
+    const manifestPath = join(dir, "package.json")
+    const original = readFileSync(manifestPath, "utf8")
+    assert.deepEqual(checkPackages({ dir: out, version, bin, targets }).map((r) => r.state), ["present"])
+
+    unlinkSync(join(dir, "LICENSE"))
+    let row = checkPackages({ dir: out, version, bin, targets })[0]
+    assert.equal(row.state, "broken")
+    assert.match(row.reason, /LICENSE/)
+
+    const noFiles = JSON.parse(original)
+    delete noFiles.files
+    writeFileSync(manifestPath, JSON.stringify(noFiles))
+    writeFileSync(join(dir, "LICENSE"), "MIT\n")
+    row = checkPackages({ dir: out, version, bin, targets })[0]
+    assert.equal(row.state, "broken", "a manifest with no files list passed")
+    assert.match(row.reason, /files/)
+
+    const onlyBin = JSON.parse(original)
+    onlyBin.files = ["bin"]
+    writeFileSync(manifestPath, JSON.stringify(onlyBin))
+    row = checkPackages({ dir: out, version, bin, targets })[0]
+    assert.equal(row.state, "broken", "a files list without LICENSE passed")
+    assert.match(row.reason, /LICENSE/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test("a half-published version is finished, not refused, and a foreign tarball stops the run", async () => {
   // A run that stopped after the second package left three behind it, and
   // re-running the same version used to refuse everything ("already
@@ -2297,6 +2406,20 @@ test("a start that failed says so, rather than blaming a missing platform packag
     // this phase's failure left the retry pause on: closeProxy clears it, so
     // the next test starts from a transport that has not just failed
     await closeProxy()
+  }
+})
+
+test("a relative CODAR_PROXY_BIN is resolved against this process's cwd", { timeout: 30_000 }, () => {
+  // spawn runs with cwd set to the binary's own directory, and a relative
+  // override passed through that cwd was looked up twice ("sub/sub/proxy")
+  // and exited before it started (2026-12-20 review).
+  const saved = process.env.CODAR_PROXY_BIN
+  process.env.CODAR_PROXY_BIN = "fixture/proxy.mjs"
+  try {
+    assert.equal(binaryPath(), resolve("fixture/proxy.mjs"))
+  } finally {
+    if (saved === undefined) delete process.env.CODAR_PROXY_BIN
+    else process.env.CODAR_PROXY_BIN = saved
   }
 })
 
@@ -2734,6 +2857,65 @@ test("the packaging CLI answers a broken start with one line, not a stack", { ti
     assert.equal(arg.status, 2, "an unknown argument is still 'this script cannot run'")
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("the proxy-start check starts its fixture and answers", { timeout: 90_000 }, async (t) => {
+  // The Windows CI job runs this script because every suite test that starts a
+  // proxy is skipped there; on this side it had no test of its own, so a
+  // broken script would only show up on a Windows runner (2026-12-20 review).
+  const script = join(here, "..", "scripts", "check-proxy-start.mjs")
+  if (!existsSync(script)) {
+    t.skip("this script is not in the packed package; the release machine is a checkout")
+    return
+  }
+  const run = spawnSync(process.execPath, [script], { encoding: "utf8", timeout: 60_000 })
+  assert.equal(run.status, 0, `the proxy-start check answered ${run.status}: ${run.stdout}${run.stderr}`)
+  assert.match(run.stdout, /proxy start OK/)
+})
+
+test("a corrupt build manifest is refused, not read as an empty one", { timeout: 40_000 }, async () => {
+  // The manifest is what says the bytes on disk are this tree's. A file that
+  // cannot be parsed became {} and skipped the comparison, so --check --strict
+  // exited 0 over builds nothing had vouched for (2026-12-20 review).
+  const out = mkdtempSync(join(tmpdir(), "codar-bad-manifest-"))
+  try {
+    writeFileSync(join(out, "builds.json"), "{ half written\n")
+    const run = spawnSync(process.execPath, [join(here, "..", "scripts", "build-native.mjs"), "--check", "--strict"], {
+      encoding: "utf8",
+      timeout: 30_000,
+      env: { ...process.env, CODAR_NATIVE_OUT: out },
+    })
+    assert.equal(run.status, 2, `a corrupt manifest answered ${run.status}: ${run.stderr}`)
+    assert.match(run.stderr, /cannot be read as a build manifest/, "the refusal names the file")
+    assert.doesNotMatch(run.stdout, /^present /m, "no build was reported present from an unread manifest")
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+  }
+})
+
+test("the install check answers a missing build with one line and exit 2", { timeout: 90_000 }, async (t) => {
+  // Its early failures happen before the scratch tree's try, so a thrown
+  // refusal escaped as a stack and exit 1 where the gate promises a quiet
+  // exit 2 (2026-12-20 review). The check is runnable here because the early
+  // path needs no build: CODAR_NATIVE_OUT points at an empty directory.
+  const script = join(here, "..", "scripts", "check-packed-install.mjs")
+  if (!existsSync(script)) {
+    t.skip("this script is not in the packed package; the release machine is a checkout")
+    return
+  }
+  const empty = mkdtempSync(join(tmpdir(), "codar-cpi-empty-"))
+  try {
+    const run = spawnSync(process.execPath, [script], {
+      encoding: "utf8",
+      timeout: 60_000,
+      env: { ...process.env, CODAR_NATIVE_OUT: empty },
+    })
+    assert.equal(run.status, 2, `a missing build answered ${run.status}: ${run.stderr}`)
+    assert.match(run.stderr, /^check-packed-install: /, "the gate's own one line is the answer")
+    assert.ok(!/\n\s+at .*\.mjs:\d+/.test(run.stderr), `a stack escaped: ${run.stderr.slice(0, 240)}`)
+  } finally {
+    rmSync(empty, { recursive: true, force: true })
   }
 })
 

@@ -505,14 +505,17 @@ export async function CodarPlugin(input) {
               // under error, answered {"ok":true} here, so the page painted
               // 验证码已发送 and started its 60 s countdown over a code that
               // never went (2026-12-19 review, reproduced on the /send route).
-              // refusalWithin keeps a stated 0 as this endpoint's success word.
+              // This endpoint is the one whose success word is a stated 0 at
+              // any depth, so it asks the walk to keep one (zeroOk); every
+              // other endpoint refuses a stated 0 at every node (2026-12-20
+              // review).
               //
               // `all` because the exempted word is the check-in's day statement:
               // this endpoint sends a code, and a body that says the day was
               // already claimed says nothing about a code going out. Left
               // exempt, {"code":200,"error":{"code":"already_claimed"}} answered
               // {"ok":true} (2026-12-19 review).
-              if (refusalWithin(body, { all: true })) return false
+              if (refusalWithin(body, { all: true, zeroOk: true })) return false
               // The vendor's sentence, read by the same readers the daily
               // check-in uses: this endpoint's success word is 0, so a code
               // alone cannot carry the answer — a body that states its own
@@ -534,13 +537,13 @@ export async function CodarPlugin(input) {
               // 「稍后再试」 there never settled a day.
               if (refusalSaidWithin(body)) return false
               // A numeric refusal under error/detail is a refusal here as it is
-              // to the check-in, a stated 0 included: refusalWithin drops the
-              // envelope's own 0 because that is this endpoint's success word,
-              // and a 0 under error.code is not the envelope (2026-12-20
-              // review: the check-in refused {code:200,error:{code:0}} while
-              // the send answered {"ok":true}). A null or a false that codeOf
-              // folds to 0 is the same rule as a stated 0 — a business code
-              // that is not 200 is a refusal, the family's own reading.
+              // to the check-in, a stated 0 included: zeroOk keeps only a
+              // node's own 0, the success word, and a 0 under error.code is
+              // not that (2026-12-20 review: the check-in refused
+              // {code:200,error:{code:0}} while the send answered
+              // {"ok":true}). A null or a false that codeOf folds to 0 is the
+              // same rule as a stated 0 — a business code that is not 200 is a
+              // refusal, the family's own reading.
               if (nestedRefusalCode(body)) return false
               // codeOf answers NaN for a field that is not there, and NaN ?? x
               // is NaN: a success wrapper with no inner code (`{code:200,
@@ -958,8 +961,14 @@ export async function CodarPlugin(input) {
             signal?.removeEventListener?.("abort", leave)
           }
         }
+        // A caller that arrives after the last waiter walked out does not join
+        // that write: the entry's own controller is already aborted, so joining
+        // would hand it a cancellation it never asked for and the day would
+        // never be written by anyone (2026-12-20 review). It starts its own
+        // entry below, and the old entry's cleanup only removes the map entry
+        // when it is still its own.
         const held0 = checkinInFlight.get(owner)
-        if (held0) {
+        if (held0 && !held0.ctl.signal.aborted) {
           const detach = join(held0)
           let answer
           try {
@@ -2043,8 +2052,9 @@ export async function CodarPlugin(input) {
         // it: a number other than 200 is refusal (the vendor's ft gate runs
         // before it reads the state, a stated 0 included), and a word naming
         // the sign-in's death or a restricted account is no state to draw a
-        // day from. refusalWithin skips a stated 0, so the numeric gate is
-        // asked here as the balance readers ask it; without it a
+        // day from. refusalWithin reads the numeric codes too, and this
+        // gate also covers the word and deep spellings beside them; without
+        // it a
         // `{code:0,data:{isSigned:true}}` drew 「今天已领」 from an answer the
         // same body's points read refuses, and `token_invalid` beside a claim
         // word drew it over a dead sign-in (2026-12-19 review).

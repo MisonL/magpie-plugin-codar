@@ -366,7 +366,7 @@ async function ready(browser, options) {
 // out (the test's own bound on "the host is still sitting there").
 const answerOf = (page, ms = 1500) => Promise.race([page.wait(), sleep(ms).then(() => "pending")])
 
-test("a QR poll answering behind the SMS tab changes nothing on screen, and nothing the host is told", { skip }, async () => {
+test("a QR poll answering behind the SMS tab changes nothing on screen, and nothing the host is told", { skip, timeout: 60_000 }, async () => {
   // The defect: the page had one status line and one last screen for its two
   // ways in. A person on the SMS tab sent a code, the QR poll still running
   // wrote 「请使用微信扫码」 over 「验证码已发送」, and the next poll answering
@@ -432,7 +432,7 @@ test("a QR poll answering behind the SMS tab changes nothing on screen, and noth
   }
 })
 
-test("a QR failure waits for the QR tab, and shows there when the person goes back", { skip }, async () => {
+test("a QR failure waits for the QR tab, and shows there when the person goes back", { skip, timeout: 60_000 }, async () => {
   // The QR tab is the window on the QR side: while it is not open its answers
   // are held — but the vendor's FAILED is that side's own ending, so it is
   // shown when the person returns to the tab, instead of being dropped.
@@ -487,7 +487,7 @@ test("a QR failure waits for the QR tab, and shows there when the person goes ba
     browser.close()
   }
 })
-test("the QR tab's own failure is still the end when the QR tab is the one open", { skip }, async () => {
+test("the QR tab's own failure is still the end when the QR tab is the one open", { skip, timeout: 60_000 }, async () => {
   const browser = await launch()
   let page
   try {
@@ -508,7 +508,7 @@ test("the QR tab's own failure is still the end when the QR tab is the one open"
   }
 })
 
-test("closing the captcha box leaves the send button usable and the cooldown unspent", { skip }, async () => {
+test("closing the captcha box leaves the send button usable and the cooldown unspent", { skip, timeout: 60_000 }, async () => {
   // The defect: `sending` and `disabled` were set before the widget's box was
   // shown, and only a sent code's timer or a refused send put them back. A
   // person who closed the box had a dead button for good — though nothing had
@@ -558,7 +558,7 @@ test("closing the captcha box leaves the send button usable and the cooldown uns
   }
 })
 
-test("a QR image that fails to load says how to recover, and a code that loads clears it", { skip }, async () => {
+test("a QR image that fails to load says how to recover, and a code that loads clears it", { skip, timeout: 60_000 }, async () => {
   // The defect: the box drew 「请使用微信扫码」 whatever the image did. Blocked
   // (naturalWidth 0, no error handler), the person was told to scan nothing.
   const browser = await launch()
@@ -597,7 +597,7 @@ test("a QR image that fails to load says how to recover, and a code that loads c
   }
 })
 
-test("the tabs answer the arrow keys as tabs do, and a finished sign-in moves the focus to its end", { skip }, async () => {
+test("the tabs answer the arrow keys as tabs do, and a finished sign-in moves the focus to its end", { skip, timeout: 60_000 }, async () => {
   // Optional, and pinned because it is the difference between two buttons that
   // look like tabs and a tab list a keyboard can use: arrows move between the
   // tabs with one tab stop (roving tabindex), and the page's last screen —

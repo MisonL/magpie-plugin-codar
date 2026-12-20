@@ -295,12 +295,15 @@ func main() {
 			// line written 400 ms late).
 			if late != "" {
 				nonceMu.Lock()
-				first := nonce == ""
-				if first {
-					nonce = late
-				}
+				// A line that arrives after the grace wins over the environment
+				// fallback, which may be a stale value the caller did not clear:
+				// the first cut only wrote when nonce was empty, so a late line
+				// from this spawn never replaced an inherited value
+				// (2026-12-20 review).
+				var changed bool
+				nonce, changed = lateNonce(late, nonce)
 				nonceMu.Unlock()
-				if first {
+				if changed {
 					publish()
 				}
 			}
@@ -378,12 +381,28 @@ func defaultListen() string {
 // the plugin's own caller passes 127.0.0.1:0; an address naming another
 // interface (0.0.0.0:0, [::]:0, a LAN address) would offer that to the
 // network, so it is refused here rather than trusted to the caller.
+// lookupIP is net.LookupIP behind a name, so the localhost rule can be tested
+// without a hosts file that maps localhost somewhere else.
+var lookupIP = net.LookupIP
+
 func loopbackTCPAddress(address string) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return fmt.Errorf("tcp address %q: %v", address, err)
 	}
 	if strings.EqualFold(host, "localhost") {
+		// The name is not a loopback guarantee: a hosts file can map it
+		// anywhere. Resolve it and require every answer to be loopback, the
+		// address the listener would actually bind (2026-12-20 review).
+		ips, err := lookupIP(host)
+		if err != nil || len(ips) == 0 {
+			return fmt.Errorf("tcp address %q: localhost did not resolve: %v", address, err)
+		}
+		for _, ip := range ips {
+			if !ip.IsLoopback() {
+				return fmt.Errorf("tcp address %q: localhost resolves to %s, not loopback", address, ip)
+			}
+		}
 		return nil
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
@@ -698,6 +717,20 @@ func nonceOf(line string, getenv func(string) string) string {
 	return getenv("CODAR_PROXY_NONCE")
 }
 
+// lateNonce is the rule for a stdin line that arrives after the grace period
+// has already published a ready: it replaces whatever the start held, the
+// environment fallback included, and says whether the value changed so the
+// caller republishes. The first cut wrote only when the slot was empty, so a
+// stale inherited CODAR_PROXY_NONCE survived the line and the ready named a
+// nonce this spawn could not recognise (2026-12-20 review). Split out so the
+// rule is asked directly rather than only through a timed main().
+func lateNonce(line, current string) (string, bool) {
+	if line == "" {
+		return current, false
+	}
+	return line, current != line
+}
+
 func readyInfo(network, addr string, pid int, token, nonce string) map[string]string {
 	info := map[string]string{"transport": network, "address": addr, "pid": strconv.Itoa(pid)}
 	// nonce echoes the handle the parent made for this spawn. A ready file
@@ -825,13 +858,24 @@ func (f *forwarder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "codar-proxy: method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if r.Body != nil {
+	if r.Body != nil && r.Body != http.NoBody {
 		// A body larger than any vendor call this plugin makes is not forwarded
 		// in full: without a cap the relay runs until the watchdog or the client
 		// gives up. 32 MiB is far above the largest answer the plugin reads.
+		//
+		// An empty body stays http.NoBody, and is handed to the outgoing request
+		// as nil: wrapping NoBody in MaxBytesReader made Go's transport see a
+		// non-nil zero-length body it could not measure and chunk-encode the
+		// POST, where the desktop client sends Content-Length: 0 — the sidecar's
+		// framing is the thing this proxy exists to reproduce (2026-12-20
+		// review). A body that is absent is not a body to cap.
 		r.Body = http.MaxBytesReader(w, r.Body, 32<<20)
 	}
-	req, err := http.NewRequestWithContext(ctx, r.Method, target, r.Body)
+	var outBody io.Reader
+	if r.Body != nil && r.Body != http.NoBody {
+		outBody = r.Body
+	}
+	req, err := http.NewRequestWithContext(ctx, r.Method, target, outBody)
 	if err != nil {
 		http.Error(w, "codar-proxy: bad request", http.StatusBadGateway)
 		return
@@ -882,6 +926,14 @@ func (f *forwarder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if resp != nil {
 			resp.Body.Close()
 			http.Error(w, "codar-proxy: the vendor's redirect was refused", http.StatusBadGateway)
+			return
+		}
+		// A body over the cap is this proxy refusing its own caller, not an
+		// upstream failure: 502 with Go's internal text named the proxy's
+		// reader instead of answering 413 (2026-12-20 review).
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "codar-proxy: request body too large", http.StatusRequestEntityTooLarge)
 			return
 		}
 		http.Error(w, "codar-proxy: "+proxyErrorText(err), http.StatusBadGateway)

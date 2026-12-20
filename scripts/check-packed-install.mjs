@@ -6,11 +6,12 @@
 // Windows install — the tarball's file list, npm's shim handling, and the
 // binaryPath the installed plugin resolves — was checked nowhere.
 //
-// It does not need a registry: npm installs the two local tarballs directly,
-// which is the part the suite's registry-based check cannot do on Windows. That
-// also means it does NOT prove optionalDependencies pick this machine's package;
-// the registry-based check in scripts/tarball.mjs does, on Linux (2026-11-27
-// review).
+// It needs no registry for the two local tarballs it installs, which is the
+// part the suite's registry-based check cannot do on Windows; npm may still ask
+// a registry for the five optional platform packages, and the install succeeds
+// without one. That also means it does NOT prove optionalDependencies pick this
+// machine's package; the registry-based check in scripts/tarball.mjs does, on
+// Linux (2026-11-27 review; wording aligned with README 2026-12-20 review).
 //
 // Usage: node scripts/check-packed-install.mjs   (exit 0 = installed and ran)
 //        CODAR_NATIVE_OUT names where the builds are, as everywhere else.
@@ -41,6 +42,20 @@ const pkgRoot = join(require.resolve("../package.json"), "..")
 const fail = (code, message) => {
   throw Object.assign(new Error(`check-packed-install: ${message}`), { exitCode: code, quiet: true })
 }
+
+// fail() throws so the finally below can remove the scratch tree; before that
+// tree exists the throw has no such wrapper, and an uncaught one printed a
+// stack and exited 1 where the gate promises a quiet exit 2 — a caller reading
+// "one line, exit 2" read neither (2026-12-20 review).
+process.on("uncaughtException", (e) => {
+  if (e?.quiet) {
+    console.error(e.message)
+    process.exitCode = e.exitCode ?? 1
+    return
+  }
+  console.error(e?.stack ?? e)
+  process.exitCode = 1
+})
 
 const { buildDir } = await import("./build-native.mjs")
 const bin = buildDir(pkgRoot)
