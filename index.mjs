@@ -2052,9 +2052,8 @@ export async function CodarPlugin(input) {
         // it: a number other than 200 is refusal (the vendor's ft gate runs
         // before it reads the state, a stated 0 included), and a word naming
         // the sign-in's death or a restricted account is no state to draw a
-        // day from. refusalWithin reads the numeric codes too, and this
-        // gate also covers the word and deep spellings beside them; without
-        // it a
+        // day from. refusalWithin reads the numeric codes too, and this gate
+        // also covers the word and deep spellings beside them; without it
         // `{code:0,data:{isSigned:true}}` drew 「今天已领」 from an answer the
         // same body's points read refuses, and `token_invalid` beside a claim
         // word drew it over a dead sign-in (2026-12-19 review).

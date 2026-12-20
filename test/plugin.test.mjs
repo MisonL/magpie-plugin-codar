@@ -12529,6 +12529,13 @@ test("the deep error/detail spellings refuse for every reader", async () => {
     assert.equal(refused.code, code === 0 || code === null ? "0" : String(code), `refusalOf named error^4 ${said} as ${JSON.stringify(refused.code)}`)
   }
   assert.equal(refusalOf({ code: 200, error: { error: { error: { error: { code: 401 } } } } }).signIn, "expired", "an error^4 401 is a dead sign-in")
+  // The fifth level is inside the walk, the same depth deepCodes reads: a
+  // regression to four would leave this red while the error^4 rows stay green.
+  const deep5 = { code: 200, error: { error: { error: { error: { error: { code: 500 } } } } } }
+  assert.ok(refusalWithin(deep5), "error^5 is still a refusal")
+  assert.equal(catalogOf({ ...deep5, data: [rec] }), null, "catalog served error^5")
+  assert.equal(refusalOf({ code: 200, error: { error: { error: { error: { error: { code: 401 } } } } } }).signIn, "expired", "an error^5 401 is a dead sign-in")
+  assert.equal((await import("../lib/internal.mjs")).nestedRefusalCode(deep5), true, "the check-in's nested refusal reads error^5 too")
 
   // The nested catalog object is the same answer one field over.
   for (const inner of [{ error: { code: 500 } }, { detail: { code: 401 } }, { error: { code: 0 } }, { code: 0 }]) {

@@ -291,6 +291,7 @@ test("no workflow step is written in a form the guards cannot read", READING, (t
   for (const f of files) {
     const text = readFileSync(join(wfDir, f), "utf8")
     assert.doesNotMatch(text, /^ {6}-\s*\{/m, `${f}: a flow-style step is not read by parseSteps`)
+    assert.doesNotMatch(text, /^\s*steps:\s*\[/m, `${f}: a flow-style steps list is not read by parseSteps`)
     assert.doesNotMatch(text, /^ {8}(?:if|continue-on-error):/m, `${f}: a step-level condition is not read by parseSteps`)
   }
 })
@@ -316,6 +317,30 @@ test("a tag is tested, and only the tag's digest job is conditional", READING, (
   const next = /\n  [A-Za-z_][A-Za-z0-9_-]*:/.exec(rest)
   const block = rest.slice(0, next ? next.index : undefined)
   assert.match(block, /\n {4}if:\s*startsWith\(github\.ref,\s*['"]refs\/tags\/v['"]\)/, `${file}: release-digest is not limited to a tag`)
+})
+
+test("the macOS job unpacks the darwin build before its suite", READING, (t) => {
+  // The five build-dependent tests skip without native/bin. Running the suite
+  // before download-artifact left them skipped on the only runner that can
+  // execute the darwin build; this pins the order that makes them run
+  // (2026-12-20 review).
+  const wfDir = join(root, ".github", "workflows")
+  if (!existsSync(wfDir)) {
+    t.skip("this is the packed package, not a checkout: the workflows live in the repository")
+    return
+  }
+  const file = readdirSync(wfDir).find((f) => /^test\.ya?ml$/.test(f))
+  assert.ok(file, "test.yml is where the macOS job lives")
+  const text = readFileSync(join(wfDir, file), "utf8")
+  const at = text.indexOf("\n  macos:")
+  assert.ok(at > 0, `${file}: the macOS job moved`)
+  const rest = text.slice(at + 1)
+  const next = /\n  [A-Za-z_][A-Za-z0-9_-]*:/.exec(rest)
+  const block = rest.slice(0, next ? next.index : undefined)
+  const download = block.indexOf("actions/download-artifact@")
+  const suite = block.search(/run: node --test/)
+  assert.ok(download > 0, "the macOS job downloads no native build")
+  assert.ok(suite > download, "the macOS job runs its suite before the darwin build is unpacked")
 })
 
 test("every JSON and YAML text file is LF, with no CR anywhere", READING, () => {
