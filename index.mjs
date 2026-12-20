@@ -271,6 +271,40 @@ testables.resetEarlyRenewal = () => earlyRenewals.clear()
 // The host draws the provider list more often than the vendor adds a model,
 // and each read is a round trip the card waits for.
 const catalogCache = new Map()
+
+// sameValue is deep equality for the plain data a config model is made of:
+// objects, arrays, strings, numbers, booleans and null, with no cycles.
+const sameValue = (a, b) => {
+  if (a === b) return true
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameValue(v, b[i]))
+  }
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false
+  const ak = Object.keys(a)
+  const bk = Object.keys(b)
+  return ak.length === bk.length && ak.every((k) => Object.hasOwn(b, k) && sameValue(a[k], b[k]))
+}
+
+// diffAgainst is the user's actual edit to a config model: only the leaves
+// that differ from what the plugin itself writes for that id. The host hands
+// the config hook's full 23-model table back as `given.models`, so merging
+// the whole entry onto a live record would let the embedded catalog's fields
+// (a name, a limit, a wire protocol) beat the vendor's live answer. The
+// config hook and README keep what the person changed, not what the plugin
+// wrote (2026-12-20 review).
+const diffAgainst = (value, base) => {
+  if (sameValue(value, base)) return undefined
+  if (value && base && typeof value === "object" && typeof base === "object" && !Array.isArray(value) && !Array.isArray(base)) {
+    const out = {}
+    for (const [k, v] of Object.entries(value)) {
+      if (MAGIC_KEYS.has(k)) continue
+      const d = Object.hasOwn(base, k) ? diffAgainst(v, base[k]) : v
+      if (d !== undefined) out[k] = d
+    }
+    return Object.keys(out).length ? out : undefined
+  }
+  return value
+}
 const CATALOG_TTL_MS = 5 * 60 * 1000
 // ...and at most this many credentials' lists at once. The map is keyed by the
 // credential, so a long-lived process that renews its token every so often
@@ -2443,12 +2477,19 @@ export async function CodarPlugin(input) {
           // only this hook's answer is read for it (host.js's config-model
           // path copies its own key list, which has no rate).
           const vendor = modelsOf(list, (id) => apiBase(provider, id))
+          // The config hook's table for each embedded id is what the host
+          // hands back as `given.models`; it is the base the diff below is
+          // taken against, so only the leaves the person changed are merged.
+          const base = new Map(CATALOG.map((m) => [m.id, modelOf(m, apiBase(provider, m.id))]))
           const pairs = Object.entries(vendor)
           const at = new Map(pairs.map(([id], i) => [id, i]))
           for (const [id, entry] of Object.entries(given)) {
             if (MAGIC_KEYS.has(id)) continue
-            if (at.has(id)) pairs[at.get(id)] = [id, mergeModel(vendor[id], entry)]
-            else if (!known.has(id)) pairs.push([id, entry])
+            if (at.has(id)) {
+              const baseEntry = base.get(id)
+              const edits = baseEntry === undefined ? entry : diffAgainst(entry, baseEntry)
+              pairs[at.get(id)] = [id, edits === undefined ? vendor[id] : mergeModel(vendor[id], edits)]
+            } else if (!known.has(id)) pairs.push([id, entry])
           }
           const merged = noMagicKeys(Object.fromEntries(pairs))
           // The records read together: a token split into pieces narrower

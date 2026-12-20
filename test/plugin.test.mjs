@@ -3666,6 +3666,42 @@ test("the vendor's catalog is read once per account, not once per render", async
   }
 })
 
+test("a live read keeps the vendor's fields and only the user's edits", async () => {
+  // The host hands this hook the config hook's own table, which is every
+  // embedded catalog model, not a small user table. Merging the whole entry
+  // let the embedded record beat the vendor's live answer for every id it
+  // knew — a rename, a limit raise or a wire change never reached magpie
+  // (2026-12-20 review). Only the leaves the person changed may win.
+  const p = await CodarPlugin()
+  const config = await p.config({})
+  const models = config.provider.codar.models
+  models.auto = { ...models.auto, name: "我的 auto" }
+  const live = await withFetch(
+    {
+      "/v1/codar/models": {
+        body: {
+          catalog: {
+            data: [
+              {
+                id: "auto",
+                display_name: "Auto live",
+                context_window: 1234567,
+                protocol: { type: "anthropic_messages" },
+                rate_badge: "0.45x",
+              },
+            ],
+          },
+        },
+      },
+    },
+    async () => p.provider.models({ id: "codar", models }, { auth: await auth() }),
+  )
+  assert.equal(live.auto?.name, "我的 auto", "the user's edit was lost")
+  assert.equal(live.auto?.limit?.context, 1234567, `the embedded context window beat the vendor's: ${live.auto?.limit?.context}`)
+  assert.equal(live.auto?.provider?.npm, "@ai-sdk/anthropic", "the embedded wire protocol beat the vendor's")
+  assert.equal(live.auto?.rate, 0.45, "the vendor's live rate was lost")
+})
+
 test("the live list keeps models the user added, and follows the vendor for its own", async () => {
   // The config hook keeps entries the user added to the provider; the live
   // refresh used to replace the whole list, dropping them while signed in.
