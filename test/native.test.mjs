@@ -1565,7 +1565,7 @@ const later = (ms) => new Promise((r) => setTimeout(r, ms))
 // in a fresh clone and inside the gate's own run.
 const shippedProxy = join(dirname(fileURLToPath(import.meta.url)), "..", "native", "bin", binaryFile(process.platform, process.arch === "x64" ? "amd64" : process.arch))
 
-test("a stale CODAR_PROXY_NONCE in the environment is not handed to a native child", { ...NO_UNIX, skip: process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: 60_000 }, async () => {
+test("a stale CODAR_PROXY_NONCE in the environment is not handed to a native child", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: 60_000 }, async () => {
   // The nonce goes down stdin for a native child; the environment keeps it
   // only for a JS fixture. An inherited value would be read as the handshake
   // and published in the ready, which this spawn cannot recognise
