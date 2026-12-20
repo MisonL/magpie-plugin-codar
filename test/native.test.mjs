@@ -1140,6 +1140,7 @@ test("the gate refuses a package that carries the test suite", { timeout: 60_000
     writeFileSync(join(withStray, "stray_test.mjs"), "// shipped by mistake\n")
     writeFileSync(join(withStray, "lib", "foo.spec.js"), "// shipped by mistake\n")
     assert.throws(() => requireNoTests(withStray), /helper\.test\.mjs/, "a stray test file outside test/ passed the gate")
+    assert.throws(() => requireNoTests(withStray), /foo\.spec\.js/, "a .spec.js file outside test/ passed the gate")
   } finally {
     for (const dir of [bare, withJs, withGo, withStray]) rmSync(dir, { recursive: true, force: true })
   }
