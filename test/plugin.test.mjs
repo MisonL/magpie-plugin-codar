@@ -7914,6 +7914,18 @@ test("a multi-megabyte vendor sentence does not throw or stall the cleaners", ()
   assert.ok(fms < BUDGET, `the folded-key cut took ${fms.toFixed(0)} ms`)
 })
 
+test("the echo memo answers by content, not by the last call", () => {
+  // echoesIn caches by a digest of the key and the fields. A cached "clean"
+  // must not answer for a list whose content changed, and a different key
+  // must not reuse it (2026-12-21 review).
+  const names = ["alpha", "beta"]
+  assert.equal(echoesIn(names, TOKEN), false, "two ordinary names are clean")
+  assert.equal(echoesIn(["alpha", "beta"], TOKEN), false, "the cached answer is the same question")
+  names[1] = TOKEN
+  assert.equal(echoesIn(names, TOKEN), true, "a name that changed after the cached answer was not rescanned")
+  assert.equal(echoesIn(["alpha", TOKEN], TOKEN), true, "and the new content answers on its own")
+})
+
 test("the generator refuses a vendor answer past the plugin's own cap", async () => {
   // The plugin reads a body through a stream and gives up past
   // MAX_ANSWER_BYTES (index.mjs's readAnswer). The generator read it with
