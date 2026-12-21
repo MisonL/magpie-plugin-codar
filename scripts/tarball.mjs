@@ -204,8 +204,9 @@ export const packagePathOf = (found, here) => {
 // way a user does, and reports what the user gets. The release's platform
 // packages are offered by a registry served from this process: the exact
 // registry versions the main package names are not published while the gate
-// runs, so the registry's metadata and tarballs are the packed ones, and the
-// project's bunfig.toml/.npmrc point at it.
+// runs, so the registry's metadata and tarballs are the packed ones, and
+// npm_config_registry points the consumer's install at it (measured
+// 2026-12-15: bun's own installer honors that env var).
 //
 // A registry rather than overrides or `file:` specifiers, because a registry is
 // the only install path where each manager's own platform filter decides

@@ -52,6 +52,7 @@ cd native && out=$(gofmt -l .) && test -z "$out"  # formatted; captured, so a go
                                                 # parse error (exit 2) fails here too
 node scripts/build-native.mjs --check --strict   # every binary is from this source
 node scripts/native-packages.mjs --check         # the five staged packages match
+                                              # (stage first: native-packages --stage)
 node scripts/tarball.mjs --require-bun --require-builds   # pack, install, run inside
 node scripts/catalog.mjs --check                 # reads the public endpoint; no token needed
 ```

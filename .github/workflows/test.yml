@@ -195,7 +195,10 @@ jobs:
         timeout-minutes: 5
       - run: node scripts/native-packages.mjs --check
         timeout-minutes: 5
-      - run: node scripts/tarball.mjs --require-bun
+      # --require-builds: without it an empty native/bin makes the
+      # install check skip instead of failing (the same silent-skip
+      # the flag exists to refuse; 2026-12-21 review).
+      - run: node scripts/tarball.mjs --require-bun --require-builds
         timeout-minutes: 12
         env:
           # the packed suite runs inside too; keep it offline like the checkout runs
