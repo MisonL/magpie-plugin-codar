@@ -1333,7 +1333,15 @@ export async function CodarPlugin(input) {
         // A success word the sentence then denies ("…successful? No, not
         // yet") is no claim: the bare code:200 beside it used to settle the
         // day anyway, and the 2xx branch read it as a claim.
-        const successDenied = (words) => successWord(words) && !failedWords(words) && negatedAt(words, head(words).search(/成功(?!率)|\bsucce(?:ss(?:ful(?:ly)?)?|ed(?:ed|ing|s)?)\b/i), true)
+        // The shared word, the shared bound and the shared first match:
+        // a copy without the rate lookahead matched "成功" inside "成功率"
+        // and let that earlier match's negation veto this sentence's own
+        // success (2026-12-21 review).
+        const successDenied = (words) => {
+          if (!successWord(words) || failedWords(words)) return false
+          const at = SUCCESS_WORD.exec(head(words))?.index ?? -1
+          return negatedAt(words, at, true)
+        }
 
         // claimDenied is the day's statement said and then denied: the
         // "already claimed" wording appears, but a negation turns it into
