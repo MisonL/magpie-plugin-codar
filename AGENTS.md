@@ -119,7 +119,6 @@ watcher — so a check nobody runs is a check that does not exist.
 
 | When | What | How |
 | --- | --- | --- |
-| Monday 2026-12-21, after 03:17 UTC | that the schedule trigger fires at all — checked on 2026-12-14 at 09:12 UTC, six hours after the first slot it could have taken, and **no scheduled run existed**: the only run of this workflow is the `workflow_dispatch` from 2026-12-07. That is measured, not inferred; the reason is not known from here (the workflow is `active`, is on the default branch, and the file parsed well enough for the manual run) | `gh api repos/MisonL/magpie-plugin-codar/actions/workflows/catalog.yml/runs?per_page=20 --jq '.workflow_runs[] \| "\(.created_at) \(.event) \(.conclusion)"'` — if the second slot also passes with no `schedule` event, the weekly gate is not running and the README's note about it is wrong |
 | with the next live credential | whether any endpoint's success answer carries a `code` of 0 on a wrapper node (`{code:200,data:{code:0,token}}`) — the shared walk now refuses a stated 0 at every node; only the SMS send endpoint (whose measured success word is 0, 2026-12-19) asks for the 0 reading (`zeroOk`). A wrapped 0 in a real success would therefore be refused, while accepting it was the spelling that let a refusal carry a stale token through (the QR status gate refuses a 0 at its own every level, measured 2026-12-13) | sign in with a live credential and read the login, token-refresh, points, agent-balance, status and QR-scene answers, looking at `data.code` |
 | with the next live credential | whether a success answer ever carries an `error` or `detail` object — the family refuses a 0 there (`{code:200, error:{code:0}}` costs the catalog, the balances and the sign-in at once), and the public catalog answer carries no such object (measured 2026-12-20) | sign in with a live credential and read the login, points and check-in answers, looking at their `error`/`detail` fields |
 | from 2026-12-26, before the token's own expiry (2026-12-28T07:41Z) | whether a renewed sign-in retires the previous token — the vendor refuses to renew early (`400 "Token is not close to expiration"`), so the window is the last day or two of the token's life | back up `~/.config/magpie/plugin-auth.json`, call the refresh hook, then ask the vendor with **both** tokens (check-in is the cheapest read) and note which one answers; write the new token back either way and delete the backup |
@@ -149,6 +148,11 @@ Each one has already cost an afternoon; the rule is what to do next time.
   after the job is queued — measured at 15m01s with both a 15-minute and a
   45-minute budget on the same workflow, while the rerun finished in 2m14s — so
   no job budget prevents it. The answer is `gh run rerun --failed`.
+- The weekly catalog cron is not punctual: the 2026-12-14 03:17 UTC slot
+  arrived at 19:24 UTC, about sixteen hours late, and failed on real drift
+  (a later regeneration fixed it). "No run" at the slot is not a broken
+  trigger; check the next day, and run `node scripts/catalog.mjs --check` by
+  hand before a release.
 - magpie's plugin panel scans the installed plugin and flagged this package
   (2026-12-17). Every flag was a fixture: the "向外发送数据" lines are
   `httptest.NewServer` on loopback in `main_test.go`, the "隐藏文字" lines are
