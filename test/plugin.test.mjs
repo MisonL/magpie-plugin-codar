@@ -1877,6 +1877,13 @@ test("the scan status reads the vendor's words as the page's own states", () => 
     assert.equal(qrImageURL(bad), false, bad)
     assert.equal(wechatQrOf({ data: { scene: "s1", qr_url: bad } }), null, bad)
   }
+  // The check-in's day word is not a success for the sign-in: the family's
+  // refusal walk exempts it only where the day's claim is the question, so a
+  // status or a scene carrying it is refused here like any other reader
+  // (2026-12-21 review).
+  assert.equal(wechatStatusOf({ code: "already_claimed", data: { status: "SUCCESS", token: TOKEN } }).state, "error", "already_claimed beside a SUCCESS body is not a sign-in")
+  assert.equal(wechatStatusOf({ code: 200, data: { code: "already_claimed", status: "SUCCESS", token: TOKEN } }).state, "error", "and the same word under data is the same refusal")
+  assert.equal(wechatQrOf({ code: "already_claimed", data: { scene: "s1", qr_url: scene } }), null, "a day word is no scene")
 })
 
 test("a leaked page link cannot stack vendor long-polls or churn the QR code", async () => {
@@ -3664,6 +3671,33 @@ test("the vendor's catalog is read once per account, not once per render", async
   } finally {
     globalThis.fetch = real
   }
+})
+
+test("two catalog renders that miss the same account share one read", async () => {
+  // The host draws the provider list from more than one place, and two
+  // concurrent calls used to send the vendor two identical catalog reads.
+  // A caller with its own signal stays separate: its cancel is its own
+  // (2026-12-21 review).
+  const p = await CodarPlugin()
+  const given = { id: "codar", models: {} }
+  let release = null
+  const body = { catalog: { data: [{ id: "solo", display_name: "Solo", protocol: { type: "openai_chat_completions" } }] } }
+  await withFetch(
+    {
+      "/v1/codar/models": () =>
+        new Promise((resolve) => {
+          release = () => resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }))
+        }),
+    },
+    async (calls) => {
+      const first = p.provider.models(given, { auth: await auth() })
+      const second = p.provider.models(given, { auth: await auth() })
+      assert.ok(release, "the first read reached the vendor")
+      release()
+      await Promise.all([first, second])
+      assert.equal(calls.filter((c) => c.url.includes("/v1/codar/models")).length, 1, "one read for two concurrent renders")
+    },
+  )
 })
 
 test("a live read keeps the vendor's fields and only the user's edits", async () => {
@@ -7275,6 +7309,17 @@ test("a business code a JSON number cannot hold is still a code", async () => {
   // JSON.stringify turns Infinity into null, so the bodies go out as text.
   const raw = (text) => () => new Response(text, { status: 200, headers: { "Content-Type": "application/json" } })
   const p = await CodarPlugin()
+  // A code the reader turned into Infinity is named with the number the
+  // vendor wrote, not with "Infinity" the vendor never wrote (2026-12-21
+  // review).
+  assert.equal(testables.refusalOf({ code: "1e999" }).message, "code 1e999")
+  // The card's day row asks the same question of the status answer's own
+  // codes: a stated 1e999 is a refusal there too, not a number to skip.
+  const infStatus = await withFetch(
+    { "/v1/gettoken": { body: { code: 200, token: 5, agent_token: 0 } }, "/v1/daily-sign/status": raw('{"code":1e999,"data":{"isSigned":true,"retry_after":3600}}'), "/api/codar/activities/mine": { body: { code: 200, data: [] } } },
+    async () => p.auth.usage(auth),
+  )
+  assert.doesNotMatch(infStatus.signIn ?? "", /今天已领/, "a status stating 1e999 draws no settled day")
   const r = await withFetch(
     {
       "/v1/gettoken": { body: { code: 200, token: 5, agent_token: 0 } },
@@ -7914,13 +7959,30 @@ test("a multi-megabyte vendor sentence does not throw or stall the cleaners", ()
   assert.ok(fms < BUDGET, `the folded-key cut took ${fms.toFixed(0)} ms`)
 })
 
+test("the echo memo's key encodes each field, so a field holding the separator is not the list", () => {
+  // A digest built by joining the fields with one byte let a field
+  // that carries that byte spell the same digest as two fields: a
+  // poisoned answer then answered a clean question. Each element is
+  // written with its own length here, so the two are not one key
+  // (2026-12-21 review).
+  const { echoesIn, echoesMemoHits } = testables
+  const k = "secretkeyforechomemopair"
+  echoesIn(["abcde\0fghij"], k) // poison the memo with a field that holds the separator
+  const before = echoesMemoHits()
+  assert.equal(echoesIn(["abcde", "fghij"], k), false, "the clean pair does not inherit the poisoned answer")
+  assert.equal(echoesMemoHits(), before, "and it did not reuse that digest as a hit")
+})
+
 test("the echo memo answers by content, not by the last call", () => {
   // echoesIn caches by a digest of the key and the fields. A cached "clean"
   // must not answer for a list whose content changed, and a different key
   // must not reuse it (2026-12-21 review).
+  const { echoesMemoHits } = testables
   const names = ["alpha", "beta"]
   assert.equal(echoesIn(names, TOKEN), false, "two ordinary names are clean")
+  const before = echoesMemoHits()
   assert.equal(echoesIn(["alpha", "beta"], TOKEN), false, "the cached answer is the same question")
+  assert.equal(echoesMemoHits(), before + 1, "the memo answered it: same question, same digest")
   names[1] = TOKEN
   assert.equal(echoesIn(names, TOKEN), true, "a name that changed after the cached answer was not rescanned")
   assert.equal(echoesIn(["alpha", TOKEN], TOKEN), true, "and the new content answers on its own")

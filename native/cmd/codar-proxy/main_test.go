@@ -1736,6 +1736,44 @@ func TestOversizedRequestBodyAnswers413(t *testing.T) {
 	}
 }
 
+// TestOversizedRequestBodyOverRealSocketAnswers413 drives the cap through a
+// real listener and a caller that writes the whole 33 MiB header and body:
+// the 413 has to reach the caller rather than a reset or a lost answer while
+// the proxy is still reading the body (2026-12-21 review).
+func TestOversizedRequestBodyOverRealSocketAnswers413(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer upstream.Close()
+	f := &forwarder{clients: map[string]*http.Client{"api.claw.speedai.com": {Transport: dialTestUpstream(upstream)}}}
+	front := httptest.NewServer(f)
+	defer front.Close()
+
+	conn, err := net.Dial("tcp", strings.TrimPrefix(front.URL, "http://"))
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	const n = 33 << 20
+	go func() {
+		// Write the head and the whole body the way a client that sends
+		// before waiting does; the proxy may close the connection once it
+		// has answered, so a write error here is expected.
+		fmt.Fprintf(conn, "POST /v1/daily-sign HTTP/1.1\r\nHost: api.claw.speedai.com\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", n)
+		_, _ = io.CopyN(conn, strings.NewReader(strings.Repeat("a", n)), n)
+	}()
+	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("reading the answer over a real socket: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("a 33 MiB body over a real socket answered %d, want 413", resp.StatusCode)
+	}
+}
+
 // TestLocalhostMustResolveToLoopback pins the resolved-address rule: a hosts
 // entry that points localhost somewhere else is not a loopback listener.
 func TestLocalhostMustResolveToLoopback(t *testing.T) {

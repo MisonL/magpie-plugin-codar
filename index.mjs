@@ -29,6 +29,7 @@
 // left empty (read-only, never written), saving the manual copy.
 
 
+import { createHash } from "node:crypto"
 import { CATALOG } from "./lib/catalog.mjs"
 import { guardedFetch } from "./lib/guarded.mjs"
 import {
@@ -257,11 +258,17 @@ const renewing = new Map()
 // from every request that finds the token due, so without this a renewal
 // window cost one guaranteed-refused POST per request. The entry is dropped
 // when the token changes or another failure happens (2026-12-20 review).
+// It is keyed by a digest of the token, not the token itself: this map lives
+// as long as the host process, and a credential left in a module-level Map
+// is one more copy to keep out of memory (2026-12-21 review).
 const earlyRenewals = new Map()
 const EARLY_RENEWAL_MS = 60 * 1000
+const earlyKey = (token) => createHash("sha256").update(String(token)).digest("hex")
 const rememberEarly = (token) => {
+  const now = Date.now()
+  for (const [k, at] of earlyRenewals) if (now - at >= EARLY_RENEWAL_MS) earlyRenewals.delete(k)
   if (earlyRenewals.size >= 16) earlyRenewals.delete(earlyRenewals.keys().next().value)
-  earlyRenewals.set(token, Date.now())
+  earlyRenewals.set(earlyKey(token), now)
 }
 // The suite makes several hooks on one token in a row; a refused-early note
 // from one fixture must not answer the next one.
@@ -271,6 +278,10 @@ testables.resetEarlyRenewal = () => earlyRenewals.clear()
 // The host draws the provider list more often than the vendor adds a model,
 // and each read is a round trip the card waits for.
 const catalogCache = new Map()
+// A concurrent render that misses the same key shares one read rather than
+// sending the vendor two catalog requests: the host draws the provider list
+// from more than one place at once (2026-12-21 review).
+const catalogInFlight = new Map()
 
 // sameValue is deep equality for the plain data a config model is made of:
 // objects, arrays, strings, numbers, booleans and null, with no cycles.
@@ -319,6 +330,7 @@ const MAX_HELD_CATALOGS = 16
 // host runs every exported function as a hook.
 const resetCatalogCache = () => {
   catalogCache.clear()
+  catalogInFlight.clear()
   return true
 }
 testables.resetCatalogCache = resetCatalogCache
@@ -874,7 +886,7 @@ export async function CodarPlugin(input) {
             e.signIn = "expired"
             throw e
           }
-          const early = earlyRenewals.get(token)
+          const early = earlyRenewals.get(earlyKey(token))
           if (early && Date.now() - early < EARLY_RENEWAL_MS) return renewResult(token)
           let next
           try {
@@ -893,7 +905,7 @@ export async function CodarPlugin(input) {
               rememberEarly(token)
               return renewResult(token)
             }
-            earlyRenewals.delete(token)
+            earlyRenewals.delete(earlyKey(token))
             // The host keeps a failed renewal's sentence in memory and shows or
             // logs it (host.js's unrenewed, renewed:false), and the request it
             // came from carried the token: cut it here as every card line is
@@ -911,7 +923,7 @@ export async function CodarPlugin(input) {
             if (typeof e?.signIn === "string" && e.signIn) out.signIn = e.signIn
             throw out
           }
-          earlyRenewals.delete(token)
+          earlyRenewals.delete(earlyKey(token))
           return renewResult(next)
         })().finally(() => renewing.delete(token))
         // Registered before it is awaited, so a caller that arrives while the
@@ -969,6 +981,14 @@ export async function CodarPlugin(input) {
       // checkinOf), and flagging an expired account is usage's job (usage's
       // signIn is what gets read).
       async checkin(...args) {
+        // The host keeps 300 code points of a check-in message (host.js's
+        // checkinOf slices r.message). Every road out of this hook comes
+        // through here, so the bound is applied once, whatever cut the
+        // message was built with (2026-12-21 review).
+        const fitsHost = (answer) => {
+          if (!answer || typeof answer !== "object" || typeof answer.message !== "string") return answer
+          return { ...answer, message: cut(answer.message, 300) }
+        }
         // One write per account at a time, across every surface in this
         // process. `POST /v1/daily-sign` is not idempotent and the host asks
         // from more than one place (the card and the scheduler, or two windows
@@ -980,18 +1000,18 @@ export async function CodarPlugin(input) {
         // window is what settles that case.
         const getAuth = args[0]
         const signal = signalOf(args.slice(1))
-        if (signal?.aborted) return { outcome: "failed", message: "签到已取消" }
+        if (signal?.aborted) return fitsHost({ outcome: "failed", message: "签到已取消" })
         let auth
         try {
           auth = await getAuth()
         } catch (e) {
-          return { outcome: "failed", message: scrub(whyOf(e), auth?.key) || "签到失败" }
+          return fitsHost({ outcome: "failed", message: scrub(whyOf(e), auth?.key) || "签到失败" })
         }
         const held = tokenOf(auth)
         const owner = held && !expired(held) ? usernameOf(held) : ""
         // No account name or an expired token: the body answers with its own
         // sentence rather than this wrapper inventing one.
-        if (!owner) return plugin.auth.checkinBody(args, auth)
+        if (!owner) return fitsHost(await plugin.auth.checkinBody(args, auth))
         // One write, but not one caller's write. The entry carries how many
         // callers are waiting and a controller of its own: a cancel is the
         // caller's, so the POST stops only when the last waiter has left. A
@@ -1042,7 +1062,7 @@ export async function CodarPlugin(input) {
           // runs its own write below (2026-12-13 review).
           const aboutThisToken = held0.token === held
           const expiry = answer?.outcome === "failed" && /登录已过期|登录已失效/.test(String(answer?.message ?? ""))
-          if (aboutThisToken || !expiry) return answer
+          if (aboutThisToken || !expiry) return fitsHost(answer)
         }
         // The body parses a few hundred lines of the vendor's answer, and a
         // shape it did not expect used to throw out of this hook: the host
@@ -1076,7 +1096,7 @@ export async function CodarPlugin(input) {
         checkinInFlight.set(owner, entry)
         const detach = join(entry)
         try {
-          return await run
+          return fitsHost(await run)
         } finally {
           detach()
           if (checkinInFlight.get(owner) === entry) checkinInFlight.delete(owner)
@@ -1166,7 +1186,7 @@ export async function CodarPlugin(input) {
         // puts it that deep, and a card shows 120 characters anyway; the
         // bound is the price of the stall fix.
         const head = (words) => String(words ?? "").slice(0, MAX_SCRUB_CHARS)
-        const successWord = (words) => /成功(?!率)|\bsucce(?:ss(?:ful(?:ly)?)?|ed(?:ed|ing|s)?)\b(?!\s+(?:rate|ratio)\b)/i.test(head(words))
+        const successWord = (words) => SUCCESS_WORD.test(head(words))
         // negatedAt says the word at index at is negated: a Chinese negator
         // just before it, or an English one in the same sentence ("has not
         // clicked in successfully"; "already signed today? no, not yet").
@@ -1242,7 +1262,11 @@ export async function CodarPlugin(input) {
         // The negation may also open the next sentence: "Already signed
         // successfully today? No, not yet" is a denial of this attempt, the
         // same way "Already signed today? No, not yet" is of the day.
-        const successSaidIn = (words) => successWord(words) && !failedWords(words) && !negatedAt(words, head(words).search(/成功(?!率)|\bsucce(?:ss(?:ful(?:ly)?)?|ed(?:ed|ing|s)?)\b/i), true)
+        const successSaidIn = (words) => {
+          if (!successWord(words) || failedWords(words)) return false
+          const at = SUCCESS_WORD.exec(head(words))?.index ?? -1
+          return !negatedAt(words, at, true)
+        }
         // deepRefusal is a refusal nested in the answer's data: {code:200,
         // message:"签到成功", data:{code:200, data:{code:500, …}}} or
         // {code:200, data:{data:{success:false}}}. A gateway wraps the
@@ -1284,8 +1308,11 @@ export async function CodarPlugin(input) {
         const deepSecs = (inner, fallbackSecs) => checkinWaitSecs(inner?.retry_after) || checkinWaitSecs(unwrapped(inner)?.retry_after) || fallbackSecs
         const deepAnswer = (inner, fallback) => {
           const innerCode = codeOf(inner?.code)
+          // One order, the refusal readers' order: a restriction is about the
+          // account and is not fixed by signing in again, so it speaks before
+          // a 401/403 beside it (refusalOf's rule, 2026-12-21 review).
+          if (restrictedWord(errorCodeOf(inner)) || restrictedWithin(inner)) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
           if (innerCode === 401 || innerCode === 403 || expiredWord(errorCodeOf(inner) ?? "")) return { outcome: "failed", message: "登录已过期，请重新登录" }
-          if (restrictedWord(errorCodeOf(inner))) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
           if (clientGated(errorCodeOf(inner), inner?.message)) return { outcome: "failed", message: CLIENT_GATED }
           // the refusal's own words, not the outer layer's success sentence —
           // and when the deep node has none, a fallback that itself reads as
@@ -1572,8 +1599,8 @@ export async function CodarPlugin(input) {
               }
               return null
             })()
-            if (bc === 401 || bc === 403 || expiredWord(wordCode)) return { outcome: "failed", message: "登录已过期，请重新登录" }
             if (restrictedWord(wordCode)) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
+            if (bc === 401 || bc === 403 || expiredWord(wordCode)) return { outcome: "failed", message: "登录已过期，请重新登录" }
             if (wordCode === "client_not_supported") return { outcome: "failed", message: CLIENT_GATED }
             // The 400-beside-a-wait pair: the vendor's "already claimed" in its
             // usual shape. A failure word still vetoes it (risk control and
@@ -1968,7 +1995,11 @@ export async function CodarPlugin(input) {
           outcome: "claimed",
           ...(readIt ? { credit } : {}),
           ...(earlySecs ? { until: safeTime(Date.now() + earlySecs * 1000) } : {}),
-          message: readIt ? claimWord : `${claimWord}（点数变动未读到）`,
+          // The host keeps 300 code points of a check-in message
+          // (host.js's checkinOf slices r.message); this road is
+          // the one the wait/suffix reservation did not cover, so
+          // the same 300 bound is applied here (2026-12-21 review).
+          message: readIt ? cut(claimWord, 300) : cut(`${claimWord}（点数变动未读到）`, 300),
         })
       },
 
@@ -2119,7 +2150,7 @@ export async function CodarPlugin(input) {
             if (typeof c === "string" && c.trim()) saidCodes.push(c.trim())
             if (c !== undefined && c !== null && !(typeof c === "string" && c.trim() === "")) {
               const n = codeOf(c)
-              if (Number.isFinite(n) && n !== 200) numericRefused = true
+              if (!Number.isNaN(n) && n !== 200) numericRefused = true
             }
           }
           // And the codes under error/detail one wrapper deeper — the walk
@@ -2128,7 +2159,7 @@ export async function CodarPlugin(input) {
           // check-in called 「今天已领」 (2026-12-20 review).
           for (const c of deepCodes(node)) {
             if (c.word) saidCodes.push(c.word)
-            if (Number.isFinite(c.number) && c.number !== 200) numericRefused = true
+            if (!Number.isNaN(c.number) && c.number !== 200) numericRefused = true
           }
         }
         const refusedWord = saidCodes.some((c) => expiredWord(c) || restrictedWord(c))
@@ -2429,12 +2460,24 @@ export async function CodarPlugin(input) {
           }
           let list = !force && held && Date.now() - held.at < CATALOG_TTL_MS ? held.list : null
           if (!list) {
-            const body = await request(`${API}${CATALOG_PATH}`, { method: "GET", token, fetchImpl, ...(options?.signal ? { signal: options.signal } : {}) })
+            // A caller with its own signal does not join another's read: its
+            // cancel is its own, and an abort of the shared read would end
+            // everyone's wait (2026-12-21 review).
+            const shared = !options?.signal ? catalogInFlight.get(who) : null
+            const body = shared ?? (async () => {
+              const read = request(`${API}${CATALOG_PATH}`, { method: "GET", token, fetchImpl, ...(options?.signal ? { signal: options.signal } : {}) })
+              if (!options?.signal) catalogInFlight.set(who, read)
+              return read
+            })()
+            try {
+              list = catalogOf(await body, token)
+            } finally {
+              if (shared === undefined && !options?.signal) catalogInFlight.delete(who)
+            }
             // The key goes to catalogOf so the token is cut out of the raw
             // strings, before their 120-character clean: a record whose id
             // echoes the token is dropped there (an id that has to be renamed
             // is not an id a request can ask for), and a name is cut and kept.
-            list = catalogOf(body, token)
             // Written under the same rule the read uses: an opaque token has
             // no name to key on, so its catalog was never read back and every
             // render asked the vendor again — while the entry still took an
@@ -2507,6 +2550,10 @@ export async function CodarPlugin(input) {
           // boolean would miss exactly that case (2026-11-29 review). It is
           // ~2 ms on a card refresh; the check is what keeps a credential out
           // of a model name.
+          // The names are scanned as one list, because the split echo
+          // spans entries, so the memo's key must stay the whole list:
+          // caching one answer per name would have missed that case
+          // (2026-11-29 review, kept through the memo 2026-12-21).
           if (echoesIn(Object.values(merged).map((m) => String(m?.name ?? "")), token)) {
             for (const m of Object.values(merged)) if (m && typeof m === "object") m.name = m.id
           }

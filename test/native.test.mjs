@@ -3389,8 +3389,10 @@ test("a fallback answer that stalls after its head still ends", async () => {
     // and 300 left under a third of a millisecond for a loaded machine to accept
     // the connection and send the first chunk — the flake was a head deadline
     // firing before the head, not the idle bound this test is about
-    // (2026-12-14, 2 of 3 runs red on a quiet machine).
-    const ans = await chatFetch(url, { method: "POST", body: '{"stream":true}', stream: true, timeoutMs: 2000, signal: ctl.signal })
+    // (2026-12-14, 2 of 3 runs red on a quiet machine). This is the non-stream
+    // body's bound: a streamed answer moves to STREAM_IDLE_MS after the head
+    // (2026-12-21 review), and that switch has its own test below.
+    const ans = await chatFetch(url, { method: "POST", body: '{"stream":false}', stream: false, timeoutMs: 2000, signal: ctl.signal })
     const reader = ans.body.getReader()
     await reader.read()
     const rest = (async () => {
@@ -3404,6 +3406,34 @@ test("a fallback answer that stalls after its head still ends", async () => {
     assert.equal(listeners, 0, "the deadline released the caller's abort listener")
   } finally {
     await done()
+  }
+})
+
+test("a fallback stream's silence is bounded by the stream bound, not the head bound", async () => {
+  // The fallback used to keep the wait-for-head deadline for the
+  // whole body, so a stream that paused 2–5 minutes between chunks
+  // was cut where the proxy path answered (2026-12-21 review). This
+  // pins the switch: a long silence after the head ends the read on
+  // the stream's own bound, not the short one.
+  const server = createServer2(async (req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    res.write("data: first\n\n")
+    await new Promise((r) => setTimeout(r, 1200))
+    res.write("data: second\n\n")
+    res.end()
+  })
+  await new Promise((r) => server.listen(0, "127.0.0.1", r))
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`
+    // 400 ms would end it before the pause if the head bound still
+    // covered the body; the stream bound is what this read should use.
+    const ans = await chatFetch(url, { method: "POST", body: '{"stream":true}', stream: true, timeoutMs: 400 })
+    let text = ""
+    for await (const chunk of ans.body) text += new TextDecoder().decode(chunk)
+    assert.match(text, /data: second/, "the stream's silence past the head bound was not cut")
+  } finally {
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
   }
 })
 
