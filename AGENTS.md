@@ -148,6 +148,14 @@ Each one has already cost an afternoon; the rule is what to do next time.
   after the job is queued — measured at 15m01s with both a 15-minute and a
   45-minute budget on the same workflow, while the rerun finished in 2m14s — so
   no job budget prevents it. The answer is `gh run rerun --failed`.
+- A rolling magpie update can leave the old app process alive while the new
+  one serves: two plugin hosts then fight over the same config, and every
+  plugin call fails with `starting plugins: context deadline exceeded` while
+  each host loads the whole list (2026-12-21, after 0.1.6994 updated itself to
+  0.1.7036). Check `pgrep -fl "/Applications/magpie.app/Contents/MacOS/magpie"`;
+  once the old process is gone the remaining host loads in seconds and the
+  next check-in succeeds. Do not diagnose this as a plugin defect: the same
+  package loads under Bun on its own.
 - The weekly catalog cron is not punctual: the 2026-12-14 03:17 UTC slot
   arrived at 19:24 UTC, about sixteen hours late, and failed on real drift
   (a later regeneration fixed it). "No run" at the slot is not a broken
