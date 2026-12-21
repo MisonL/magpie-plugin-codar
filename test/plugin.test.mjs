@@ -7309,17 +7309,29 @@ test("a business code a JSON number cannot hold is still a code", async () => {
   // JSON.stringify turns Infinity into null, so the bodies go out as text.
   const raw = (text) => () => new Response(text, { status: 200, headers: { "Content-Type": "application/json" } })
   const p = await CodarPlugin()
-  // A code the reader turned into Infinity is named with the number the
-  // vendor wrote, not with "Infinity" the vendor never wrote (2026-12-21
-  // review).
+  // A code the reader turned into Infinity is named with the number
+  // the vendor wrote when the answer carried that spelling as a string,
+  // even when the string sits one level under error.detail (2026-12-21
+  // review). A JSON number that already parsed to Infinity has lost its
+  // spelling, and stays Infinity.
   assert.equal(testables.refusalOf({ code: "1e999" }).message, "code 1e999")
+  assert.equal(testables.refusalOf({ code: 1e999 }).message, "code Infinity")
+  assert.equal(testables.refusalOf({ code: 200, error: { detail: { code: "1e999" } } }).message, "code 1e999")
   // The card's day row asks the same question of the status answer's own
   // codes: a stated 1e999 is a refusal there too, not a number to skip.
+  // The row lives in the windows the usage card draws, so that is what
+  // says "settled" — checking signIn would read a field this card does
+  // not carry and pass for any answer.
   const infStatus = await withFetch(
     { "/v1/gettoken": { body: { code: 200, token: 5, agent_token: 0 } }, "/v1/daily-sign/status": raw('{"code":1e999,"data":{"isSigned":true,"retry_after":3600}}'), "/api/codar/activities/mine": { body: { code: 200, data: [] } } },
     async () => p.auth.usage(auth),
   )
-  assert.doesNotMatch(infStatus.signIn ?? "", /今天已领/, "a status stating 1e999 draws no settled day")
+  assert.equal(infStatus.error, undefined, "the status answer is not an error card")
+  assert.equal(
+    (infStatus.windows ?? []).some((w) => w.name === "每日签到" && /今天已领/.test(w.display ?? "")),
+    false,
+    "a status stating 1e999 draws no settled day",
+  )
   const r = await withFetch(
     {
       "/v1/gettoken": { body: { code: 200, token: 5, agent_token: 0 } },

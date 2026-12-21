@@ -2447,6 +2447,29 @@ test("a refused streamed answer read as text ends at the caller's own bound", { 
   }
 })
 
+test("a refused streamed answer read as text is capped by the caller's own ceiling", { ...NO_UNIX, timeout: 60_000 }, async () => {
+  // The refusal body is a short document, and text() must not read past
+  // the ceiling the caller gave — nor report the overrun in a shape of
+  // its own (2026-12-21 review). A 5000-byte body against a 1000-byte
+  // ceiling has to fail with answer_too_large naming that ceiling.
+  const body = "x".repeat(5000)
+  const s = await listen((r, socket) => {
+    socket.on("error", () => {})
+    socket.write(`HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n${body}`)
+  })
+  try {
+    const ans = await request(s.path, { stream: true, maxBytes: 1000 })
+    assert.equal(ans.status, 403)
+    const err = await ans.text().catch((e) => e)
+    assert.equal(err?.code, "answer_too_large", `the cap error had no code: ${err}`)
+    assert.match(String(err?.message ?? ""), /1000/, `the cap error did not name the ceiling: ${err?.message}`)
+    for (let i = 0; i < 200 && s.open > 0; i++) await later(10)
+    assert.equal(s.open, 0, "the over-cap refusal kept its socket")
+  } finally {
+    await s.close()
+  }
+})
+
 test("the proxy's files live in a directory of this process's own", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: 60_000 }, async () => {
   // The ready file tells this plugin where to send the account's credential.
   // In the shared temp directory its name was a pid (public) plus eight

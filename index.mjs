@@ -1308,12 +1308,14 @@ export async function CodarPlugin(input) {
         const deepSecs = (inner, fallbackSecs) => checkinWaitSecs(inner?.retry_after) || checkinWaitSecs(unwrapped(inner)?.retry_after) || fallbackSecs
         const deepAnswer = (inner, fallback) => {
           const innerCode = codeOf(inner?.code)
-          // One order, the refusal readers' order: a restriction is about the
-          // account and is not fixed by signing in again, so it speaks before
-          // a 401/403 beside it (refusalOf's rule, 2026-12-21 review).
+          // One order, the refusal readers' order: a restriction is about
+          // the account and is not fixed by signing in again, so it speaks
+          // before a 401/403 beside it, and a client gate is a policy the
+          // sign-in page cannot fix either, so it speaks before the expiry
+          // sentence too (refusalOf's rules, 2026-12-21 review).
           if (restrictedWord(errorCodeOf(inner)) || restrictedWithin(inner)) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
-          if (innerCode === 401 || innerCode === 403 || expiredWord(errorCodeOf(inner) ?? "")) return { outcome: "failed", message: "登录已过期，请重新登录" }
           if (clientGated(errorCodeOf(inner), inner?.message)) return { outcome: "failed", message: CLIENT_GATED }
+          if (innerCode === 401 || innerCode === 403 || expiredWord(errorCodeOf(inner) ?? "")) return { outcome: "failed", message: "登录已过期，请重新登录" }
           // the refusal's own words, not the outer layer's success sentence —
           // and when the deep node has none, a fallback that itself reads as
           // this attempt's success is no fallback: a failure line that says
@@ -1600,8 +1602,8 @@ export async function CodarPlugin(input) {
               return null
             })()
             if (restrictedWord(wordCode)) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
-            if (bc === 401 || bc === 403 || expiredWord(wordCode)) return { outcome: "failed", message: "登录已过期，请重新登录" }
             if (wordCode === "client_not_supported") return { outcome: "failed", message: CLIENT_GATED }
+            if (bc === 401 || bc === 403 || expiredWord(wordCode)) return { outcome: "failed", message: "登录已过期，请重新登录" }
             // The 400-beside-a-wait pair: the vendor's "already claimed" in its
             // usual shape. A failure word still vetoes it (risk control and
             // rate limits answer 400 with seconds too), and so does a success
@@ -2421,7 +2423,11 @@ export async function CodarPlugin(input) {
         // the held catalog's key: the credential's generation, not the account
         // name (a replacement token for the same account may no longer be
         // accepted), and outside the try so the catch can drop its entry
-        const who = `${usernameOf(token) ?? ""}\u0000${token}`
+        // Keyed by the digest, not the credential: `catalogInFlight`
+        // holds its key in module state while a read is pending, and a
+        // module-level copy of a token is the one thing this file
+        // avoids (2026-12-21 review).
+        const who = `${usernameOf(token) ?? ""}\u0000${createHash("sha256").update(String(token)).digest("hex")}`
         try {
           // The app's main process reads the catalog too (its auth-request
           // allowlist includes /v1/codar/models), but in 0.3.17 that read
@@ -2464,15 +2470,21 @@ export async function CodarPlugin(input) {
             // cancel is its own, and an abort of the shared read would end
             // everyone's wait (2026-12-21 review).
             const shared = !options?.signal ? catalogInFlight.get(who) : null
-            const body = shared ?? (async () => {
-              const read = request(`${API}${CATALOG_PATH}`, { method: "GET", token, fetchImpl, ...(options?.signal ? { signal: options.signal } : {}) })
-              if (!options?.signal) catalogInFlight.set(who, read)
-              return read
-            })()
+            const mine = !shared && !options?.signal ? Symbol("catalog read") : null
+            let body
+            if (shared) body = shared.read
+            else {
+              body = request(`${API}${CATALOG_PATH}`, { method: "GET", token, fetchImpl, ...(options?.signal ? { signal: options.signal } : {}) })
+              if (mine) catalogInFlight.set(who, { token: mine, read: body })
+            }
             try {
               list = catalogOf(await body, token)
             } finally {
-              if (shared === undefined && !options?.signal) catalogInFlight.delete(who)
+              // Identity, not just "I had no shared entry": a reset between
+              // the start and this finisher can leave a newer read in the
+              // map, and deleting it would drop another caller's dedupe
+              // (2026-12-21 review).
+              if (mine && catalogInFlight.get(who)?.token === mine) catalogInFlight.delete(who)
             }
             // The key goes to catalogOf so the token is cut out of the raw
             // strings, before their 120-character clean: a record whose id
