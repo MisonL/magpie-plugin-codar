@@ -158,7 +158,8 @@ Each one has already cost an afternoon; the rule is what to do next time.
   package loads under Bun on its own.
 - The weekly catalog cron is not punctual: the 2026-12-14 03:17 UTC slot
   arrived at 19:24 UTC, about sixteen hours late, and failed on real drift
-  (a later regeneration fixed it). "No run" at the slot is not a broken
+  (a later regeneration fixed it); the 2026-12-21 slot arrived at 10:40 UTC,
+  about seven hours late, and passed. "No run" at the slot is not a broken
   trigger; check the next day, and run `node scripts/catalog.mjs --check` by
   hand before a release.
 - magpie's plugin panel scans the installed plugin and flagged this package

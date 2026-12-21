@@ -174,9 +174,9 @@ lists them, along with the gate chain, the release steps and the CI layout.
 and the live list follow the same rules. `node scripts/catalog.mjs --check`
 exits `0` (nothing moved), `1` (a record moved) or `2` (the run could not
 finish); a failed run writes nothing. The weekly `catalog.yml` check fires:
-the 2026-12-14 slot ran (about sixteen hours late) and flagged real drift,
-which a later regeneration fixed. A scheduled slot can arrive hours late; run
-the check by hand before a release.
+the 2026-12-14 slot ran about sixteen hours late and flagged real drift, and
+the 2026-12-21 slot ran about seven hours late and passed. A scheduled slot
+can arrive hours late; run the check by hand before a release.
 
 Troubleshooting the native transport:
 
