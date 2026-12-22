@@ -1448,6 +1448,11 @@ test("a code the vendor refused in the body is not a code it sent", async () => 
     [{ code: 200, message: "验证码已发送，10分钟内有效，过期无效", data: { code: 500 } }, 200, "发送失败"],
     [{ code: 200, message: "验证码已发送，今日剩余次数3次", data: { code: 500 } }, 200, "发送失败"],
     [{ code: 200, message: "The verification code was not sent", data: { code: 500 } }, 200, "not sent"],
+    // a successful English sentence with "with no errors" is not a negation,
+    // and a period or colon ends the head clause (2026-12-22 re-review)
+    [{ code: 200, message: "The verification code was sent with no errors", data: { code: 500 } }, 200, "发送失败"],
+    [{ code: 200, message: "The verification code was sent. Do not share it.", data: { code: 500 } }, 200, "发送失败"],
+    [{ code: 200, message: "验证码已发送：过期无效", data: { code: 500 } }, 200, "发送失败"],
   ]) {
     const p = await CodarPlugin()
     const sms = p.auth.methods.find((x) => x.label === "科搭OAuth登录")

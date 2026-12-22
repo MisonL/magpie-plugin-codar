@@ -770,11 +770,19 @@ export async function CodarPlugin(input) {
                   // negated English claim (「was not sent」) is not a claim and
                   // keeps its sentence (2026-12-22 re-review).
                   const claimsSent = (x) => {
-                    const head = String(x).split(/[，,。；;！!？?\n]/)[0].trim()
+                    // a period, colon or full-width colon ends the head clause
+                    // too: 「验证码已发送：过期无效」 and 「…was sent. Do not
+                    // share it.」 are claims whose qualifiers follow
+                    // (2026-12-22 re-review)
+                    const head = String(x).split(/[，,。.；;！!？?：:\n]/)[0].trim()
                     if (!head || refusalSaid(head)) return false
-                    if (/\b(?:not|never|no|without|unable|cannot)\b|n['’]t\b/i.test(head)) return false
-                    if (/过多|次数|频繁|限流|上限|超限|无法|不能|风控|维护|失败|错误/.test(head)) return false
-                    return /已发送|发送成功|成功发送|\bsent\b/i.test(head) || SUCCESS_WORD.test(head)
+                    // 「sent with no errors」 is not a negation: NO_ERRORS is
+                    // the family's stripping of the phrase, and the bare `no`
+                    // read it as one (2026-12-22 re-review)
+                    const bare = head.replace(NO_ERRORS, "")
+                    if (/\b(?:not|never|no|without|unable|cannot)\b|n['’]t\b/i.test(bare)) return false
+                    if (/过多|次数|频繁|限流|上限|超限|无法|不能|风控|维护|失败|错误/.test(bare)) return false
+                    return /已发送|发送成功|成功发送|\bsent\b/i.test(bare) || SUCCESS_WORD.test(bare)
                   }
                   const told = [saidBy(unwrapped(body) ?? body), ...sentencesWithin(body)].filter((x) => x && !claimsSent(x))
                   const why = restrictedWithin(body)
