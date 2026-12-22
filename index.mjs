@@ -762,17 +762,20 @@ export async function CodarPlugin(input) {
                   // a code went out when the refusal was the whole answer
                   // (2026-12-22 re-review). A sentence that claims the send
                   // is not a reason for a refused send.
-                  // Only an affirmative landing claim is skipped: 「验证码发送不成功」
-                  // and 「验证码已发送次数过多，请稍后再试」 are refusals that
-                  // happen to carry the success word or 已发送, and the person
-                  // needs their reason — while a landing claim that also
-                  // carries retry advice (「验证码已发送，如未收到请稍后重试」)
-                  // is still a claim that a code went out, not a failure
-                  // (2026-12-22 re-review).
-                  const claimsSent = (x) =>
-                    !refusalSaid(x) &&
-                    !/过多|次数|频繁|限流|上限|超限|无法|不能|风控|维护|失败|错误/.test(x) &&
-                    (SUCCESS_WORD.test(x) || /已发送|发送成功|成功发送|\bsent\b/i.test(x))
+                  // A landing claim is the sentence's head clause saying the
+                  // code went out (「验证码已发送…」/「发送成功」/「sent」): advice
+                  // or expiry qualifiers after the first comma are not a
+                  // refusal (「验证码已发送，10分钟内有效，过期无效」), while a
+                  // refusal's head (「验证码发送不成功」, 「已发送次数过多」) or a
+                  // negated English claim (「was not sent」) is not a claim and
+                  // keeps its sentence (2026-12-22 re-review).
+                  const claimsSent = (x) => {
+                    const head = String(x).split(/[，,。；;！!？?\n]/)[0].trim()
+                    if (!head || refusalSaid(head)) return false
+                    if (/\b(?:not|never|no|without|unable|cannot)\b|n['’]t\b/i.test(head)) return false
+                    if (/过多|次数|频繁|限流|上限|超限|无法|不能|风控|维护|失败|错误/.test(head)) return false
+                    return /已发送|发送成功|成功发送|\bsent\b/i.test(head) || SUCCESS_WORD.test(head)
+                  }
                   const told = [saidBy(unwrapped(body) ?? body), ...sentencesWithin(body)].filter((x) => x && !claimsSent(x))
                   const why = restrictedWithin(body)
                     ? ACCOUNT_RESTRICTED
@@ -852,23 +855,34 @@ export async function CodarPlugin(input) {
                   // not carry, then poll a scene that never existed
                   // (2026-11-27 review).
                   qrcode: async (signal) => {
-                    const body = await request(`${ACCOUNT}${WECHAT_QR_PATH}`, { method: "POST", businessCodes: true, signal })
-                    const scene = wechatQrOf(body)
-                    if (!scene?.scene) {
-                      // A policy refusal wherever its words sit is not a
-                      // malformed answer: the page gets the policy sentence
-                      // rather than 二维码数据不完整 (2026-12-22 re-review).
-                      const policy = policyRefusal(body)
+                    try {
+                      const body = await request(`${ACCOUNT}${WECHAT_QR_PATH}`, { method: "POST", businessCodes: true, signal })
+                      const scene = wechatQrOf(body)
+                      if (!scene?.scene) {
+                        // A policy refusal wherever its words sit is not a
+                        // malformed answer: the page gets the policy sentence
+                        // rather than 二维码数据不完整 (2026-12-22 re-review).
+                        const policy = policyRefusal(body)
+                        if (policy) throw new Error(policy)
+                        // The answer said yes and carried no code: that is not a
+                        // refusal the vendor worded (a refusal is stopped by
+                        // businessCodes above), and naming it as one would make
+                        // the two paths read the same in an error the person
+                        // sees (2026-11-28 review).
+                        const why = saidBy(unwrapped(body) ?? body)
+                        throw new Error(why ? `二维码数据不完整：${cut(scrubShapes(String(why), ""), 180)}` : "二维码数据不完整")
+                      }
+                      return scene
+                    } catch (e) {
+                      // request() throws a stated refusal before the policy
+                      // reader above runs, and its message is the envelope's
+                      // first sentence — 「生成成功」 beside a policy sentence
+                      // in detail.message. The policy's sentence is the error
+                      // (2026-12-22 re-review).
+                      const policy = restrictedError(e) ? ACCOUNT_RESTRICTED : gatedError(e) ? CLIENT_GATED : ""
                       if (policy) throw new Error(policy)
-                      // The answer said yes and carried no code: that is not a
-                      // refusal the vendor worded (a refusal is stopped by
-                      // businessCodes above), and naming it as one would make
-                      // the two paths read the same in an error the person
-                      // sees (2026-11-28 review).
-                      const why = saidBy(unwrapped(body) ?? body)
-                      throw new Error(why ? `二维码数据不完整：${cut(scrubShapes(String(why), ""), 180)}` : "二维码数据不完整")
+                      throw e
                     }
-                    return scene
                   },
                   // the vendor's status endpoint is a long poll: it holds the
                   // request until the code's state changes, and measured 15
@@ -1073,7 +1087,9 @@ export async function CodarPlugin(input) {
             // vendor gives (status 400, no business code); if it ever changes,
             // this falls back to the error path below, which is what happens
             // today.
-            if (/not close to expiration/i.test(String(e?.message ?? ""))) {
+            // a policy refusal inside a body whose own words say the renewal
+            // is early is the policy's, not a hand-back (2026-12-22 re-review)
+            if (!restrictedError(e) && !gatedError(e) && /not close to expiration/i.test(String(e?.message ?? ""))) {
               rememberEarly(token)
               return renewResult(token)
             }

@@ -347,6 +347,18 @@ test("a renewal refused with a policy sentence says it, not the envelope's succe
       })
     })
   }
+  // inside a body whose own words say the renewal is early: the early hand-back
+  // ran before the policy check and returned the token as if renewed
+  await withFetch(
+    { "POST /v1/token/refresh": { status: 200, body: { code: 400, message: "Token is not close to expiration", detail: { code: "account_restricted", message: RESTRICTED } } } },
+    async () => {
+      await assert.rejects(p.auth.refresh(live), (e) => {
+        assert.equal(e.code, "account_restricted", "the policy code is kept")
+        assert.match(e.message, /账号 API 访问受限/, "and the policy sentence is the error")
+        return true
+      })
+    },
+  )
 })
 
 test("a renewal the vendor says is early is not a failure", async () => {
@@ -1430,6 +1442,12 @@ test("a code the vendor refused in the body is not a code it sent", async () => 
     [{ code: 200, message: "验证码已发送次数过多，请稍后再试", data: { code: 500 } }, 200, "次数过多"],
     [{ code: 200, message: "验证码已发送，如未收到请稍后重试", data: { code: 500 } }, 200, "发送失败"],
     [{ code: 200, message: "发送验证码成功", data: { code: 500 } }, 200, "发送失败"],
+    // a landing claim whose trailing advice or qualifier carries a refusal
+    // word, or an English claim a negation contradicts, is still judged by its
+    // head clause (2026-12-22 re-review)
+    [{ code: 200, message: "验证码已发送，10分钟内有效，过期无效", data: { code: 500 } }, 200, "发送失败"],
+    [{ code: 200, message: "验证码已发送，今日剩余次数3次", data: { code: 500 } }, 200, "发送失败"],
+    [{ code: 200, message: "The verification code was not sent", data: { code: 500 } }, 200, "not sent"],
   ]) {
     const p = await CodarPlugin()
     const sms = p.auth.methods.find((x) => x.label === "科搭OAuth登录")
@@ -1476,22 +1494,35 @@ test("a QR answer that is a policy refusal says the policy sentence", async () =
   const opened = await sms.authorize({}, { signal: ctl.signal })
   const real = globalThis.fetch
   testables.nativeFetch = null
+  let qrAnswer = null
   globalThis.fetch = async (url, init) => {
     const u = String(url instanceof Request ? url.url : url)
     if (u.startsWith("http://127.0.0.1")) return real(url, init)
-    if (new URL(u).pathname === "/v1/wechat/login/qrcode") {
-      return new Response(
-        JSON.stringify({ code: 200, message: "生成成功", detail: { message: GATE }, data: { scene: "s1", qr_url: "https://codar-web.speedai.com/qr/s1.png" } }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      )
-    }
+    if (new URL(u).pathname === "/v1/wechat/login/qrcode") return qrAnswer()
     return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 })
   }
   try {
-    const got = await pageFetch(`${opened.url}qr`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+    // the top code is 200 and the policy sentence hides in detail.message
+    qrAnswer = () =>
+      new Response(
+        JSON.stringify({ code: 200, message: "生成成功", detail: { message: GATE }, data: { scene: "s1", qr_url: "https://codar-web.speedai.com/qr/s1.png" } }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )
+    let got = await pageFetch(`${opened.url}qr`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
     assert.equal(got.status, 400, `a refused QR answer answered ${got.status}`)
-    const said = await got.json()
+    let said = await got.json()
     assert.match(String(said.error ?? ""), /client_not_supported|科搭限制登录凭据/, `the policy sentence reaches the page: ${said.error}`)
+    // and request() throws on the HTTP status with the envelope's success word
+    // as its message (2026-12-22 re-review)
+    qrAnswer = () =>
+      new Response(
+        JSON.stringify({ message: "生成成功", detail: { code: "client_not_supported", message: GATE } }),
+        { status: 403, headers: { "Content-Type": "application/json" } },
+      )
+    got = await pageFetch(`${opened.url}qr`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+    assert.equal(got.status, 400, `a refused QR status answered ${got.status}`)
+    said = await got.json()
+    assert.match(String(said.error ?? ""), /client_not_supported|科搭限制登录凭据/, `not the envelope's success word: ${said.error}`)
   } finally {
     globalThis.fetch = real
     ctl.abort()
