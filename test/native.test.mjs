@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { binaryPath, chatFetch, closeProxy, hosts, officialURL, proxyFetch, sendVia } from "../lib/native.mjs"
 import { binaryFile } from "../native/binary-name.mjs"
 import { sha256Of } from "../scripts/build-native.mjs"
-import { binaryName as builtName, buildDir, buildTargets, inspectTarget, missingTargets, newestSourceMtime, sourceHash, SOURCE_MARKER, toolchainFor } from "../scripts/build-native.mjs"
+import { binaryName as builtName, buildDir, buildTargets, inspectTarget, missingTargets, newestSourceMtime, recordBuild, sourceHash, SOURCE_MARKER, toolchainFor } from "../scripts/build-native.mjs"
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -960,12 +960,29 @@ test("a release refuses a package without every platform's build", { timeout: 12
     }
     fill(join(full, binaryFile("win32", "amd64")), headerFor("win32", "amd64"))
     const script = join(here, "..", "scripts", "build-native.mjs")
+    // A present build with no manifest is refused since 2026-12-22 re-review, so
+    // the fixture keeps a manifest that names the bytes the directory holds at
+    // the moment of each run: what this test is about is the header, the
+    // fingerprint and the clock, and the byte comparison still has to pass for
+    // those to be read at all. The manifest is re-synced before every run of
+    // `full` because the fixture overwrites files between runs.
+    const syncManifest = (dir) => {
+      for (const t of buildTargets) {
+        const name = builtName(t)
+        const file = join(dir, name)
+        if (existsSync(file)) recordBuild(dir, name, { sha256: sha256Of(file), goos: t.goos, goarch: t.arch })
+      }
+    }
     const run = (env) =>
       new Promise((resolve) => {
         execFile(process.execPath, [script, "--check", "--strict"], { env: { ...process.env, CODAR_NATIVE_OUT: env } }, (e, stdout) =>
           resolve({ code: e?.code ?? 0, stdout }),
         )
       })
+    const runFull = () => {
+      syncManifest(full)
+      return run(full)
+    }
     // A build made before the source it claims to be: the header, size and
     // mode are a real build's, so only the clock can say it predates main.go.
     // The suite's own fixtures get their freshness from the source's time.
@@ -985,7 +1002,7 @@ test("a release refuses a package without every platform's build", { timeout: 12
       for (const arch of ["arm64", "amd64"]) utime(join(full, binaryFile(os, arch)))
     }
     utime(join(full, binaryFile("win32", "amd64")))
-    const stale = await run(full)
+    const stale = await runFull()
     assert.equal(stale.code, 1, "a build older than its source passed the strict check")
     assert.match(stale.stdout, /broken codar-proxy-darwin-arm64: older than its source/)
     const row = inspectTarget(full, { os: "darwin", arch: "arm64", goos: "darwin" }, freshSource)
@@ -1000,7 +1017,7 @@ test("a release refuses a package without every platform's build", { timeout: 12
     const refused = await run(empty)
     assert.equal(refused.code, 1, "the strict check passed with no builds")
     assert.match(refused.stdout, /missing codar-proxy-darwin-arm64/)
-    const accepted = await run(full)
+    const accepted = await runFull()
     assert.equal(accepted.code, 0, "the strict check refused a directory with every build")
 
     // A file whose header, size and mode are a build's, copied from another
@@ -1009,7 +1026,7 @@ test("a release refuses a package without every platform's build", { timeout: 12
     const unmarked = join(full, binaryFile("darwin", "amd64"))
     writeFileSync(unmarked, Buffer.concat([headerFor("darwin", "amd64"), Buffer.alloc(8192)]))
     chmodSync(unmarked, 0o755)
-    const foreign = await run(full)
+    const foreign = await runFull()
     assert.equal(foreign.code, 1, "a build with no fingerprint passed the strict check")
     assert.match(foreign.stdout, /broken codar-proxy-darwin-amd64: built from other sources/)
     fill(unmarked, headerFor("darwin", "amd64"))
@@ -1027,7 +1044,7 @@ test("a release refuses a package without every platform's build", { timeout: 12
     // one under this name used to pass: the header's machine decides.
     const mixed = join(full, binaryFile("linux", "amd64"))
     fill(mixed, headerFor("linux", "arm64"))
-    const mislabelled = await run(full)
+    const mislabelled = await runFull()
     assert.equal(mislabelled.code, 1, "an arm64 build named for amd64 passed the strict check")
     assert.match(mislabelled.stdout, /broken codar-proxy-linux-amd64: built for arm64, not amd64/)
     fill(mixed, headerFor("linux", "amd64"))
@@ -1044,10 +1061,10 @@ test("a release refuses a package without every platform's build", { timeout: 12
     }
     const universal = join(full, binaryFile("darwin", "arm64"))
     fill(universal, fat(0x01000007, 0x0100000c))
-    const slices = await run(full)
+    const slices = await runFull()
     assert.equal(slices.code, 0, "a fat build with its arm64 slice second was refused")
     fill(universal, fat(0x01000007))
-    const onlyAmd = await run(full)
+    const onlyAmd = await runFull()
     assert.equal(onlyAmd.code, 1, "a fat build with no arm64 slice passed as one")
     assert.match(onlyAmd.stdout, /broken codar-proxy-darwin-arm64: built for amd64, not arm64/)
     fill(universal, headerFor("darwin", "arm64"))
@@ -1118,7 +1135,7 @@ test("the tarball gate refuses a main package that carries the builds", { timeou
 
 test("the gate refuses a package that carries the test suite", { timeout: 60_000 }, async () => {
   // The published package ships no tests (2026-12-17 review: they were 52% of
-  // the unpacked bytes, and the panel's file scan read the suite's own
+  // the unpacked bytes then, measured 56% on 2026-12-22, and the panel's file scan read the suite's own
   // fixtures — loopback httptest servers, planted bidi characters — as findings
   // about the plugin). The gate is what keeps them out: it refuses a `test/`
   // directory or a Go test file in the unpacked package.
@@ -1211,7 +1228,7 @@ heard.then((nonce) => {
 // 128"). Everything else about Windows is covered by the windows job.
 test("the packed main package installs and starts exactly this machine's platform package", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: INSTALL_MS }, async () => {
   const { consumerInstall, packedPackage } = await import("../scripts/tarball.mjs")
-  const { packageName } = await import("../native/binary-name.mjs")
+  const { packageCpu, packageName } = await import("../native/binary-name.mjs")
   const managers = ["bun", "npm"].filter((cmd) => {
     try {
       execFileSync(cmd, ["--version"], { stdio: "ignore" })
@@ -1231,7 +1248,7 @@ test("the packed main package installs and starts exactly this machine's platfor
     for (const t of buildTargets) {
       const dir = join(work, "staged", packageName(t.os, t.arch))
       mkdirSync(join(dir, "bin"), { recursive: true })
-      writeFileSync(join(dir, "package.json"), JSON.stringify({ name: packageName(t.os, t.arch), version: "9.9.9", os: [t.os], cpu: [t.arch === "amd64" ? "x64" : t.arch], files: ["bin"] }))
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name: packageName(t.os, t.arch), version: "9.9.9", os: [t.os], cpu: [packageCpu(t.arch)], files: ["bin"] }))
       platform.push({ name: packageName(t.os, t.arch), file: binaryFile(t.os, t.arch), dir })
     }
     // The builds are stand-ins: a copy of the fake proxy under each name, so a
@@ -1261,8 +1278,10 @@ test("the packed main package installs and starts exactly this machine's platfor
     writeFileSync(join(main, "native", "binary-name.mjs"), copyOf("../native/binary-name.mjs"))
     const mainTarball = packedPackage(main, join(work, "tgz"))
 
-    const mine = packageName(process.platform, process.arch === "x64" ? "amd64" : process.arch)
-    const mineFile = binaryFile(process.platform, process.arch === "x64" ? "amd64" : process.arch)
+    // the fixtures ask the same naming rule the packages and the runtime do,
+    // both spellings of the arch included (2026-12-22 re-review)
+    const mine = packageName(process.platform, process.arch)
+    const mineFile = binaryFile(process.platform, process.arch)
     // The caller's npm flags must not reach the install: `npm publish
     // --dry-run` exports npm_config_dry_run, and a child npm under it answers
     // "added 1 package" while writing no node_modules at all — the gate then
@@ -3694,6 +3713,14 @@ test("a shared temp directory is recognized whatever spelling it arrives in", as
     "C:\\ProgramData\\x\\..\\y",
     "C:\\Users\\Public",
     "C:\\Users\\Public\\..\\..\\ProgramData\\z",
+    // the Win32 name rules: a trailing dot or space does not name another
+    // directory, and the extended-length prefix names the path after it
+    // (2026-12-22 re-review)
+    "C:\\Windows\\Temp.",
+    "C:\\Windows\\Temp ",
+    "C:\\Windows\\Temp.\\codar",
+    "\\\\?\\C:\\Windows\\Temp",
+    "\\\\.\\C:\\Windows\\Temp",
   ]) {
     assert.equal(sharedTemp(env, said, "win32"), true, `${said} is the shared temp`)
   }
@@ -3709,6 +3736,19 @@ test("a shared temp directory is recognized whatever spelling it arrives in", as
   // the fold is the Windows question; a POSIX temp is never answered by it
   assert.equal(sharedTemp(env, "/tmp", "darwin"), false, "a POSIX temp is not a Windows root")
   assert.equal(sharedTemp(env, "C:\\Windows\\Temp", "linux"), false, "and a Windows spelling on Linux is not either")
+  // and both guards read the same fold: a trailing dot and an extended-length
+  // prefix choose the per-user directory and are refused without one
+  // (2026-12-22 re-review)
+  const { tempRoot, tempIsShared } = await import("../lib/native.mjs")
+  const la = mkdtempSync(join(tmpdir(), "codar-la-"))
+  try {
+    const envOwn = { ...env, LOCALAPPDATA: la }
+    assert.equal(tempIsShared(envOwn, "win32", "C:\\Windows\\Temp."), false, "a trailing dot on the shared temp still sends the start to the person's own directory")
+    assert.equal(tempRoot(envOwn, "win32", "\\\\?\\C:\\Windows\\.\\Temp"), join(la, "codar-plugin"), "and the extended-length spelling is folded into the shared root the same way")
+    assert.equal(tempIsShared(env, "win32", "C:\\Windows\\Temp."), true, "and with no per-user directory it is still refused")
+  } finally {
+    rmSync(la, { recursive: true, force: true })
+  }
 })
 
 test("one answer bound for both transports", async () => {
@@ -3723,6 +3763,31 @@ test("one answer bound for both transports", async () => {
   assert.equal(answerCap({ maxBytes: 100 * MiB }), 100 * MiB, "a buffered answer keeps the caller's ceiling")
   assert.equal(answerCap({}), 8 * MiB, "and the buffered default when it names none")
   assert.equal(answerCap({ maxBytes: -5 }), 8 * MiB, "an unusable number is no number")
+})
+
+test("the fetch fallback holds a buffered answer to the buffered ceiling", async () => {
+  // answerCap was tested on its own and the fallback was not shown to use it:
+  // bounded read the caller's number alone, so a buffered answer with no
+  // maxBytes was bounded at the streaming ceiling (64 MiB) on the fetch path
+  // and at 8 MiB through the proxy (2026-12-22 re-review).
+  const MiB = 1024 * 1024
+  const payload = Buffer.alloc(9 * MiB, 0x61)
+  const server = createServer2((req, res) => {
+    res.writeHead(200, { "content-length": String(payload.length), "content-type": "text/plain" })
+    res.end(payload)
+  })
+  await new Promise((r) => server.listen(0, "127.0.0.1", r))
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`
+    const ans = await chatFetch(url, { method: "POST", body: "{}", timeoutMs: 5000 })
+    await assert.rejects(
+      () => ans.text(),
+      (e) => e?.code === "answer_too_large" || /larger than the bound/.test(String(e?.message ?? "")),
+      "a buffered answer past 8 MiB is cut at the 8 MiB bound",
+    )
+  } finally {
+    await new Promise((r) => server.close(r))
+  }
 })
 
 test("a redirect is judged on the name the resolver uses", async () => {
@@ -3755,7 +3820,10 @@ test("a 32-bit Windows build is named the way npm names it", async () => {
   // file is (2026-12-22 review).
   const staged = join(here, "..", "scripts", "native-packages.mjs")
   if (existsSync(staged)) {
-    assert.match(readFileSync(staged, "utf8"), /import \{ binaryFile, packageCpu, packageName \} from "\.\.\/native\/binary-name\.mjs"/, "the naming lives in one file")
+    const text = readFileSync(staged, "utf8")
+    assert.match(text, /from "\.\.\/native\/binary-name\.mjs"/, "the naming lives in one file")
+    assert.match(text, /packageCpu/, "including the cpu fold")
+    assert.ok(!/const\s+packageCpu\s*=/.test(text), "and not a second copy of it")
   }
 })
 
@@ -3777,10 +3845,24 @@ test("a build the manifest does not name is refused by both gates", { timeout: 9
   try {
     cpSync(bin, out, { recursive: true })
     const manifest = JSON.parse(readFileSync(join(out, "builds.json"), "utf8"))
-    const dropped = builtName(buildTargets[0])
+    // A file that is really there: a checkout built for the machine it runs on
+    // may have no darwin/arm64 binary, and an absent one answers "missing"
+    // before the manifest's own sentence is reached (2026-12-22 re-review).
+    const target = buildTargets.find((t) => existsSync(join(out, builtName(t))))
+    if (!target) {
+      t.skip("no built file beside the manifest; the gate has nothing to name")
+      return
+    }
+    const dropped = builtName(target)
     delete manifest.builds[dropped]
     writeFileSync(join(out, "builds.json"), JSON.stringify(manifest, null, 2))
-    appendFileSync(join(out, dropped), "tampered")
+    // one byte changed in place: the size and the fingerprint marker are not
+    // what this test is about, and appending bytes hit the earlier gate's own
+    // rule first (2026-12-22 re-review)
+    const file = join(out, dropped)
+    const bytes = readFileSync(file)
+    bytes[Math.floor(bytes.length / 2)] ^= 0x01
+    writeFileSync(file, bytes)
     const strict = spawnSync(process.execPath, [join(here, "..", "scripts", "build-native.mjs"), "--check", "--strict"], {
       encoding: "utf8",
       timeout: 60_000,
@@ -3791,6 +3873,50 @@ test("a build the manifest does not name is refused by both gates", { timeout: 9
     const digest = spawnSync(process.execPath, [join(here, "..", "scripts", "release-digest.mjs"), out], { encoding: "utf8", timeout: 60_000 })
     assert.notEqual(digest.status, 0, `the release digest passed the same directory: ${digest.stdout}${digest.stderr}`)
     assert.match(digest.stdout + digest.stderr, /is not in its builds\.json/, "and says so the same way")
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+  }
+})
+
+test("a build tree whose manifest is absent or from another source is refused by both gates", { timeout: 90_000 }, async (t) => {
+  // The same tree the release door reads: `--check --strict` printed five
+  // `present` and exited 0 with no builds.json, and with a manifest written for
+  // another tree's sources, while release-digest refused both (2026-12-22
+  // re-review).
+  const bin = join(here, "..", "native", "bin")
+  if (!existsSync(join(bin, "builds.json"))) {
+    t.skip("no native/bin builds in this tree; the gates have nothing to read")
+    return
+  }
+  const out = mkdtempSync(join(tmpdir(), "codar-other-source-"))
+  const check = () =>
+    spawnSync(process.execPath, [join(here, "..", "scripts", "build-native.mjs"), "--check", "--strict"], {
+      encoding: "utf8",
+      timeout: 60_000,
+      env: { ...process.env, CODAR_NATIVE_OUT: out },
+    })
+  const digest = () => spawnSync(process.execPath, [join(here, "..", "scripts", "release-digest.mjs"), out], { encoding: "utf8", timeout: 60_000 })
+  try {
+    cpSync(bin, out, { recursive: true })
+    // a manifest for another tree's sources
+    const manifest = JSON.parse(readFileSync(join(out, "builds.json"), "utf8"))
+    writeFileSync(join(out, "builds.json"), JSON.stringify({ ...manifest, sourceHash: "0".repeat(64) }, null, 2))
+    const strict = check()
+    assert.notEqual(strict.status, 0, `--check --strict passed a manifest from another tree: ${strict.stdout}${strict.stderr}`)
+    assert.match(strict.stdout + strict.stderr, /other sources/, "and names the reason")
+    assert.notEqual(digest().status, 0, "the release digest refused the same directory")
+    // no manifest at all
+    rmSync(join(out, "builds.json"))
+    const bare = check()
+    assert.notEqual(bare.status, 0, `--check --strict passed builds with no manifest: ${bare.stdout}${bare.stderr}`)
+    assert.match(bare.stdout + bare.stderr, /no builds\.json beside it/, "and names what is missing")
+    assert.notEqual(digest().status, 0, "the release digest refused it too")
+    // a leftover file that is none of the five targets
+    writeFileSync(join(out, "codar-proxy-solaris-sparc"), "old target")
+    writeFileSync(join(out, "builds.json"), JSON.stringify(manifest, null, 2))
+    const stray = check()
+    assert.notEqual(stray.status, 0, `--check --strict passed a leftover target file: ${stray.stdout}${stray.stderr}`)
+    assert.match(stray.stdout + stray.stderr, /codar-proxy-solaris-sparc.*not one of this tree's targets/, "and names the file")
   } finally {
     rmSync(out, { recursive: true, force: true })
   }

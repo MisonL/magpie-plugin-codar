@@ -29,7 +29,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 
 import { DEFAULT_CAPTCHA_ID, startSignIn } from "../lib/signinpage.mjs"
-import { wechatQrOf } from "../lib/internal.mjs"
+import { SCENE_MAX, wechatQrOf } from "../lib/internal.mjs"
 
 const GIF = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
 const TOKEN = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({ username: "user_1", exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url")}.sig`
@@ -887,6 +887,7 @@ test("a failed redraw is held as a failure, with the refresh button usable", asy
   // the stylesheet is in the same HTML, outside the script
   assert.match(html, /@media \(max-width: 360px\)/, "a phone-sized viewport has its own QR sizing")
   assert.match(html, /\.qr img \{ width: 100%; height: auto; aspect-ratio: 1 \}/, "the code shrinks to fit instead of clipping")
+  assert.match(script, /e\.fatal \|\| e\.status === 400/, "a refusal of what the page sent ends it rather than being retried")
 })
 
 test("a refresh pressed over an open poll waits its turn", { skip, timeout: 60_000 }, async () => {
@@ -914,6 +915,11 @@ test("a refresh pressed over an open poll waits its turn", { skip, timeout: 60_0
     const ui = opened.ui
     await ui.until(`typeof window.box === "object"`, "the widget")
     await ui.until(`${JSON.stringify("请使用微信扫码")} === ${status}`, "the first code on screen", 8000)
+    // the press has to land while the poll is open on the listener: clicking
+    // before the first poll arrived made the press the chain's first request,
+    // and the barrier the test is about was never crossed (2026-12-22 re-review)
+    for (let i = 0; i < 100 && held < 1; i += 1) await sleep(20)
+    assert.ok(held >= 1, "the first poll is open on the listener")
     // a refresh while that poll is still open
     await ui.click("#refresh")
     const lines = []
@@ -932,6 +938,33 @@ test("a refresh pressed over an open poll waits its turn", { skip, timeout: 60_0
   }
 })
 
+test("a scene too long to be a scene is refused when the code is drawn", async () => {
+  // /qr applied no bound while /status did: a vendor answer carrying a scene
+  // past SCENE_MAX was drawn, and every poll the page then made was refused,
+  // leaving a code on screen that could never be asked about (2026-12-22
+  // re-review).
+  const listener = await startSignIn({
+    qrcode: async () => ({ scene: "s".repeat(SCENE_MAX + 1), qrUrl: `data:image/gif;base64,${GIF}` }),
+    status: async () => ({ state: "waiting" }),
+    sendCode: async () => {},
+    verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
+  })
+  try {
+    // the listener's own origin header and the URL under its path token: a
+    // bare fetch was answered 403 by the origin check before the route ran
+    const r = await fetch(new URL("qr", listener.url), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: new URL(listener.url).origin },
+      body: "{}",
+    })
+    assert.equal(r.status, 502, `a code with no usable name is not drawn: ${r.status}`)
+    const said = await r.json().catch(() => ({}))
+    assert.match(String(said.error ?? ""), /二维码数据不完整/, `and the sentence says so: ${JSON.stringify(said)}`)
+  } finally {
+    listener.close()
+  }
+})
+
 test("a scene too long to be a scene is refused at the route", async () => {
   // The page posts the code's name back on every poll. A listener that carried
   // an unbounded one would hand it to the vendor and take the refusal for the
@@ -947,17 +980,32 @@ test("a scene too long to be a scene is refused at the route", async () => {
     sendCode: async () => {},
     verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
   })
-  try {
-    const huge = "s".repeat(20000)
-    const r = await fetch(`${listener.url}/status`, {
+  // the listener's own origin header and the URL under its path token: the
+  // old fetch posted to `${listener.url}/status` (a double slash, 404) without
+  // an Origin (403), so the route it names was never reached and the `!r.ok`
+  // assertion passed on the listener's own refusal of the request
+  // (2026-12-22 re-review)
+  const post = (scene) =>
+    fetch(new URL("status", listener.url), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scene: huge, tab: "scan" }),
+      headers: { "Content-Type": "application/json", Origin: new URL(listener.url).origin },
+      body: JSON.stringify({ scene, tab: "scan" }),
     })
-    // either the body cap or the name's own bound refuses it; what matters is
-    // that the oversized value is never carried to the vendor as a scene
-    assert.ok(!r.ok, `an oversized scene was taken as a name: ${r.status}`)
+  try {
+    // One character past the name's own bound: this is what reaches the
+    // route's sceneOf. The first cut posted 20000 characters, past the
+    // listener's MAX_BODY (16 KiB), so the body cap answered 413 and the
+    // route's own rule was never asked (2026-12-22 re-review).
+    const huge = "s".repeat(SCENE_MAX + 1)
+    const r = await post(huge)
+    assert.equal(r.status, 400, `the name's own bound refuses it: ${r.status}`)
+    const said = await r.json().catch(() => ({}))
+    assert.match(String(said.error ?? ""), /scene|缺少/, `and says what was wrong: ${JSON.stringify(said)}`)
     assert.deepEqual(asked, [], "and it never reached the vendor")
+    // past the body cap the listener refuses the body itself, as its own answer
+    const tooBig = await post("s".repeat(20000))
+    assert.equal(tooBig.status, 413, "a body past MAX_BODY is refused as a body")
+    assert.deepEqual(asked, [], "and that never reached the vendor either")
     // the reader on the way in holds the same rule: a scene of that size is no
     // scene at all, so the page is never handed one to post back
     assert.equal(wechatQrOf({ code: 200, data: { scene: huge, qr_url: "https://api.kuaipaper.com/qr.png" } }), null)

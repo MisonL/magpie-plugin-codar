@@ -577,41 +577,69 @@ function build(argv) {
         return 2
       }
       const recorded = held.builds
-      for (const r of rows) {
-        if (r.state !== "present") continue
-        const want = recorded[r.name]?.sha256
-        // A present file the manifest does not name is a file nothing vouched
-        // for. Dropping a target's entry from builds.json beside a modified
-        // binary used to read as this tree's build here while --buildinfo
-        // refused the same directory: the two checks answered one tree
-        // differently, and the release door reads this one (2026-12-22 review).
-        if (!want) {
+      // A manifest written for other sources says nothing about this tree's:
+      // release-digest refuses that directory (exit 2) and this check used to
+      // pass it, reading only the entries it names (2026-12-22 re-review).
+      if (held.sourceHash !== sourceHash()) {
+        for (const r of rows) {
+          if (r.state !== "present") continue
           r.state = "broken"
-          r.reason = `is not in ${BUILD_MANIFEST} at all; rebuild it`
-          continue
+          r.reason = `its ${BUILD_MANIFEST} is for other sources; rebuild it`
         }
-        const got = sha256Of(join(out, r.name))
-        if (got !== want) {
-          r.state = "broken"
-          r.reason = `its bytes differ from ${BUILD_MANIFEST} (${got.slice(0, 12)}… vs ${want.slice(0, 12)}…); rebuild it`
+      } else {
+        for (const r of rows) {
+          if (r.state !== "present") continue
+          const want = recorded[r.name]?.sha256
+          // A present file the manifest does not name is a file nothing vouched
+          // for. Dropping a target's entry from builds.json beside a modified
+          // binary used to read as this tree's build here while --buildinfo
+          // refused the same directory: the two checks answered one tree
+          // differently, and the release door reads this one (2026-12-22 review).
+          if (!want) {
+            r.state = "broken"
+            r.reason = `is not in ${BUILD_MANIFEST} at all; rebuild it`
+            continue
+          }
+          const got = sha256Of(join(out, r.name))
+          if (got !== want) {
+            r.state = "broken"
+            r.reason = `its bytes differ from ${BUILD_MANIFEST} (${got.slice(0, 12)}… vs ${want.slice(0, 12)}…); rebuild it`
+          }
         }
       }
+    } else {
+      // No manifest with builds present: a tree copied from somewhere else, or
+      // a fresh clone's first build interrupted. release-digest refuses the
+      // same directory and --buildinfo refuses the same directory; this check
+      // printed five `present` and exited 0 (2026-12-22 re-review).
+      for (const r of rows) {
+        if (r.state !== "present") continue
+        r.state = "broken"
+        r.reason = `has no ${BUILD_MANIFEST} beside it; rebuild it`
+      }
     }
+    // A `codar-proxy-*` file that is not one of this tree's targets is a
+    // leftover from an older target list: nothing reads it, and a release
+    // built beside it would carry a binary nothing names (2026-12-22 re-review).
+    const targetNames = new Set(rows.map((r) => r.name))
+    const strays = readdirSync(out).filter((n) => n.startsWith("codar-proxy-") && !targetNames.has(n))
     // Printed after the comparison: a truncated build read as "present" on the
     // line above the refusal that named it (2026-12-13, the review's own
     // measurement had that shape).
     for (const r of rows) {
       console.log(r.state === "present" ? `present ${r.name}` : r.state === "missing" ? `missing ${r.name}` : `broken ${r.name}: ${r.reason}`)
     }
+    for (const n of strays) console.log(`unknown ${n}: not one of this tree's targets; remove it`)
     const bad = rows.filter((r) => r.state !== "present")
-    if (bad.length) {
+    if (bad.length || strays.length) {
       const missing = bad.filter((r) => r.state === "missing").length
       // --strict used to be the only refusing spelling: `--check` alone printed
       // five missing targets and exited 0, so a release step that dropped the
       // flag waved the release through (2026-11-27 review). The flag still
       // selects the wording, not the answer.
+      const strayNote = strays.length ? `; ${strays.length} file(s) that are not targets` : ""
       console.error(
-        `build-native: ${bad.length} target(s) unusable (${missing} missing)${args.has("--strict") ? "" : " — this is --check, and it is a refusal too; --strict is accepted for compatibility"}; run node scripts/build-native.mjs --all`,
+        `build-native: ${bad.length} target(s) unusable (${missing} missing)${strayNote}${args.has("--strict") ? "" : " — this is --check, and it is a refusal too; --strict is accepted for compatibility"}; run node scripts/build-native.mjs --all`,
       )
       return 1
     }

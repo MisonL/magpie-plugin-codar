@@ -266,15 +266,16 @@ export const main = async ({ argv = process.argv, env = process.env, out = OUT_P
   // fetch refuses one by quoting the whole header -- the token -- in its error,
   // which this script would then print. Refused here, before it is sent.
   //
-  // A config that cannot supply a usable token falls back to the anonymous
-  // read instead of stopping: the endpoint is public, so an expired or
-  // malformed credential is strictly worse than none, and refusing here made
-  // this gate fail on a maintainer's machine for a reason that has nothing to
-  // do with drift (measured 2026-12-15: a `~/.codar/config.json` whose token
-  // had run out answered exit 2 and "could not check", with the public read
-  // never attempted). The note says what was skipped so a dead Codar sign-in is
-  // still visible; if the vendor ever refuses the anonymous read, the message
-  // below still asks for a sign-in.
+  // Only two config states fall back to the anonymous read: no token at all
+  // (handled before this block) and an expired one (below). The endpoint is
+  // public, so an expired credential is strictly worse than none, and stopping
+  // on it made this gate fail on a maintainer's machine for a reason that has
+  // nothing to do with drift (measured 2026-12-15: a `~/.codar/config.json`
+  // whose token had run out answered exit 2 and "could not check", with the
+  // public read never attempted). A token that cannot be sent at all is a
+  // different thing: it is refused below with exit 2. The note says what was
+  // skipped so a dead Codar sign-in is still visible; if the vendor ever
+  // refuses the anonymous read, the message below still asks for a sign-in.
   let sent = anonymous ? "" : rules.tokenOf({ type: "api", key: token })
   if (!anonymous && !sent) return fail(`the token in ${shown} has spaces, newlines or non-ASCII characters and cannot be sent: open Codar and sign in again`)
   // a token that names no account is a config that is wrong, and stays a

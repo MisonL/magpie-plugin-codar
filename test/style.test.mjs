@@ -320,7 +320,7 @@ test("a tag is tested, and only the tag's digest job is conditional", READING, (
 })
 
 test("the macOS job unpacks the darwin build before its suite", READING, (t) => {
-  // The five build-dependent tests skip without native/bin. Running the suite
+  // The seven build-dependent tests skip without native/bin. Running the suite
   // before download-artifact left them skipped on the only runner that can
   // execute the darwin build; this pins the order that makes them run
   // (2026-12-20 review).
@@ -840,10 +840,15 @@ test("the one required check reads every job, and lets only the tag job be skipp
   assert.match(failed.said, /test failure/, "and the step names it")
   assert.notEqual(runs({ ...green, macos: { result: "cancelled" } }).status, 0, "a cancelled job was not caught")
   assert.notEqual(runs({ ...green, windows: { result: "skipped" } }).status, 0, "a job that did not run was read as green")
-  // Every case above names its own ref: left to the environment, the branch
-  // case read as a refusal on a machine running inside a tag push (and the tag
-  // case read as green on a branch), which is the same "the check never ran"
-  // shape the step exists to catch (2026-12-22 review).
+  // A ref the program cannot place is not a branch: only refs/heads/ and
+  // refs/pull/ name a branch run, and anything else — an empty value, an
+  // unexpected ref shape — is held to the tag's stricter rule rather than the
+  // branch's looser one (2026-12-22 re-review).
+  assert.notEqual(runs(green, "refs/unknown/whatever").status, 0, "an unrecognised ref was read as a branch")
+  assert.notEqual(runs(green, "").status, 0, "a missing ref was read as a branch")
+  // The cases that depend on the ref name their own (the branch and tag cases
+  // above); the rest fail on a job's result whatever the ref is, and the local
+  // environment's own GITHUB_REF cannot turn them green (2026-12-22 review).
 })
 
 test("the CHANGELOG is one unreleased section, not two", READING, () => {

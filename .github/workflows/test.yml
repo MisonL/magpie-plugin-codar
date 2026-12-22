@@ -404,8 +404,13 @@ jobs:
             // and the tag is what its `if:` asks for. A changed condition that
             // stopped matching a real tag used to read as green here, taking the
             // digest artifact with it and nothing saying so (2026-12-22 review).
-            const tag = (process.env.GITHUB_REF || "").startsWith("refs/tags/v")
-            const maySkip = tag ? new Set() : new Set(["release-digest"])
+            // A ref that is neither a branch nor a pull request is read as a
+            // tag: in Actions GITHUB_REF is always one of the three, and a value
+            // nobody recognises must not become the most permissive branch of
+            // this check (the same rule RESULTS keeps above).
+            const ref = process.env.GITHUB_REF || ""
+            const branchLike = ref.startsWith("refs/heads/") || ref.startsWith("refs/pull/")
+            const maySkip = branchLike ? new Set(["release-digest"]) : new Set()
             const bad = Object.entries(jobs).filter(([n, j]) => j.result !== "success" && !(j.result === "skipped" && maySkip.has(n)))
             for (const [name, j] of Object.entries(jobs)) console.log(`${name}: ${j.result}`)
             if (bad.length) {

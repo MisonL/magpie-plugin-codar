@@ -327,6 +327,25 @@ test("a Location that names a user in its authority is not a hop", () => {
   const at = vendor + "/v1/chat/completions"
   assert.equal(hopOf(vendor, at, "https://evil.example@api.claw.speedai.com/v1/y"), null)
   assert.equal(hopOf(vendor, at, "https://user:pw@api.claw.speedai.com/v1/y"), null)
+  assert.equal(hopOf(vendor, at, "https://@api.claw.speedai.com/v1/y"), null, "the empty user is still a user")
+  // the same character in a path or a query is not an authority: reading it as
+  // one refused hops the proxy takes (2026-12-22 re-review)
+  assert.equal(hopOf(vendor, at, "https://api.claw.speedai.com/v1/y@x"), vendor + "/v1/y@x")
+  assert.equal(hopOf(vendor, at, "https://api.claw.speedai.com/v1/y?u=a@b"), vendor + "/v1/y?u=a@b")
+})
+
+test("a hop after a trailing-dot spelling of the vendor's host is still on its origin", () => {
+  // The proxy's checkRedirect compares the origins with the dot cut, so it
+  // follows a chain that stepped onto https://api.claw.speedai.com./v1 and then
+  // went to the plain name. hopOf compared the raw origins and refused the
+  // second hop, so the fallback answered 302 where the proxy followed
+  // (2026-12-22 re-review).
+  const first = "https://api.claw.speedai.com./v1/a"
+  const second = "https://api.claw.speedai.com/v2/b"
+  assert.equal(hopOf(vendor, first, second), second, "the second hop is a hop")
+  assert.equal(hopOf(vendor, first, "https://api.claw.speedai.com./v2/b"), "https://api.claw.speedai.com./v2/b", "and so is one that stays on the dotted name")
+  // the other way round: from the plain name to the dotted one
+  assert.equal(hopOf(vendor, vendor + "/v1/a", "https://api.claw.speedai.com./v2/b"), "https://api.claw.speedai.com./v2/b")
 })
 
 test("a redirect body that is not the answer is drained", async () => {
