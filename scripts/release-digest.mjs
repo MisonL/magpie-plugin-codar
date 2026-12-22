@@ -9,7 +9,7 @@
 // Usage: node scripts/release-digest.mjs [dir]   (dir defaults to native/bin)
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
-import { binaryName, BUILD_MANIFEST, buildDir, buildTargets, inspectTarget, sha256Of, sourceHash } from "./build-native.mjs"
+import { binaryName, BUILD_MANIFEST, buildDir, buildTargets, inspectTarget, newestSourceMtime, sha256Of, sourceHash } from "./build-native.mjs"
 
 // The five names are the table's, not "whatever starts with codar-proxy-":
 // a directory holding four of them, an extra one, or a directory named like a
@@ -87,7 +87,10 @@ for (const name of expected) {
   // is not executable, or whose header, architecture or embedded fingerprint
   // is another target's, printed a digest here while `--check` refused it
   // (2026-12-22 re-review)
-  const row = inspectTarget(dir, buildTargets.find((t) => binaryName(t) === name))
+  // with the source's clock as `--check` asks it, so a build older than the
+  // source it claims to come from is refused here too, not only there
+  // (2026-12-22 re-review)
+  const row = inspectTarget(dir, buildTargets.find((t) => binaryName(t) === name), newestSourceMtime())
   if (row.state !== "present") problems.push(`${name} ${row.reason ?? "is not a build of this target"}`)
 }
 for (const name of present) if (!expected.includes(name)) problems.push(`${name} is not one of the five`)

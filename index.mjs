@@ -761,7 +761,13 @@ export async function CodarPlugin(input) {
                   // a code went out when the refusal was the whole answer
                   // (2026-12-22 re-review). A sentence that claims the send
                   // is not a reason for a refused send.
-                  const told = [saidBy(unwrapped(body) ?? body), ...sentencesWithin(body)].filter((x) => x && !SUCCESS_WORD.test(x) && !/已发送/.test(x))
+                  // Only an affirmative landing claim is skipped: 「验证码发送不成功」
+                  // and 「验证码已发送次数过多，请稍后再试」 are refusals that
+                  // happen to carry the success word or 已发送, and the person
+                  // needs their reason and wait advice (2026-12-22 re-review).
+                  const claimsSent = (x) =>
+                    !failureSaid(x) && !/过多|次数|频繁|限流|请稍|稍后|稍候|失败|错误|无法|不能|风控|维护|超限|上限/.test(x) && /已发送|发送成功|成功发送/.test(x)
+                  const told = [saidBy(unwrapped(body) ?? body), ...sentencesWithin(body)].filter((x) => x && !claimsSent(x))
                   const why = restrictedWithin(body)
                     ? ACCOUNT_RESTRICTED
                     : gateWithin(body)
@@ -843,6 +849,11 @@ export async function CodarPlugin(input) {
                     const body = await request(`${ACCOUNT}${WECHAT_QR_PATH}`, { method: "POST", businessCodes: true, signal })
                     const scene = wechatQrOf(body)
                     if (!scene?.scene) {
+                      // A policy refusal wherever its words sit is not a
+                      // malformed answer: the page gets the policy sentence
+                      // rather than 二维码数据不完整 (2026-12-22 re-review).
+                      const policy = policyRefusal(body)
+                      if (policy) throw new Error(policy)
                       // The answer said yes and carried no code: that is not a
                       // refusal the vendor worded (a refusal is stopped by
                       // businessCodes above), and naming it as one would make
@@ -1071,7 +1082,12 @@ export async function CodarPlugin(input) {
             // the token into a refusal field would put the credential where the
             // sentence's cutting cannot reach. What leaves here is a cut
             // sentence and the two fields the host reads.
-            const said = scrub(typeof e?.message === "string" ? e.message : "", token) || "续期失败"
+            // A policy refusal is the card's sentence, not the envelope's
+            // success word a 403 gateway kept beside it: refreshToken maps the
+            // 200 road, and this road maps the thrown one (2026-12-22
+            // re-review).
+            const policy = restrictedError(e) ? ACCOUNT_RESTRICTED : gatedError(e) ? CLIENT_GATED : ""
+            const said = policy || scrub(typeof e?.message === "string" ? e.message : "", token) || "续期失败"
             const out = new Error(said)
             if (typeof e?.status === "number") out.status = e.status
             if (typeof e?.code === "string" || typeof e?.code === "number") out.code = e.code

@@ -326,6 +326,29 @@ test("a failed renewal hands the host a sentence, not the answer that carried th
   )
 })
 
+test("a renewal refused with a policy sentence says it, not the envelope's success word", async () => {
+  // refreshToken maps a 200 policy body to the policy sentence, but a 403
+  // threw before that reader ran, and the hook scrubbed the envelope's own
+  // 「登录成功」 as the renewal error (2026-12-22 re-review).
+  const p = await CodarPlugin()
+  const live = await auth()
+  const GATE = "This login credential is restricted to Codar. Use an API key for other clients."
+  const RESTRICTED = "API access is restricted. Please contact Codar support."
+  for (const [label, body, code, shown] of [
+    ["gate", { message: "登录成功", detail: { code: "client_not_supported", message: GATE } }, "client_not_supported", /科搭限制登录凭据|client_not_supported/],
+    ["restriction", { message: "登录成功", detail: { code: "account_restricted", message: RESTRICTED } }, "account_restricted", /账号 API 访问受限/],
+  ]) {
+    await withFetch({ "POST /v1/token/refresh": { status: 403, body } }, async () => {
+      await assert.rejects(p.auth.refresh(live), (e) => {
+        assert.equal(e.code, code, `${label}: the policy code is kept`)
+        assert.match(e.message, shown, `${label}: and the policy sentence is the error`)
+        assert.notEqual(e.signIn, "expired", `${label}: not an expired sign-in`)
+        return true
+      })
+    })
+  }
+})
+
 test("a renewal the vendor says is early is not a failure", async () => {
   // Measured 2026-12-07: /v1/token/refresh answers 400 "Token is not close to
   // expiration" for a token that has not neared its exp. Nothing failed and
@@ -1399,6 +1422,10 @@ test("a code the vendor refused in the body is not a code it sent", async () => 
     // outside: the whole-answer walk picked 发送成功 as the reason nothing was
     // sent (2026-12-22 re-review)
     [{ code: 200, message: "验证码发送成功", data: { code: 500 } }, 200, "发送失败"],
+    // and a refusal that merely carries the success word or 已发送 keeps its
+    // own reason and wait advice (2026-12-22 re-review)
+    [{ code: 200, message: "验证码发送不成功，请稍后再试" }, 200, "发送不成功"],
+    [{ code: 429, message: "验证码已发送次数过多，请稍后再试" }, 429, "次数过多"],
   ]) {
     const p = await CodarPlugin()
     const sms = p.auth.methods.find((x) => x.label === "科搭OAuth登录")
@@ -1431,6 +1458,39 @@ test("a code the vendor refused in the body is not a code it sent", async () => 
       globalThis.fetch = real
       ctl.abort()
     }
+  }
+})
+
+test("a QR answer that is a policy refusal says the policy sentence", async () => {
+  // wechatQrOf refuses a 200 policy body, and the /qr handler then named the
+  // answer malformed (二维码数据不完整) instead of the policy sentence the
+  // same body gives on every other road (2026-12-22 re-review).
+  const p = await CodarPlugin()
+  const GATE = "This login credential is restricted to Codar. Use an API key for other clients."
+  const sms = p.auth.methods.find((x) => x.label === "科搭OAuth登录")
+  const ctl = new AbortController()
+  const opened = await sms.authorize({}, { signal: ctl.signal })
+  const real = globalThis.fetch
+  testables.nativeFetch = null
+  globalThis.fetch = async (url, init) => {
+    const u = String(url instanceof Request ? url.url : url)
+    if (u.startsWith("http://127.0.0.1")) return real(url, init)
+    if (new URL(u).pathname === "/v1/wechat/login/qrcode") {
+      return new Response(
+        JSON.stringify({ code: 200, message: "生成成功", detail: { message: GATE }, data: { scene: "s1", qr_url: "https://codar-web.speedai.com/qr/s1.png" } }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )
+    }
+    return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 })
+  }
+  try {
+    const got = await pageFetch(`${opened.url}qr`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+    assert.equal(got.status, 400, `a refused QR answer answered ${got.status}`)
+    const said = await got.json()
+    assert.match(String(said.error ?? ""), /client_not_supported|科搭限制登录凭据/, `the policy sentence reaches the page: ${said.error}`)
+  } finally {
+    globalThis.fetch = real
+    ctl.abort()
   }
 })
 
