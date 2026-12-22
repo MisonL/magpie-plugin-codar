@@ -29,6 +29,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 
 import { DEFAULT_CAPTCHA_ID, startSignIn } from "../lib/signinpage.mjs"
+import { wechatQrOf } from "../lib/internal.mjs"
 
 const GIF = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
 const TOKEN = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({ username: "user_1", exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url")}.sig`
@@ -886,4 +887,81 @@ test("a failed redraw is held as a failure, with the refresh button usable", asy
   // the stylesheet is in the same HTML, outside the script
   assert.match(html, /@media \(max-width: 360px\)/, "a phone-sized viewport has its own QR sizing")
   assert.match(html, /\.qr img \{ width: 100%; height: auto; aspect-ratio: 1 \}/, "the code shrinks to fit instead of clipping")
+})
+
+test("a refresh pressed over an open poll waits its turn", { skip, timeout: 60_000 }, async () => {
+  // The listener answers one status at a time and refuses the next with 429
+  // 「上一次请求尚未完成，请稍候」. Pressing refresh leaves the poll it orphaned
+  // open, and the new chain asked anyway — so the code the person had just
+  // asked for was reported as failing, on the page's own doing, and the
+  // sentence said nothing anyone could act on (2026-12-22 review).
+  const browser = await launch()
+  let page
+  try {
+    let held = 0
+    const opened = await ready(browser, {
+      qrcode: async () => ({ scene: `scene-${Date.now()}`, qrUrl: `data:image/gif;base64,${GIF}` }),
+      status: async () => {
+        held += 1
+        await sleep(1200)
+        held -= 1
+        return { state: "waiting" }
+      },
+      sendCode: async () => {},
+      verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
+    })
+    page = opened.page
+    const ui = opened.ui
+    await ui.until(`typeof window.box === "object"`, "the widget")
+    await ui.until(`${JSON.stringify("请使用微信扫码")} === ${status}`, "the first code on screen", 8000)
+    // a refresh while that poll is still open
+    await ui.click("#refresh")
+    const lines = []
+    for (let i = 0; i < 12; i += 1) {
+      await sleep(250)
+      lines.push(await ui.eval(status))
+    }
+    const refused = lines.filter((l) => /尚未完成|状态查询失败/.test(l))
+    assert.deepEqual(refused, [], `the page asked over its own open poll: ${lines.join(" | ")}`)
+    assert.equal(await ui.eval(ended), false, "and the sign-in is still open")
+    assert.ok(held >= 1, "the polls kept running")
+    assert.deepEqual(ui.errors, [], "the page's script threw")
+  } finally {
+    page?.close()
+    browser.close()
+  }
+})
+
+test("a scene too long to be a scene is refused at the route", async () => {
+  // The page posts the code's name back on every poll. A listener that carried
+  // an unbounded one would hand it to the vendor and take the refusal for the
+  // page's own mistake, so the bound is asked at the route as well as at the
+  // answer it came from (2026-12-22 review).
+  const asked = []
+  const listener = await startSignIn({
+    qrcode: async () => ({ scene: "scene-1", qrUrl: `data:image/gif;base64,${GIF}` }),
+    status: async (scene) => {
+      asked.push(scene)
+      return { state: "waiting" }
+    },
+    sendCode: async () => {},
+    verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
+  })
+  try {
+    const huge = "s".repeat(20000)
+    const r = await fetch(`${listener.url}/status`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scene: huge, tab: "scan" }),
+    })
+    // either the body cap or the name's own bound refuses it; what matters is
+    // that the oversized value is never carried to the vendor as a scene
+    assert.ok(!r.ok, `an oversized scene was taken as a name: ${r.status}`)
+    assert.deepEqual(asked, [], "and it never reached the vendor")
+    // the reader on the way in holds the same rule: a scene of that size is no
+    // scene at all, so the page is never handed one to post back
+    assert.equal(wechatQrOf({ code: 200, data: { scene: huge, qr_url: "https://api.kuaipaper.com/qr.png" } }), null)
+  } finally {
+    listener.close()
+  }
 })

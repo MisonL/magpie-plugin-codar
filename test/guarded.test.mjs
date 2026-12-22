@@ -485,3 +485,17 @@ test("a request that cannot be taken rejects rather than throwing in the caller'
   assert.ok(outcome && typeof outcome.then === "function", "and it returned a promise")
   await assert.rejects(outcome, "the promise rejects with the runtime's error")
 })
+
+test("a hop is judged the way the proxy judges it", async () => {
+  // The two transports answer one redirect, so they read one rule. The Go side
+  // (native/cmd/codar-proxy/main.go's checkRedirect) cuts a trailing dot before
+  // it compares hosts and refuses an authority that writes `@` at all; this side
+  // did neither, so the fallback followed a hop the proxy refused and refused a
+  // hop the proxy followed (2026-12-22 review).
+  const vendor = "https://api.claw.speedai.com"
+  const at = `${vendor}/v1/x`
+  assert.equal(hopOf(vendor, at, "https://api.claw.speedai.com./v1/y"), "https://api.claw.speedai.com./v1/y", "a dotted spelling of the same host is the same host")
+  assert.equal(hopOf(vendor, at, "https://@api.claw.speedai.com/v1/y"), null, "an empty user is still a user named")
+  assert.equal(hopOf(vendor, at, "https://:@api.claw.speedai.com/v1/y"), null, "and so is an empty password")
+  assert.equal(hopOf(vendor, at, "https://api.claw.speedai.com../v1/y"), null, "a name that only looks like it is not one")
+})

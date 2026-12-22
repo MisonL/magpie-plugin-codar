@@ -12,7 +12,14 @@
 // The endpoint is GET /v1/codar/models on the public API host: it answers 200
 // without a token (measured 2026-12-07), so this runs on a fresh clone and in
 // CI. When the config carries a usable token it is sent, as the plugin sends
-// it; a missing, expired or unusable one falls back to the anonymous read.
+// it; a missing or expired one falls back to the anonymous read, because an
+// answer the vendor gives to nobody is better than a gate stopped on a
+// credential that has simply run out. A token that cannot be sent at all —
+// spaces, newlines, non-ASCII, or no account name — is exit 2 rather than a
+// fallback: that config is wrong in a way the person has to fix, and a run
+// that quietly dropped it would report drift or its absence on a read the
+// maintainer did not mean to make (the rule the token reads state; pinned by
+// a test, 2026-12-22 review).
 // There is no anonymous-then-token retry.
 //
 // Exit codes, so a caller can tell the two failures apart:

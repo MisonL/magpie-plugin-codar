@@ -24,6 +24,7 @@ const {
   expiresAt,
   expired,
   modelOf,
+  agentPointsOf,
   catalogOf,
   protocolOf,
   mergeModel,
@@ -1376,6 +1377,12 @@ test("a code the vendor refused in the body is not a code it sent", async () => 
     { code: 200, data: { error: { code: 400, message: "参数错误" } } },
     { code: 200, data: {}, error: { code: "rate_limited", message: "限流" } },
     { code: 200, error: { code: 400, message: "发送失败" } },
+    // The refusal spelled only in a sentence, beside the vendor's success word.
+    // The send road read the two code fields and the envelope's `message`, so
+    // a gate sitting in `detail.message` was a code on its way and the page
+    // started its minute over nothing (2026-12-22 review).
+    { code: 200, message: "发送成功", detail: { message: "This login credential is restricted to Codar. Use an API key for other clients." } },
+    { code: 200, message: "发送成功", error: { message: "API access is restricted. Please contact support." } },
   ]) {
     const p = await CodarPlugin()
     const sms = p.auth.methods.find((x) => x.label === "科搭OAuth登录")
@@ -1400,7 +1407,11 @@ test("a code the vendor refused in the body is not a code it sent", async () => 
       })
       assert.equal(sent.status, 429, `a refused send answered ${sent.status}: ${JSON.stringify(body)}`)
       const shown = await sent.json()
-      assert.match(String(shown.error ?? ""), /请稍后再试|格式不正确|发送太频繁|参数错误|限流|发送失败/, "the vendor's own sentence reaches the page")
+      assert.match(
+        String(shown.error ?? ""),
+        /请稍后再试|格式不正确|发送太频繁|参数错误|限流|发送失败|client_not_supported|账号 API 访问受限/,
+        `the vendor's own sentence reaches the page: ${shown.error}`,
+      )
       assert.equal(String(shown.error ?? "").includes("13800138000"), false, "the number the person typed is not echoed back")
     } finally {
       globalThis.fetch = real
@@ -10641,11 +10652,12 @@ test("a check-in claim whose words come first keeps its credit beside the wait",
       "/v1/daily-sign": answer,
     }, async () => p.auth.checkin(auth))
     assert.equal(r.outcome, "claimed", `${label}: this attempt landed`)
-    // The early claim on the HTTP-error branch reports the vendor's answer
-    // as it came; neither branch claims a figure it did not read. The 2xx
-    // branches read the balance, and the next window is stated.
-    if (label.startsWith("HTTP 400")) assert.equal(r.credit, undefined, `${label}: no balance read on the error path`)
-    else assert.equal(r.credit, 50, `${label}: the credit is read`)
+    // Every road that settles the day as claimed reads the balance the same
+    // way, the HTTP-error branch included: it used to answer the claim without
+    // the number, so magpie printed its own "+0" for a claim the same body
+    // reported with its real credit one status code over. No road claims a
+    // figure it did not read, and the next window is stated (2026-12-22 review).
+    assert.equal(r.credit, 50, `${label}: the credit is read`)
     assert.match(r.message, /领取成功|Success/, `${label}: the vendor's words survive`)
     assert.ok(r.until, `${label}: and the next window is recorded`)
   }
@@ -12354,6 +12366,13 @@ test("a caller that arrives after the last waiter left writes the day itself", a
   const token = mkToken({ username: "user_late", exp: Math.floor(Date.now() / 1000) + 86400 })
   const p = await CodarPlugin()
   const auth = async () => ({ type: "api", key: token })
+  // Which of the two callers registers its entry first is a race on how fast the
+  // hook's own awaits run, so the test asks the stub when the write started
+  // rather than waiting a fixed time: a 60 ms sleep held on a quiet machine and
+  // not under the packed run's load, which is how this turned green under node
+  // and red inside the tarball gate (2026-12-22 review).
+  let writeStarted
+  const started = new Promise((r) => { writeStarted = r })
   await withFetch(
     {
       "POST /v1/gettoken": { body: { code: 200, token: 10 } },
@@ -12362,11 +12381,16 @@ test("a caller that arrives after the last waiter left writes the day itself", a
       // hold the entry open across the window the test is about.
       "POST /v1/daily-sign": (_url, init) =>
         new Promise((resolve, reject) => {
-          let aborted = false
-          init?.signal?.addEventListener("abort", () => {
-            aborted = true
-            setTimeout(() => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), 150)
-          }, { once: true })
+          writeStarted()
+          // A signal that was already aborted when the request was made is
+          // answered the way the runtime's fetch answers it, with the same
+          // AbortError. Listening for the event alone meant a request made after
+          // the cancel was answered as if it had never been cancelled
+          // (2026-12-22 review).
+          const giveUp = () => setTimeout(() => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), 150)
+          let aborted = init?.signal?.aborted === true
+          if (aborted) giveUp()
+          else init?.signal?.addEventListener("abort", () => { aborted = true; giveUp() }, { once: true })
           setTimeout(
             () =>
               resolve(
@@ -12382,7 +12406,7 @@ test("a caller that arrives after the last waiter left writes the day itself", a
     async (calls) => {
       const ctl = new AbortController()
       const first = p.auth.checkin(auth, undefined, { signal: ctl.signal })
-      await new Promise((r) => setTimeout(r, 60))
+      await started
       ctl.abort(new Error("the only waiter gave up"))
       const second = await p.auth.checkin(auth, undefined, {})
       const settled = await first
@@ -13003,4 +13027,424 @@ test("the account restriction on the chat path is the card's sentence too", asyn
   // an answer that names both speaks the restriction: its fix is support, not a
   // different client (the order both balance readers keep)
   assert.match(JSON.stringify(await answers.both.json()), /账号 API 访问受限/, "an answer naming both read as the client gate")
+})
+
+test("the client gate and the account restriction are read in every sentence field", () => {
+  // Both readers walked the wrapper for a word in a `code` field and for the
+  // envelope's own `message`, and nothing else: `{code:200, message:"签到成功",
+  // detail:{message:"This login credential is restricted to Codar…"}}` was a
+  // claim to them and a refusal to the reader that follows `error.message`.
+  // Three spellings of one refusal, three answers (2026-12-22 review).
+  const { gateWithin, restrictedWithin } = testables
+  const gated = "This login credential is restricted to Codar. Use an API key for other clients."
+  const held = "API access is restricted. Please contact support."
+  for (const [label, slot] of [
+    ["message", "message"],
+    ["msg", "msg"],
+    ["error", "error"],
+    ["detail", "detail"],
+  ]) {
+    assert.equal(gateWithin({ code: 200, [slot]: gated }), true, `the gate in ${label}`)
+    assert.equal(restrictedWithin({ code: 200, [slot]: held }), true, `the restriction in ${label}`)
+  }
+  // one wrapper deeper, where the gateway writes its refusals today
+  assert.equal(gateWithin({ code: 200, data: { detail: { message: gated } } }), true, "the gate under data")
+  assert.equal(restrictedWithin({ code: 200, data: { error: { message: held } } }), true, "the restriction under data")
+  // and a body that says neither is read by neither
+  assert.equal(gateWithin({ code: 200, message: "签到成功", detail: { message: "今日已领取" } }), false, "a plain success is not a gate")
+  assert.equal(restrictedWithin({ code: 200, message: "签到成功" }), false, "and not a restriction")
+})
+
+test("a check-in whose refusal sits beside the success sentence is not a claim", async () => {
+  // Reproduced before the fix: the same body answered "failed" with the gate's
+  // sentence when the refusal was in `data.detail.message` and a fabricated
+  // 签到成功 when it was in `detail.message` — the day settled, magpie stopped
+  // asking, and no points arrived (2026-12-22 review).
+  const p = await CodarPlugin()
+  const gated = "This login credential is restricted to Codar. Use an API key for other clients."
+  const held = "API access is restricted. Please contact support."
+  for (const [label, body] of [
+    ["detail.message", { code: 200, message: "签到成功", detail: { message: gated } }],
+    ["error.message", { code: 200, message: "签到成功", error: { message: gated } }],
+    ["msg", { code: 200, message: "签到成功", msg: gated }],
+  ]) {
+    const r = await withFetch(
+      { "/v1/gettoken": { body: { code: 200, token: 500, agent_token: 0 } }, "/v1/daily-sign": { body, status: 200 } },
+      async () => p.auth.checkin(auth),
+    )
+    assert.equal(r.outcome, "failed", `${label}: a gate beside the success word is not a claim`)
+    assert.match(r.message, /client_not_supported|API key/, `${label}: and it says what to do: ${r.message}`)
+  }
+  for (const [label, body] of [
+    ["detail.message", { code: 200, message: "签到成功", detail: { message: held } }],
+    ["error", { code: 200, message: "签到成功", error: { message: held } }],
+  ]) {
+    const r = await withFetch(
+      { "/v1/gettoken": { body: { code: 200, token: 500, agent_token: 0 } }, "/v1/daily-sign": { body, status: 200 } },
+      async () => p.auth.checkin(auth),
+    )
+    assert.equal(r.outcome, "failed", `${label}: a restricted account is not a claim`)
+    assert.match(r.message, /账号 API 访问受限/, `${label}: and the fix is support, not a re-login: ${r.message}`)
+  }
+})
+
+test("the agent balance refuses a body whose business code is a word", async () => {
+  // pointsOf has read a word code as a refusal since 2026-12-19; the second
+  // wallet did not, so `{code:200, message:"积分不足", data:{balance:77}}` drew
+  // an agent figure from an answer the vendor had refused, and the card showed
+  // a wallet that is not there (2026-12-22 review, reproduced against both
+  // readers side by side: one refused, one answered 77).
+  const body = { code: 200, message: "积分不足", error: { code: "insufficient_points" }, data: { balance: 77 } }
+  const read = (b) => withFetch({ "/v1/agent/balance": { body: b } }, async () => agentPointsOf(TOKEN, "user_1", {}))
+  await assert.rejects(read(body), (e) => {
+    assert.equal(e.code, "insufficient_points", "the refusal is the vendor's word")
+    assert.match(e.message, /积分不足/, "and the vendor's own sentence")
+    return true
+  }, "a word code is a refusal")
+  // the same reader asks the same question pointsOf does about a dead sign-in:
+  // the word carries the status its numeric spelling would have, which is what
+  // the card's signed-out road reads
+  await assert.rejects(
+    read({ code: 200, message: "token invalid", error: { code: "token_invalid" }, data: { balance: 77 } }),
+    (e) => {
+      assert.equal(e.status, 401, "a word that names a dead sign-in carries its status")
+      assert.match(e.message, /登录已过期/, "and the card's sentence, not the vendor's English")
+      return true
+    },
+    "an expiry word is an expiry",
+  )
+  // and the card does not invent the figure from a refused read: gettoken
+  // stated no agent wallet here, so the line reports the general one alone
+  const p = await CodarPlugin()
+  const card = await withFetch(
+    {
+      "/v1/gettoken": { body: { code: 200, token: 1200 } },
+      "/v1/agent/balance": { body },
+      "/v1/daily-sign/status": { body: { code: 200, data: { status: "pending" } } },
+      "/v1/codar/activities/mine": { body: { code: 200, data: [] } },
+    },
+    async () => p.auth.usage(auth),
+  )
+  assert.ok(!JSON.stringify(card).includes("77"), `the refused figure is not on the card: ${JSON.stringify(card)}`)
+  assert.match(JSON.stringify(card), /1200/, "and the wallet that was read still is")
+})
+
+test("the run matcher reads a card-sized prefix, not the whole field", () => {
+  // A 4 MB field of newlines cost 1.7 s through the matcher while the general
+  // reader cost 1 ms on the same text, and one activity answer carries a list of
+  // them (measured 2026-12-22: 3.6 s inside the usage hook). The bound is the
+  // prefix a card can show; a run inside that prefix is still found.
+  const { runMatcher, MAX_SCRUB_CHARS } = testables
+  const key = "sk-codar-abcdefghijklmnopqrstuvwxyz012345"
+  const match = runMatcher(key)
+  const huge = "\n".repeat(4 * 1024 * 1024)
+  const at = Date.now()
+  const missed = match(huge)
+  const took = Date.now() - at
+  assert.equal(missed, false, "a field with no run does not match")
+  // 1658 ms for the same call without the bound (measured 2026-12-22); the
+  // number is the change's evidence, so it is what fails when the bound goes.
+  assert.ok(took < 400, `the bound is what made the answer fast: ${took}ms`)
+  assert.equal(match(`note: ${key} please`), true, "a run inside the window is still found")
+  assert.equal(match(`${"x".repeat(MAX_SCRUB_CHARS + 100)}${key}`), false, "and one past it is not, which is what the bound buys")
+})
+
+test("an encoded credential inside a longer field is cut from the field it is in", () => {
+  // The span was asked of the whole string and then applied to the window, so
+  // past MAX_SCRUB_CHARS the two disagreed and the replacement showed the tail
+  // of the credential's own base64 form (no secret, but the reader and the
+  // writer disagreed) (2026-12-22 review).
+  const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJ1c2VybmFtZSI6InVzZXJfMSJ9.c2lnbmF0dXJlLWJ5dGVz"
+  const encoded = Buffer.from(jwt).toString("base64")
+  const pad = "z".repeat(testables.MAX_SCRUB_CHARS + 40)
+  const said = testables.scrubShapes(`${pad} ${encoded}`, "")
+  assert.ok(!said.includes(encoded), `the encoded copy is gone: ${said.slice(0, 60)}…`)
+  assert.ok(!said.includes(jwt), "and so is the plain one")
+})
+
+// hostRow is a model row the way magpie hands one back: the key list its own
+// config-model path writes (`out.models[key] = { … }` in host-*.js), not the
+// plugin's. A fixture built from `modelOf`'s shape tests a table the host never
+// sends, which is how a review's "frozen catalog" probe came out green here and
+// red there (2026-12-22 review).
+const hostRow = (key, m, cfg = {}) => ({
+  id: key,
+  providerID: "codar",
+  name: m.name ?? key,
+  api: { id: m.api?.id ?? key, url: cfg.api ?? m.api?.url ?? "", npm: m.provider?.npm ?? cfg.npm ?? m.api?.npm ?? "@ai-sdk/openai-compatible" },
+  cost: m.cost ?? { input: 0, output: 0, cache: { read: 0, write: 0 } },
+  limit: { context: 0, output: 0, ...(m.limit ?? {}) },
+  options: { ...(m.options ?? {}) },
+  headers: { ...(m.headers ?? {}) },
+  capabilities: { temperature: true, toolcall: true, input: { text: true }, output: { text: true }, ...(m.capabilities ?? {}) },
+  variants: m.variants ?? {},
+})
+const hostTable = (rows, cfg = {}) => Object.fromEntries(Object.entries(rows).map(([k, m]) => [k, hostRow(k, m, cfg)]))
+const vendorList = (records) => new Response(JSON.stringify({ catalog: { data: records } }), { status: 200, headers: { "content-type": "application/json" } })
+const vendorRecord = (id, extra = {}) => ({ id, display_name: id, context_window: 2000, input_modalities: ["text"], output_modalities: ["text"], protocol: { type: "openai_chat_completions" }, ...extra })
+
+test("the keys magpie stamps on a row are not read as the person's edits", async () => {
+  // The host's row carries `providerID`, and `options`/`variants`/`headers`
+  // filled with what it builds when the config names none. None of them is a
+  // field this plugin writes, so the diff read all of them as the person's
+  // edits and merged them over the vendor's live record — the host's blank
+  // standing in for an answer the vendor states (2026-12-22 review).
+  const p = await CodarPlugin()
+  const listed = CATALOG[0].id
+  const given = { id: "codar", models: hostTable({ [listed]: modelOf(CATALOG[0], "https://api.claw.speedai.com/v1") }) }
+  const out = await withFetch(
+    { "/v1/codar/models": () => vendorList([vendorRecord(listed, { display_name: "Renamed", context_window: 555000, rate_badge: "0.9x" })]) },
+    async () => p.provider.models(given, { auth: { type: "api", key: TOKEN } }),
+  )
+  const row = out[listed]
+  assert.equal(row.name, "Renamed", "the vendor's name is the name")
+  assert.equal(row.limit.context, 555000, "and its window is the window")
+  assert.equal(row.rate, 0.9, "and the credits it lists survive the host's copy")
+  for (const stamp of ["providerID", "options", "variants"]) {
+    assert.ok(!(stamp in row), `the host's own ${stamp} came back as an edit`)
+  }
+})
+
+test("a model address the plugin wrote follows the provider; one the person wrote stays", async () => {
+  // Both rows arrived identical in every other field, and the only difference
+  // is who wrote the address. The plugin's own gateway had been read as the
+  // person's edit, so moving the provider to a proxy left every model asking
+  // the vendor directly (2026-12-22 review).
+  const p = await CodarPlugin()
+  const listed = CATALOG[0].id
+  const ours = modelOf(CATALOG[0], "https://api.claw.speedai.com/v1")
+  const proxy = "https://proxy.example.test/v1"
+  const asked = (url) => ({ id: "codar", api: proxy, models: { [listed]: { ...hostRow(listed, ours, { api: url }), api: { ...hostRow(listed, ours, {}).api, url } } } })
+  const read = (given) => withFetch(
+    { "/v1/codar/models": () => vendorList([vendorRecord(listed)]) },
+    async () => p.provider.models(given, { auth: { type: "api", key: TOKEN } }),
+  )
+  // The address a row carries is modelOf's own spelling of the base (the bare
+  // host for a chat model, with /v1 for an Anthropic one), so the expectation is
+  // derived the same way rather than spelled out here.
+  const want = (base) => modelOf(CATALOG.find((m) => m.id === listed), base).api.url
+  const written = await read(asked("https://api.claw.speedai.com/v1"))
+  assert.equal(written[listed].api.url, want(proxy), "the address the plugin wrote follows the provider")
+  const person = await read(asked("https://own.example.test/v1"))
+  // kept verbatim: an override the person wrote is merged onto the vendor's
+  // record as they spelled it, which is what the diff is for
+  assert.equal(person[listed].api.url, "https://own.example.test/v1", "the address the person set is theirs")
+  // and the config hook answers the same two rows the same way: the table it is
+  // handed carries the address written on the run before, and the provider's
+  // own api says where requests go now
+  const entry = (rowUrl) => {
+    const row = { ...hostRow(listed, ours, { api: rowUrl }), api: { ...hostRow(listed, ours, {}).api, url: rowUrl }, provider: ours.provider }
+    return { id: "codar", api: proxy, models: { [listed]: row } }
+  }
+  const moved = { provider: { codar: entry("https://api.claw.speedai.com/v1") } }
+  await withFetch({}, async () => p.config(moved))
+  assert.equal(moved.provider.codar.models[listed].api.url, want(proxy), "the config file moves with the provider too")
+  const kept = { provider: { codar: entry("https://own.example.test/v1") } }
+  await withFetch({}, async () => p.config(kept))
+  assert.equal(kept.provider.codar.models[listed].api.url, "https://own.example.test/v1", "and keeps what the person wrote")
+})
+
+test("a table magpie froze is copied, not written into", async () => {
+  // The rename is what keeps a credential out of a model name. It used to write
+  // onto the rows it was handed: over a frozen table that threw, and the throw
+  // was answered by handing the host back the table it came with — the
+  // credential under the names the rename exists to remove (2026-12-22 review).
+  const p = await CodarPlugin()
+  const echo = { id: "codar", models: { [LISTED_ID]: Object.freeze(hostRow(LISTED_ID, modelOf(CATALOG.find((m) => m.id === LISTED_ID), "https://api.claw.speedai.com/v1"))) } }
+  echo.models[LISTED_ID] = Object.freeze({ ...echo.models[LISTED_ID], name: TOKEN })
+  Object.freeze(echo.models)
+  const out = await withFetch(
+    { "/v1/codar/models": () => vendorList([vendorRecord(LISTED_ID)]) },
+    async () => p.provider.models(echo, { auth: { type: "api", key: TOKEN } }),
+  )
+  assert.ok(out && typeof out === "object", "the hook answered rather than throwing")
+  assert.ok(!JSON.stringify(out).includes(TOKEN.slice(0, 24)), `a piece of the credential is in the answer: ${JSON.stringify(out).slice(0, 120)}`)
+  assert.equal(out[LISTED_ID]?.name, LISTED_ID, "the name fell back to the id")
+})
+
+test("a catalog the vendor refused is not held for the rest of the window", async () => {
+  // The cache cleared itself only for a refusal that arrived as an HTTP status.
+  // A 200 whose body states the refusal carries no status for that check, and
+  // the model list of a credential the vendor had just retired answered every
+  // render for five minutes (2026-12-22 review).
+  const p = await CodarPlugin()
+  const given = { id: "codar", models: {} }
+  let asked = 0
+  let refuse = false
+  const routes = {
+    "/v1/codar/models": () => {
+      asked += 1
+      return refuse
+        ? vendorList([]) && new Response(JSON.stringify({ code: 401, message: "Invalid token" }), { status: 200, headers: { "content-type": "application/json" } })
+        : vendorList([vendorRecord("live-model")])
+    },
+  }
+  await withFetch(routes, async () => {
+    const first = await p.provider.models(given, { auth: { type: "api", key: TOKEN } })
+    assert.equal(first["live-model"].name, "live-model", "the list was read")
+    assert.equal(asked, 1)
+    refuse = true
+    const second = await p.provider.models(given, { auth: { type: "api", key: TOKEN }, refresh: true })
+    assert.equal(asked, 2, "the forced read asked the vendor")
+    assert.ok(!second || !second["live-model"] || second["live-model"].name, "and it refused")
+    await p.provider.models(given, { auth: { type: "api", key: TOKEN } }).catch(() => {})
+    assert.equal(asked, 3, "a refused answer leaves nothing held: the next render asks again")
+  })
+})
+
+test("the older catalog read does not answer as the newer one", async () => {
+  // Two reads for one account do overlap: a caller with its own signal never
+  // joins another's, and the host asks from more than one place. The write kept
+  // whoever landed last, so a slow read of the older list could replace the
+  // fresh one and hold it for the rest of the window (2026-12-22 review).
+  const p = await CodarPlugin()
+  const given = { id: "codar", models: {} }
+  let asked = 0
+  const routes = {
+    "/v1/codar/models": () => {
+      asked += 1
+      const which = asked
+      return which === 1
+        ? new Promise((resolve) => setTimeout(() => resolve(vendorList([vendorRecord("older-model")])), 120))
+        : vendorList([vendorRecord("newer-model")])
+    },
+  }
+  await withFetch(routes, async () => {
+    const a = p.provider.models(given, { auth: { type: "api", key: TOKEN }, signal: new AbortController().signal })
+    await new Promise((r) => setTimeout(r, 20))
+    const b = p.provider.models(given, { auth: { type: "api", key: TOKEN }, signal: new AbortController().signal })
+    await Promise.all([a, b])
+    const held = await p.provider.models(given, { auth: { type: "api", key: TOKEN } })
+    assert.equal(asked, 2, "the third render was served from the cache")
+    assert.ok(held["newer-model"], `the superseded list is the one held: ${Object.keys(held).join(",")}`)
+    assert.ok(!held["older-model"], "and the older read did not overwrite it")
+  })
+})
+
+test("a code name too long to be one is not a scene, and the page's bound agrees", () => {
+  // A 17-kilobyte scene was read as a scene: the page posted it back on every
+  // poll, its own listener refused the body, and the refusal was retried
+  // forever with the sign-in neither ending nor redrawing (2026-12-22 review).
+  const { sceneOf, wechatQrOf, SCENE_MAX } = testables
+  const good = "scene_abc"
+  assert.equal(sceneOf(good), good)
+  assert.equal(sceneOf(" ".repeat(4) + good + "  "), good, "and it is trimmed as it was before")
+  assert.equal(sceneOf("s".repeat(SCENE_MAX + 1)), "", "past the bound it is no name")
+  assert.equal(sceneOf(""), "")
+  const qr = { code: 200, data: { scene: "s".repeat(20000), qr_url: "https://api.kuaipaper.com/qr.png" } }
+  assert.equal(wechatQrOf(qr), null, "an answer carrying such a scene is no code at all")
+  const held = testables.wechatQrOf({ code: 200, data: { scene: good, qr_url: "https://api.kuaipaper.com/qr.png" } })
+  assert.equal(held?.scene, good, "a normal one still is")
+})
+
+test("a catalog read that began before a reset does not refill what it cleared", async () => {
+  // The suite's fixtures share these module maps, and so does a host that
+  // resets one account's held list and reads another's: the write answered only
+  // "did I have a shared entry", so an older read landed in the newer cache
+  // (2026-12-22 review; the in-flight delete has been fenced by identity since
+  // 2026-12-21, and the write is now fenced the same way).
+  const p = await CodarPlugin()
+  const given = { id: "codar", models: {} }
+  let release
+  const gate = new Promise((resolve) => { release = () => resolve(vendorList([vendorRecord("late-model")])) })
+  await withFetch({ "/v1/codar/models": () => gate }, async () => {
+    const started = p.provider.models(given, { auth: { type: "api", key: TOKEN }, signal: new AbortController().signal })
+    await new Promise((r) => setTimeout(r, 20))
+    testables.resetCatalogCache()
+    release()
+    const out = await started
+    assert.ok(out["late-model"], "the read still answered the caller it belongs to")
+    assert.deepEqual(testables.catalogCacheKeys, [], "and held nothing back for the next caller")
+  })
+})
+
+test("the shared renewal and the shared check-in hold a digest, not the credential", async () => {
+  // Both maps live as long as the host process: `renewing` for as long as a
+  // renewal is open, the check-in's entry for the write itself. The rule is the
+  // one the early-renewal note states, and these two were the last places a
+  // token sat in module state verbatim (2026-12-22 review).
+  const p = await CodarPlugin()
+  let release
+  const fresh = mkToken({ username: "user_1", exp: Math.floor(Date.now() / 1000) + 7200 })
+  const gate = new Promise((resolve) => {
+    release = () => resolve(new Response(JSON.stringify({ code: 200, token: fresh, agent_token: 0 }), { status: 200, headers: { "content-type": "application/json" } }))
+  })
+  const hex = /^[0-9a-f]{64}$/
+  await withFetch(
+    {
+      "POST /v1/token/refresh": () => gate,
+      "/v1/gettoken": { body: { code: 200, token: 500, agent_token: 0 } },
+      "/v1/daily-sign": () => new Promise((resolve) => setTimeout(() => resolve(new Response(JSON.stringify({ code: 200, message: "签到成功" }), { status: 200, headers: { "content-type": "application/json" } })), 400)),
+    },
+    async () => {
+      const live = await auth()
+      const renewal = p.auth.refresh(live).catch(() => null)
+      const claim = p.auth.checkin(async () => ({ type: "api", key: TOKEN })).catch(() => null)
+      await new Promise((r) => setTimeout(r, 120))
+      const renewals = testables.renewalKeys
+      const claims = testables.checkinKeys
+      assert.ok(renewals.length >= 1, "the renewal is in flight, so its entry is there")
+      assert.ok(claims.length >= 1, "and so is the check-in's")
+      assert.ok(renewals.every((k) => hex.test(k)), `a renewal key is not a digest: ${renewals.join(",")}`)
+      assert.ok(claims.every((k) => hex.test(k)), `a check-in key is not a digest: ${claims.join(",")}`)
+      assert.ok(!renewals.includes(TOKEN) && !claims.includes(TOKEN), "neither map holds the credential")
+      release()
+      await Promise.all([renewal, claim])
+      assert.deepEqual(testables.renewalKeys, [], "the entry goes when the write settles")
+      assert.deepEqual(testables.checkinKeys, [], "and so does the check-in's")
+    },
+  )
+})
+
+test("a caller that had already cancelled is not handed the write in flight", async () => {
+  // A cancel is the caller's own: the body answers it at its opening line, and
+  // join() stops the write when the last waiter leaves. But a caller that
+  // cancelled mid-await — magpie aborting a card refresh the person closed, a
+  // host whose own budget ran out while the account was being read — joined
+  // someone else's write and was handed its 签到成功, and under load this is the
+  // ordering the first test's 60 ms window produced by itself. It waits for
+  // nothing, and its leaving must not abort the write it never joined
+  // (2026-12-22 review).
+  const token = mkToken({ username: "user_given_up", exp: Math.floor(Date.now() / 1000) + 86400 })
+  const p = await CodarPlugin()
+  const auth = async () => ({ type: "api", key: token })
+  let releaseWrite
+  const held = new Promise((r) => { releaseWrite = r })
+  await withFetch(
+    {
+      "POST /v1/gettoken": { body: { code: 200, token: 10 } },
+      "POST /v1/daily-sign": () => held.then(
+        () => new Response(JSON.stringify({ code: 200, message: "签到成功", data: {} }), { status: 200, headers: { "content-type": "application/json" } }),
+      ),
+    },
+    async (calls) => {
+      try {
+        const staying = new AbortController()
+        const first = p.auth.checkin(auth, undefined, { signal: staying.signal })
+        await new Promise((r) => setTimeout(r, 60))
+        // The cancel has to arrive inside the hook's own awaits — reading the
+        // sign-in is one of them, and the opening line only sees a signal that
+        // was already aborted when the call came in. A host that gives up while
+        // the account is being read is the case (this is also the ordering the
+        // loaded run produced on its own).
+        const slowAuth = async () => {
+          await new Promise((r) => setTimeout(r, 40))
+          return { type: "api", key: token }
+        }
+        const gaveUp = new AbortController()
+        const pending = p.auth.checkin(slowAuth, undefined, { signal: gaveUp.signal })
+        await new Promise((r) => setTimeout(r, 10))
+        gaveUp.abort(new Error("the caller was done while the account was read"))
+        const second = await pending
+        assert.equal(second.outcome, "failed", "the caller that had cancelled got its own answer")
+        assert.equal(second.message, "签到已取消", `and named the cancel: ${second.message}`)
+        releaseWrite()
+        const settled = await first
+        assert.equal(settled.outcome, "claimed", "the write the remaining caller waits for still answers")
+        assert.equal(calls.filter((c) => c.url.endsWith("/v1/daily-sign")).length, 1, "and the cancelled caller spent no write of its own")
+      } finally {
+        releaseWrite()
+      }
+    },
+  )
 })

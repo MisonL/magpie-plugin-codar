@@ -814,19 +814,36 @@ test("the one required check reads every job, and lets only the tag job be skipp
   const jobText = text.slice(text.indexOf("\n  conclusion:"))
   assert.ok(/\bif: always\(\)/.test(jobText), "conclusion does not run when a needed job fails without `if: always()`")
   assert.ok(/\n\s*RESULTS:\s*\$\{\{\s*toJSON\(needs\)\s*\}\}/.test(jobText), "conclusion's step does not bind RESULTS; the script would read nothing")
-  const runs = (results) => {
-    const out = spawnSync(process.execPath, ["-e", script], { env: results === "" ? { ...process.env, RESULTS: "" } : { ...process.env, RESULTS: JSON.stringify(results) }, encoding: "utf8" })
+  const runs = (results, ref) => {
+    const env = results === "" ? { ...process.env, RESULTS: "" } : { ...process.env, RESULTS: JSON.stringify(results) }
+    // GITHUB_REF is what tells the step whether a digest job was asked to run
+    // at all: on a tag its absence is a refusal, on a branch it is the skip the
+    // job's `if:` means (2026-12-22 review)
+    if (ref !== undefined) env.GITHUB_REF = ref
+    const out = spawnSync(process.execPath, ["-e", script], { env, encoding: "utf8" })
     return { status: out.status, said: `${out.stdout}${out.stderr}` }
   }
   assert.notEqual(runs("").status, 0, "an empty needs result was read as green")
   assert.notEqual(runs({}).status, 0, "an empty needs object was read as green")
   const green = Object.fromEntries(jobs.filter((j) => j !== "conclusion").map((j) => [j, { result: j === "release-digest" ? "skipped" : "success" }]))
-  assert.equal(runs(green).status, 0, "an all-green run with the tag job skipped was refused")
+  assert.equal(runs(green, "refs/heads/main").status, 0, "an all-green branch run with the tag job skipped was refused")
+  // the same table on a tag: the digest job runs there, and a `skipped` is the
+  // condition having stopped matching — the release would go out with no
+  // digests and a green check beside it (2026-12-22 review)
+  const tagged = runs({ ...green, test: { result: "success" } }, "refs/tags/v0.3.5")
+  assert.notEqual(tagged.status, 0, "a tag run whose digest job was skipped read as green")
+  assert.match(tagged.said, /release-digest skipped/, "and it names the job that did not run")
+  const complete = runs({ ...green, "release-digest": { result: "success" } }, "refs/tags/v0.3.5")
+  assert.equal(complete.status, 0, "a tag run with the digest job green is green")
   const failed = runs({ ...green, test: { result: "failure" } })
   assert.notEqual(failed.status, 0, "a failed job was not caught")
   assert.match(failed.said, /test failure/, "and the step names it")
   assert.notEqual(runs({ ...green, macos: { result: "cancelled" } }).status, 0, "a cancelled job was not caught")
   assert.notEqual(runs({ ...green, windows: { result: "skipped" } }).status, 0, "a job that did not run was read as green")
+  // Every case above names its own ref: left to the environment, the branch
+  // case read as a refusal on a machine running inside a tag push (and the tag
+  // case read as green on a branch), which is the same "the check never ran"
+  // shape the step exists to catch (2026-12-22 review).
 })
 
 test("the CHANGELOG is one unreleased section, not two", READING, () => {

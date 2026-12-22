@@ -578,8 +578,18 @@ function build(argv) {
       }
       const recorded = held.builds
       for (const r of rows) {
+        if (r.state !== "present") continue
         const want = recorded[r.name]?.sha256
-        if (r.state !== "present" || !want) continue
+        // A present file the manifest does not name is a file nothing vouched
+        // for. Dropping a target's entry from builds.json beside a modified
+        // binary used to read as this tree's build here while --buildinfo
+        // refused the same directory: the two checks answered one tree
+        // differently, and the release door reads this one (2026-12-22 review).
+        if (!want) {
+          r.state = "broken"
+          r.reason = `is not in ${BUILD_MANIFEST} at all; rebuild it`
+          continue
+        }
         const got = sha256Of(join(out, r.name))
         if (got !== want) {
           r.state = "broken"

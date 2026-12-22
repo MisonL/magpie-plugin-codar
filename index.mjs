@@ -54,6 +54,7 @@ import {
   USAGE_BUDGET_MS,
   agentPointsOf,
   apiBase,
+  addressIsOurs,
   appToken,
   baseURL,
   catalogOf,
@@ -263,12 +264,16 @@ const renewing = new Map()
 // is one more copy to keep out of memory (2026-12-21 review).
 const earlyRenewals = new Map()
 const EARLY_RENEWAL_MS = 60 * 1000
-const earlyKey = (token) => createHash("sha256").update(String(token)).digest("hex")
+// tokenKey is the credential's digest: every module-level map that lives as
+// long as the host process is keyed by it rather than by the token itself, so
+// one more copy of a credential is not what keeps the entry (2026-12-21
+// review; renewing and the check-in entry joined on 2026-12-22).
+const tokenKey = (token) => createHash("sha256").update(String(token)).digest("hex")
 const rememberEarly = (token) => {
   const now = Date.now()
   for (const [k, at] of earlyRenewals) if (now - at >= EARLY_RENEWAL_MS) earlyRenewals.delete(k)
   if (earlyRenewals.size >= 16) earlyRenewals.delete(earlyRenewals.keys().next().value)
-  earlyRenewals.set(earlyKey(token), now)
+  earlyRenewals.set(tokenKey(token), now)
 }
 // The suite makes several hooks on one token in a row; a refused-early note
 // from one fixture must not answer the next one.
@@ -296,6 +301,17 @@ const sameValue = (a, b) => {
   return ak.length === bk.length && ak.every((k) => Object.hasOwn(b, k) && sameValue(a[k], b[k]))
 }
 
+// HOST_OWNED is what magpie writes onto a model row itself rather than what the
+// person wrote: host.js's config-model path stamps `providerID` on every row and
+// fills `options` and `variants` with the empty maps it builds when the config
+// names none. Neither is a field this plugin writes (modelOf emits no such key),
+// so the diff below read them as the person's edits and merged them over the
+// vendor's live record — the host's blank standing in for what the vendor states
+// (2026-12-22 review, against host-5611f4e261ee.js's `out.models[key] = { … }`).
+// `headers` is deliberately not in the list: the plugin does write it, empty,
+// and a person who filled it in wrote a real edit.
+const HOST_OWNED = new Set(["providerID", "options", "variants"])
+
 // diffAgainst is the user's actual edit to a config model: only the leaves
 // that differ from what the plugin itself writes for that id. The host hands
 // the config hook's full 23-model table back as `given.models`, so merging
@@ -303,12 +319,25 @@ const sameValue = (a, b) => {
 // (a name, a limit, a wire protocol) beat the vendor's live answer. The
 // config hook and README keep what the person changed, not what the plugin
 // wrote (2026-12-20 review).
+//
+// How far that table reaches was measured against the host on 2026-12-22, after
+// a review read it as a persisted one: magpie rebuilds its provider copy from
+// its own config file at the start of every loadPlugins pass (host.js's
+// `config = { provider: {}, ...structuredClone(userConfig) }` and
+// `ownConfig = new Map()` beside it), and the file holds no model table for this
+// provider — `~/.config/magpie/providers.json` carries codar's `models` as the
+// list of picked ids, which the config hook reads as "nothing given". So a
+// regenerated catalog reaches an existing install on the next load: the table
+// round-trips inside one process, where the embedded catalog cannot have moved.
+// What did survive that round trip was the host's own stamps (HOST_OWNED above)
+// and the address the plugin wrote (dropOwnAddress below, and the same rule
+// inside apiBase).
 const diffAgainst = (value, base) => {
   if (sameValue(value, base)) return undefined
   if (value && base && typeof value === "object" && typeof base === "object" && !Array.isArray(value) && !Array.isArray(base)) {
     const out = {}
     for (const [k, v] of Object.entries(value)) {
-      if (MAGIC_KEYS.has(k)) continue
+      if (MAGIC_KEYS.has(k) || HOST_OWNED.has(k)) continue
       const d = Object.hasOwn(base, k) ? diffAgainst(v, base[k]) : v
       if (d !== undefined) out[k] = d
     }
@@ -316,6 +345,17 @@ const diffAgainst = (value, base) => {
   }
   return value
 }
+// dropOwnAddress takes the address this plugin wrote (lib/internal.mjs's
+// addressIsOurs, the one rule both hooks and apiBase read) off a row, so what
+// is merged back is the person's own fields only. The key is removed rather
+// than set to undefined: mergeModel copies an undefined straight over ours
+// (2026-12-22 review).
+const dropOwnAddress = (entry) => {
+  if (!addressIsOurs(entry)) return entry
+  const { api, ...rest } = entry
+  return rest
+}
+
 const CATALOG_TTL_MS = 5 * 60 * 1000
 // ...and at most this many credentials' lists at once. The map is keyed by the
 // credential, so a long-lived process that renews its token every so often
@@ -324,6 +364,11 @@ const CATALOG_TTL_MS = 5 * 60 * 1000
 // written last.
 const MAX_HELD_CATALOGS = 16
 
+// catalogGen counts the resets. A read that started before one is an answer
+// about the fixture before it, and it must not fill the cache the reset just
+// cleared (2026-12-22 review; catalogInFlight's delete is fenced the same way).
+let catalogGen = 0
+
 // resetCatalogCache forgets the held lists. The suite's fixtures answer for
 // one account with one catalog, and a held answer from the fixture before it
 // is not this test's. It hangs off testables rather than being exported: the
@@ -331,12 +376,18 @@ const MAX_HELD_CATALOGS = 16
 const resetCatalogCache = () => {
   catalogCache.clear()
   catalogInFlight.clear()
+  catalogGen += 1
   return true
 }
 testables.resetCatalogCache = resetCatalogCache
 // The cache's own key order is the LRU rule. Exposed only to the suite: no
 // hook reads it, and the host runs exported names as hooks (2026-12-05 review).
 Object.defineProperty(testables, "catalogCacheKeys", { get: () => [...catalogCache.keys()] })
+// The two maps that share an in-flight write are named to the suite the same
+// way: their point is that a credential does not sit in module state, and a
+// test cannot read that off behaviour alone (2026-12-22 review).
+Object.defineProperty(testables, "renewalKeys", { get: () => [...renewing.keys()] })
+Object.defineProperty(testables, "checkinKeys", { get: () => [...checkinInFlight.values()].map((e) => e.token) })
 
 // claimFreeModelsOnce is claimFreeModel with that guard around it. The
 // campaign is named by the vendor's own answer, so the record is asked about
@@ -576,6 +627,13 @@ export async function CodarPlugin(input) {
               // exempt, {"code":200,"error":{"code":"already_claimed"}} answered
               // {"ok":true} (2026-12-19 review).
               if (refusalWithin(body, { all: true, zeroOk: true })) return false
+              // The two policy refusals are read the way every other hook
+              // reads them — the client gate and the account restriction are
+              // refusals wherever their words sit. A send whose body kept
+              // 「验证码已发送」 outside and the gate's sentence in
+              // `detail.message` started the page's 60 s countdown over a code
+              // the vendor refused to send at all (2026-12-22 review).
+              if (gateWithin(body) || restrictedWithin(body)) return false
               // The vendor's sentence, read by the same readers the daily
               // check-in uses: this endpoint's success word is 0, so a code
               // alone cannot carry the answer — a body that states its own
@@ -625,7 +683,17 @@ export async function CodarPlugin(input) {
               sendCode: (phone, captcha, signal) => send(phone, captcha, signal).then(
                 (body) => {
                   if (sentOk(body)) return body
-                  const why = saidBy(unwrapped(body) ?? body) || "发送失败，请稍后重试"
+                  // The two gates keep their own sentence, as they do on every
+                  // other road. sentOk refuses them, and the body's message is
+                  // the vendor's success word beside that refusal — so the page
+                  // was told 「发送成功」 was the reason nothing was sent
+                  // (2026-12-22 review). The restriction first, because its fix
+                  // is support and the gate's is a different client.
+                  const why = restrictedWithin(body)
+                    ? ACCOUNT_RESTRICTED
+                    : gateWithin(body)
+                      ? CLIENT_GATED
+                      : saidBy(unwrapped(body) ?? body) || "发送失败，请稍后重试"
                   const e = new Error(scrubLine(String(why), phone))
                   // the page's own 429 is what it shows for a refused send; a
                   // refusal here left the vendor's cooldown untouched, so the
@@ -876,7 +944,7 @@ export async function CodarPlugin(input) {
           e.signIn = "expired"
           throw e
         }
-        const shared = renewing.get(token)
+        const shared = renewing.get(tokenKey(token))
         if (shared) return shared
         const run = (async () => {
           if (expired(token)) {
@@ -886,7 +954,7 @@ export async function CodarPlugin(input) {
             e.signIn = "expired"
             throw e
           }
-          const early = earlyRenewals.get(earlyKey(token))
+          const early = earlyRenewals.get(tokenKey(token))
           if (early && Date.now() - early < EARLY_RENEWAL_MS) return renewResult(token)
           let next
           try {
@@ -905,7 +973,7 @@ export async function CodarPlugin(input) {
               rememberEarly(token)
               return renewResult(token)
             }
-            earlyRenewals.delete(earlyKey(token))
+            earlyRenewals.delete(tokenKey(token))
             // The host keeps a failed renewal's sentence in memory and shows or
             // logs it (host.js's unrenewed, renewed:false), and the request it
             // came from carried the token: cut it here as every card line is
@@ -923,12 +991,12 @@ export async function CodarPlugin(input) {
             if (typeof e?.signIn === "string" && e.signIn) out.signIn = e.signIn
             throw out
           }
-          earlyRenewals.delete(earlyKey(token))
+          earlyRenewals.delete(tokenKey(token))
           return renewResult(next)
-        })().finally(() => renewing.delete(token))
+        })().finally(() => renewing.delete(tokenKey(token)))
         // Registered before it is awaited, so a caller that arrives while the
         // first request is still open finds it rather than starting a second.
-        renewing.set(token, run)
+        renewing.set(tokenKey(token), run)
         return run
       },
 
@@ -1044,6 +1112,13 @@ export async function CodarPlugin(input) {
         // when it is still its own.
         const held0 = checkinInFlight.get(owner)
         if (held0 && !held0.ctl.signal.aborted) {
+          // A cancel that arrived before this caller ever registered is still
+          // its own answer. Joining here made the late caller wait on a write
+          // it had given up on and hand back that write's 签到成功, while the
+          // body's own opening line and join() both treat a cancel as the
+          // caller's (reproduced under load, where the first caller's awaits
+          // did not finish before the second one registered) (2026-12-22 review).
+          if (signal?.aborted) return fitsHost({ outcome: "failed", message: "签到已取消" })
           const detach = join(held0)
           let answer
           try {
@@ -1060,7 +1135,7 @@ export async function CodarPlugin(input) {
           // write at a time — the caller waited for it — but an expiry answer
           // about someone else's credential is not this caller's answer: it
           // runs its own write below (2026-12-13 review).
-          const aboutThisToken = held0.token === held
+          const aboutThisToken = held0.token === tokenKey(held)
           const expiry = answer?.outcome === "failed" && /登录已过期|登录已失效/.test(String(answer?.message ?? ""))
           if (aboutThisToken || !expiry) return fitsHost(answer)
         }
@@ -1069,7 +1144,10 @@ export async function CodarPlugin(input) {
         // logs it and the person sees nothing at all, not even "签到失败"
         // (2026-11-29 review). Everything the body does is inside this one
         // await, so one catch makes a throw an answer.
-        const entry = { waiters: 0, ctl: new AbortController(), promise: null, token: held }
+        // the digest, not the credential: this entry lives in module state
+        // while the write is open, and the map's rule is the one earlyRenewals
+        // states (2026-12-21 review), applied here 2026-12-22
+        const entry = { waiters: 0, ctl: new AbortController(), promise: null, token: tokenKey(held) }
         // The body reads its cancellation from whichever argument carries it,
         // so the shared run is handed this entry's controller instead of the
         // first caller's signal: the callers' own cancellations are counted
@@ -1314,7 +1392,7 @@ export async function CodarPlugin(input) {
           // sign-in page cannot fix either, so it speaks before the expiry
           // sentence too (refusalOf's rules, 2026-12-21 review).
           if (restrictedWord(errorCodeOf(inner)) || restrictedWithin(inner)) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
-          if (clientGated(errorCodeOf(inner), inner?.message)) return { outcome: "failed", message: CLIENT_GATED }
+          if (gateWithin(inner)) return { outcome: "failed", message: CLIENT_GATED }
           if (innerCode === 401 || innerCode === 403 || expiredWord(errorCodeOf(inner) ?? "")) return { outcome: "failed", message: "登录已过期，请重新登录" }
           // the refusal's own words, not the outer layer's success sentence —
           // and when the deep node has none, a fallback that itself reads as
@@ -1430,6 +1508,46 @@ export async function CodarPlugin(input) {
           before = await pointsOf(token, username, sopts())
         } catch {
           before = null
+        }
+
+        // claimAnswer is the check-in's "this attempt landed" answer, and every
+        // road that says so says it the same way: the credit the two balance
+        // reads show, the window the vendor stated, and the note that says the
+        // number could not be read when it cannot. The 2xx road did that on its
+        // own; the two error roads that settle the day as claimed skipped it,
+        // so magpie printed the host's own "+0" for a claim the same body
+        // reported with its real number one status code over
+        // (2026-12-22 review).
+        const claimAnswer = async (claimWord, secs) => {
+          let credit = null
+          try {
+            const after = await pointsOf(token, username, sopts())
+            const grew = (was, now) => (was == null || now == null ? null : Math.max(0, now - was))
+            const general = grew(before?.general, after?.general)
+            const agent = grew(before?.agent, after?.agent)
+            // Both halves are finite non-negative JSON numbers; their sum can
+            // still leave the double range (1e308 + 1e308 is Infinity), and a
+            // credit the host cannot carry is JSON.stringify(Infinity) → null on
+            // the wire. An unstatable sum is an unread credit, not 0.
+            const sum = general != null && agent != null ? general + agent : null
+            if (Number.isFinite(sum) && sum >= 0) credit = sum
+          } catch {
+            // If the difference is unreadable, don't report credit
+          }
+          // An omitted credit is not left silent beside the host's own "+0": the
+          // message says the number could not be read, so the claim still reads
+          // as a claim (magpie 0.1.4824 prints "%s check-in: %s +%g").
+          const readIt = credit != null
+          const word = claimWord || "签到成功"
+          return withFreeModels({
+            outcome: "claimed",
+            ...(readIt ? { credit } : {}),
+            ...(secs ? { until: safeTime(Date.now() + secs * 1000) } : {}),
+            // The host keeps 300 code points of a check-in message
+            // (host.js's checkinOf slices r.message), so the same bound applies
+            // on every road that answers a claim (2026-12-21 review).
+            message: readIt ? cut(word, 300) : cut(`${word}（点数变动未读到）`, 300),
+          })
         }
 
         // An expiry anywhere in the chain outranks everything below: a 401
@@ -1631,7 +1749,7 @@ export async function CodarPlugin(input) {
             // 2xx road has always read it that way too).
             const dayRefused = wRefused || Boolean(wordCode && !isDayWord(wordCode))
             const pair = bc === 400 && secs && !failedAnywhere && !claimFirst && !claimDenied(words) && !deniedSomewhere && !deniedFlat
-            if (claimFirst && !claimDenied(words) && !deniedFlat) return withFreeModels({ outcome: "claimed", ...(secs ? { until: safeTime(Date.now() + secs * 1000) } : {}), message: scrub(words, token) || "签到成功" })
+            if (claimFirst && !claimDenied(words) && !deniedFlat) return await claimAnswer(scrub(words, token), secs)
             if (pair) return alreadyAnswer(secs)
             // Same gate as the wording above: a code that can carry the day's
             // statement, no explicit refusal in the chain, no success word
@@ -1672,7 +1790,7 @@ export async function CodarPlugin(input) {
             // code-less body is not trusted here: the word alone is a gateway
             // shell's text (the pinned {message:"签到成功"} at 400 is failed).
             if (bc === 200 && !claimDenied(words) && !successDenied(words) && !deniedSomewhere && !failedAnywhere) {
-              return withFreeModels({ outcome: "claimed", ...(secs ? { until: safeTime(Date.now() + secs * 1000) } : {}), message: scrub(words, token) || "签到成功" })
+              return await claimAnswer(scrub(words, token), secs)
             }
             if (secs) return { outcome: "failed", message: waitIn(failureLine() || "签到失败", secs) }
           }
@@ -1730,11 +1848,12 @@ export async function CodarPlugin(input) {
         // client at all. The restriction's own word outranks it, as in the
         // balance reads.
         if (restrictedWithin(r)) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
-        // the same word in the vendor's sentence, which is where a rewritten
-        // body keeps it: `{code:401, message:"account_restricted"}` is a
-        // refused account, and reading the 401 first sent the user to a
-        // re-login that cannot fix it (2026-11-26 review)
-        if (restricted({ message: saidBy(r) })) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
+        // The sentence is where a rewritten body keeps the word
+        // (`{code:401, message:"account_restricted"}` is a refused account, and
+        // reading the 401 first sent the user to a re-login that cannot fix it,
+        // 2026-11-26 review). It is read by restrictedWithin above, which walks
+        // every sentence field rather than the joined message alone, so the
+        // second reader here went (2026-12-22 review).
         if (gateWithin(r)) return { outcome: "failed", message: CLIENT_GATED }
         // An expiry anywhere in the chain outranks everything below: a 401
         // beside a cached "already signed today" (wording or word code) is a
@@ -1918,7 +2037,7 @@ export async function CodarPlugin(input) {
         if (wrappedRefused) {
           if (wrappedCode === 401 || wrappedCode === 403) return { outcome: "failed", message: "登录已过期，请重新登录" }
           if (restrictedWord(errorCodeOf(wrapped))) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
-          if (clientGated(errorCodeOf(wrapped), saidBy(wrapped))) return { outcome: "failed", message: CLIENT_GATED }
+          if (gateWithin(wrapped)) return { outcome: "failed", message: CLIENT_GATED }
           return { outcome: "failed", message: saneCard(waitSaid) || (Number.isFinite(wrappedCode) ? `签到失败（code ${wrappedCode}）` : "签到失败") }
         }
         // One place does not follow the client: when the answer itself says
@@ -1968,49 +2087,13 @@ export async function CodarPlugin(input) {
         const positive = ((code === 200 || r?.success === true) && !claimDenied(words) && !successDenied(words) && !deniedSomewhere) && !failedAnywhere
         if (!(positive || successSaid))
           return { outcome: "failed", message: saneCard(waitSaid) || "签到失败（应答没有说明结果）" }
-        // Read balance for credit (the difference at two points, counting only
-        // non-decreases). Report whatever was read, omit if unreadable; do
-        // not fabricate 0.
-        // credit is the balance growth across the claim, and it exists only
-        // when both reads were readable: reporting 0 for an unreadable side
-        // says the claim gained nothing, which is not what we know. When it
-        // cannot be computed, credit stays absent and the card reports the
-        // claim with no number, which is the truth.
-        let credit = null
-        try {
-          const after = await pointsOf(token, username, sopts())
-          const grew = (was, now) => (was == null || now == null ? null : Math.max(0, now - was))
-          const general = grew(before?.general, after?.general)
-          const agent = grew(before?.agent, after?.agent)
-          // Both halves are finite non-negative JSON numbers; their sum can
-          // still leave the double range (1e308 + 1e308 is Infinity), and a
-          // credit the host cannot carry is JSON.stringify(Infinity) → null on
-          // the wire. An unstatable sum is an unread credit, not 0.
-          const sum = general != null && agent != null ? general + agent : null
-          if (Number.isFinite(sum) && sum >= 0) credit = sum
-        } catch {
-          // If the difference is unreadable, don't report credit
-        }
         // The claim answer carries until too, when the vendor stated the next
         // window beside the success: the README promises "the answer reports
         // the claim ... and carries until", and without it magpie fell back to
         // its own 30-minute cadence until the next answer said otherwise.
-        // An omitted credit is not left silent beside the host's own "+0": the
-        // message says the number could not be read, so the claim still reads
-        // as a claim (magpie 0.1.4824 prints "%s check-in: %s +%g").
-        const readIt = credit != null
-        const ownWords = signMessage(r, token)
-        const claimWord = ownWords || "签到成功"
-        return withFreeModels({
-          outcome: "claimed",
-          ...(readIt ? { credit } : {}),
-          ...(earlySecs ? { until: safeTime(Date.now() + earlySecs * 1000) } : {}),
-          // The host keeps 300 code points of a check-in message
-          // (host.js's checkinOf slices r.message); this road is
-          // the one the wait/suffix reservation did not cover, so
-          // the same 300 bound is applied here (2026-12-21 review).
-          message: readIt ? cut(claimWord, 300) : cut(`${claimWord}（点数变动未读到）`, 300),
-        })
+        // The credit and the unread note are claimAnswer's, so the road answers
+        // a claim the way every other road does (2026-12-22 review).
+        return await claimAnswer(signMessage(r, token), earlySecs)
       },
 
       // Usage: point balance + today's check-in state + free model activities
@@ -2435,7 +2518,7 @@ export async function CodarPlugin(input) {
         // holds its key in module state while a read is pending, and a
         // module-level copy of a token is the one thing this file
         // avoids (2026-12-21 review).
-        const who = `${usernameOf(token) ?? ""}\u0000${createHash("sha256").update(String(token)).digest("hex")}`
+        const who = `${usernameOf(token) ?? ""}\u0000${tokenKey(token)}`
         try {
           // The app's main process reads the catalog too (its auth-request
           // allowlist includes /v1/codar/models), but in 0.3.17 that read
@@ -2473,6 +2556,13 @@ export async function CodarPlugin(input) {
             catalogCache.set(who, held)
           }
           let list = !force && held && Date.now() - held.at < CATALOG_TTL_MS ? held.list : null
+          // When this read began, and which reset it belongs to: a slower read
+          // that started first must not answer as the newer one (the host
+          // renders from more than one place, and the callers that carry their
+          // own signal never join, so two reads for one account do overlap)
+          // (2026-12-22 review).
+          const startedAt = Date.now()
+          const gen = catalogGen
           if (!list) {
             // A caller with its own signal does not join another's read: its
             // cancel is its own, and an abort of the shared read would end
@@ -2502,17 +2592,31 @@ export async function CodarPlugin(input) {
             // no name to key on, so its catalog was never read back and every
             // render asked the vendor again — while the entry still took an
             // LRU slot (2026-12-19 review).
-            if (list && named) {
-              if (catalogCache.size >= MAX_HELD_CATALOGS && !catalogCache.has(who)) {
-                const oldest = catalogCache.keys().next().value
-                if (oldest !== undefined) catalogCache.delete(oldest)
+            // A vendor answer that is no list is a refusal or a shape this
+            // build cannot read; either way the held list is not an answer the
+            // vendor still stands behind. The transport-level 401/403 is caught
+            // below, but a refusal spelled inside a 200 body carries no status
+            // for signedOut to see, and the dead credential kept answering a
+            // model list for the rest of the TTL (2026-12-22 review).
+            if (!list && named) catalogCache.delete(who)
+            if (list && named && gen === catalogGen) {
+              const before = catalogCache.get(who)
+              // most recent read wins, not last to finish: a read that started
+              // first and landed second carries the older answer, and holding
+              // it would serve a superseded list for the rest of the TTL
+              // (2026-12-22 review).
+              if (!before || before.at <= startedAt) {
+                if (catalogCache.size >= MAX_HELD_CATALOGS && !catalogCache.has(who)) {
+                  const oldest = catalogCache.keys().next().value
+                  if (oldest !== undefined) catalogCache.delete(oldest)
+                }
+                // delete before set: Map.set on a key that is already there
+                // keeps its original position, so a catalog just refreshed for
+                // the account on screen would still be the first one evicted,
+                // against what the eviction claims to do (2026-12-05 review)
+                catalogCache.delete(who)
+                catalogCache.set(who, { at: startedAt, list })
               }
-              // delete before set: Map.set on a key that is already there
-              // keeps its original position, so a catalog just refreshed for
-              // the account on screen would still be the first one evicted,
-              // against what the eviction claims to do (2026-12-05 review)
-              catalogCache.delete(who)
-              catalogCache.set(who, { at: Date.now(), list })
             }
           }
           if (!list) throw new Error("the vendor's catalog was not a list")
@@ -2550,7 +2654,13 @@ export async function CodarPlugin(input) {
             if (MAGIC_KEYS.has(id)) continue
             if (at.has(id)) {
               const baseEntry = base.get(id)
-              const edits = baseEntry === undefined ? entry : diffAgainst(entry, baseEntry)
+              // A row still naming the gateway the plugin wrote is not the
+              // person's edit of an address: they moved the provider, and this
+              // is where that address is kept. Read as an edit it pinned the
+              // vendor's gateway onto every live record, past the proxy they
+              // set (2026-12-22 review).
+              const asked = dropOwnAddress(entry)
+              const edits = baseEntry === undefined ? asked : diffAgainst(asked, baseEntry)
               pairs[at.get(id)] = [id, edits === undefined ? vendor[id] : mergeModel(vendor[id], edits)]
             } else if (!known.has(id)) pairs.push([id, entry])
           }
@@ -2575,7 +2685,15 @@ export async function CodarPlugin(input) {
           // caching one answer per name would have missed that case
           // (2026-11-29 review, kept through the memo 2026-12-21).
           if (echoesIn(Object.values(merged).map((m) => String(m?.name ?? "")), token)) {
-            for (const m of Object.values(merged)) if (m && typeof m === "object") m.name = m.id
+            // A new object per renamed row, not `m.name = m.id`: the entries
+            // the user added are the host's own objects, and this file's
+            // comment says they can arrive frozen over an RPC. Writing one
+            // threw, the catch handed the host back the table it came with,
+            // and the credential the rename exists to remove went out under
+            // the model names (2026-12-22 review).
+            for (const [k, m] of Object.entries(merged)) {
+              if (m && typeof m === "object") merged[k] = { ...m, name: String(m.id ?? k) }
+            }
           }
           return merged
         } catch (e) {
@@ -2728,7 +2846,9 @@ export async function CodarPlugin(input) {
         // reads m.id when building the row, and an undefined id is a model
         // with no name; fill in the key rather than dropping the entry,
         // because the user wrote the model they wanted.
-        const entry = models[id] ? mergeModel(models[id], m) : m
+        // the same rule as the models hook: an address the plugin wrote is not
+        // the person's edit, so a re-pointed provider moves it (2026-12-22)
+        const entry = models[id] ? mergeModel(models[id], dropOwnAddress(m)) : m
         merged[id] = typeof entry?.id === "string" && entry.id.trim() ? entry : { ...entry, id }
       }
       try {

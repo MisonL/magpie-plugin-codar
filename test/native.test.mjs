@@ -9,7 +9,7 @@ import { execFile, execFileSync, spawn, spawnSync } from "node:child_process"
 import { test } from "node:test"
 import { createServer } from "node:net"
 import { createServer as createServer2 } from "node:http"
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -3673,5 +3673,125 @@ test("a started proxy does not keep the process alive", { skip: process.platform
     assert.match(run.stdout, /done/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a shared temp directory is recognized whatever spelling it arrives in", async () => {
+  // The rule says the proxy does not start where every user on the machine can
+  // read its token. It compared the raw text of `%TEMP%` against the shared
+  // roots, so `C:\\Windows\\.\\Temp`, `C:\\Windows\\System32\\..\\Temp` and a
+  // changed case all read as somebody's own directory, and the live token went
+  // there anyway (2026-12-22 review).
+  const { sharedTemp } = await import("../lib/native.mjs")
+  const env = { SystemRoot: "C:\\Windows", ProgramData: "C:\\ProgramData", PUBLIC: "C:\\Users\\Public" }
+  for (const said of [
+    "C:\\Windows\\Temp",
+    "C:\\WINDOWS\\TEMP",
+    "C:\\Windows\\.\\Temp",
+    "C:\\Windows\\System32\\..\\Temp",
+    "c:\\windows\\temp\\codar",
+    "C:\\ProgramData",
+    "C:\\ProgramData\\x\\..\\y",
+    "C:\\Users\\Public",
+    "C:\\Users\\Public\\..\\..\\ProgramData\\z",
+  ]) {
+    assert.equal(sharedTemp(env, said, "win32"), true, `${said} is the shared temp`)
+  }
+  for (const said of [
+    "C:\\Users\\me\\AppData\\Local\\codar-plugin",
+    "C:\\Windows\\Temp\\..\\..\\Users\\me",
+    "C:\\Windows\\TemporaryIntelligence",
+    "C:\\ProgramDatax",
+    "/tmp",
+  ]) {
+    assert.equal(sharedTemp(env, said, "win32"), false, `${said} is not a shared root`)
+  }
+  // the fold is the Windows question; a POSIX temp is never answered by it
+  assert.equal(sharedTemp(env, "/tmp", "darwin"), false, "a POSIX temp is not a Windows root")
+  assert.equal(sharedTemp(env, "C:\\Windows\\Temp", "linux"), false, "and a Windows spelling on Linux is not either")
+})
+
+test("one answer bound for both transports", async () => {
+  // The proxy path took the smaller of the stream ceiling and the caller's;
+  // the fetch fallback took the caller's alone, so a caller naming 100 MiB read
+  // 100 MiB on one path and was cut at 64 MiB on the other (2026-12-22 review).
+  const { answerCap } = await import("../lib/native.mjs")
+  const MiB = 1024 * 1024
+  assert.equal(answerCap({ stream: true, maxBytes: 100 * MiB }), 64 * MiB, "a stream is held to the stream ceiling")
+  assert.equal(answerCap({ stream: true, maxBytes: 8 * MiB }), 8 * MiB, "and to the caller's when it is smaller")
+  assert.equal(answerCap({ stream: true }), 64 * MiB, "a stream that names none gets the stream ceiling")
+  assert.equal(answerCap({ maxBytes: 100 * MiB }), 100 * MiB, "a buffered answer keeps the caller's ceiling")
+  assert.equal(answerCap({}), 8 * MiB, "and the buffered default when it names none")
+  assert.equal(answerCap({ maxBytes: -5 }), 8 * MiB, "an unusable number is no number")
+})
+
+test("a redirect is judged on the name the resolver uses", async () => {
+  // The other half of the same pair, and it is not the allow-list half: a
+  // Location the proxy follows (main.go's checkRedirect cuts a trailing dot
+  // before it compares) has to be a hop here too, or the two transports answer
+  // one redirect differently — the fallback returning the 3xx where the proxy
+  // followed it. The rule and its test live in test/guarded.test.mjs; this one
+  // says the address allow-list keeps the desktop's spelling (2026-12-22 review).
+  const { hopOf } = await import("../lib/guarded.mjs")
+  const vendor = "https://api.claw.speedai.com"
+  assert.equal(hopOf(vendor, `${vendor}/v1/x`, "https://api.claw.speedai.com./v1/y"), "https://api.claw.speedai.com./v1/y")
+  assert.equal(officialURL(new URL("https://api.claw.speedai.com/v1/x")), true)
+  assert.equal(officialURL(new URL("https://api.claw.speedai.com./v1/x")), false, "as the desktop spells it")
+})
+
+test("a 32-bit Windows build is named the way npm names it", async () => {
+  // The file name is Go's spelling (`386`), the package's cpu field is npm's
+  // (`ia32`), and the build script had its own copy of the rule that knew only
+  // the amd64 fold — so the runtime resolved one package name for the same
+  // build and the staging script wrote another (2026-12-22 review).
+  const { packageCpu, packageName, binaryFile } = await import("../native/binary-name.mjs")
+  assert.equal(packageCpu("ia32"), "ia32", "npm's name for 32-bit x86")
+  assert.equal(packageCpu("386"), "ia32", "reached from either spelling")
+  assert.equal(binaryFile("win32", "ia32"), "codar-proxy-win32-386.exe", "while the file keeps Go's")
+  assert.equal(packageName("win32", "ia32"), "magpie-plugin-codar-win32-ia32")
+  assert.equal(packageName("win32", "386"), packageName("win32", "ia32"), "one package under both spellings")
+  // and the staging script asks the same function rather than keeping its own.
+  // The packed package ships no scripts/, so the claim is only asked where the
+  // file is (2026-12-22 review).
+  const staged = join(here, "..", "scripts", "native-packages.mjs")
+  if (existsSync(staged)) {
+    assert.match(readFileSync(staged, "utf8"), /import \{ binaryFile, packageCpu, packageName \} from "\.\.\/native\/binary-name\.mjs"/, "the naming lives in one file")
+  }
+})
+
+test("a build the manifest does not name is refused by both gates", { timeout: 90_000 }, async (t) => {
+  // Deleting one entry from builds.json beside a modified binary made
+  // `--check --strict` exit 0 and `release-digest.mjs` print the tampered
+  // digest: the manifest's own source hash still matched, so the two checks of
+  // one tree disagreed, and the release door reads the first of them
+  // (2026-12-22 review).
+  const bin = join(here, "..", "native", "bin")
+  if (!existsSync(join(bin, "builds.json"))) {
+    // Both gates need a built tree: the manifest is what an entry is deleted
+    // from. A fresh clone and the packed package have none, and the release
+    // machine is a checkout with one.
+    t.skip("no native/bin builds in this tree; the two gates have nothing to read")
+    return
+  }
+  const out = mkdtempSync(join(tmpdir(), "codar-unlisted-"))
+  try {
+    cpSync(bin, out, { recursive: true })
+    const manifest = JSON.parse(readFileSync(join(out, "builds.json"), "utf8"))
+    const dropped = builtName(buildTargets[0])
+    delete manifest.builds[dropped]
+    writeFileSync(join(out, "builds.json"), JSON.stringify(manifest, null, 2))
+    appendFileSync(join(out, dropped), "tampered")
+    const strict = spawnSync(process.execPath, [join(here, "..", "scripts", "build-native.mjs"), "--check", "--strict"], {
+      encoding: "utf8",
+      timeout: 60_000,
+      env: { ...process.env, CODAR_NATIVE_OUT: out },
+    })
+    assert.notEqual(strict.status, 0, `--check --strict passed a build the manifest does not name: ${strict.stdout}${strict.stderr}`)
+    assert.match(strict.stdout + strict.stderr, new RegExp(`${dropped}.*is not in builds.json`), "and it names the target")
+    const digest = spawnSync(process.execPath, [join(here, "..", "scripts", "release-digest.mjs"), out], { encoding: "utf8", timeout: 60_000 })
+    assert.notEqual(digest.status, 0, `the release digest passed the same directory: ${digest.stdout}${digest.stderr}`)
+    assert.match(digest.stdout + digest.stderr, /is not in its builds\.json/, "and says so the same way")
+  } finally {
+    rmSync(out, { recursive: true, force: true })
   }
 })

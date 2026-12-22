@@ -399,7 +399,13 @@ jobs:
             // require — a new gate added to this file without an entry here,
             // or one whose `if:` stops matching, used to be invisible
             // (2026-12-13 review).
-            const maySkip = new Set(["release-digest"])
+            // On a tag there is no such thing as a skipped release-digest: that
+            // is exactly the run whose digests a release is compared against,
+            // and the tag is what its `if:` asks for. A changed condition that
+            // stopped matching a real tag used to read as green here, taking the
+            // digest artifact with it and nothing saying so (2026-12-22 review).
+            const tag = (process.env.GITHUB_REF || "").startsWith("refs/tags/v")
+            const maySkip = tag ? new Set() : new Set(["release-digest"])
             const bad = Object.entries(jobs).filter(([n, j]) => j.result !== "success" && !(j.result === "skipped" && maySkip.has(n)))
             for (const [name, j] of Object.entries(jobs)) console.log(`${name}: ${j.result}`)
             if (bad.length) {

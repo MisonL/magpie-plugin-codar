@@ -8,6 +8,10 @@
 // Go calls them.
 
 const platformName = (platform) => platform
+// Both spellings an architecture arrives in are accepted, because the two sides
+// name it differently: the build targets carry Go's (`amd64`), a running Node
+// carries its own (`x64`), and the fold below is the one that goes to Go's
+// spelling for the file name.
 const archName = (arch) => (arch === "x64" ? "amd64" : arch === "ia32" ? "386" : arch)
 
 // binaryFile is the file name of the build for one platform and architecture.
@@ -25,7 +29,16 @@ export function binaryFile(platform, arch) {
 // `cpu:["x64"]` installs, and bun does not check the field at all — so the Go
 // spelling would install for one package manager and fail for the other.
 // `os` is Node's platform name (darwin/linux/win32), which is what both read.
-export const packageCpu = (arch) => archName(arch) === "amd64" ? "x64" : archName(arch)
+// npm and bun match `cpu` against Node's own arch names — x64, arm64, ia32 —
+// and npm refuses a name it does not know (measured 2026-11-15 on npm 12.2.1).
+// Both spellings the arch arrives in fold back to that one name, so the
+// package a build is staged in and the package the runtime resolves
+// (lib/native.mjs, from process.arch) are always the same one. A third
+// spelling on either side would name a package nothing can install.
+export const packageCpu = (arch) => {
+  const go = archName(arch)
+  return go === "amd64" ? "x64" : go === "386" ? "ia32" : go
+}
 export const packageOs = (platform) => platformName(platform)
 
 // packageName is that package's name, from the same platform and architecture

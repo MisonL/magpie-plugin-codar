@@ -29,17 +29,13 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathS
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { binaryFile } from "../native/binary-name.mjs"
+// The names a platform package gets come from one file, which the runtime
+// lookup uses to find these same packages: npm refuses a cpu it does not
+// recognize (`cpu:["amd64"]` is EBADPLATFORM, npm 12.2.1, measured 2026-11-15)
+// while bun ignores the field, and a second copy of the rule here is how the
+// staged name and the resolved name came to differ (2026-12-22 review).
+import { binaryFile, packageCpu, packageName } from "../native/binary-name.mjs"
 import { artifactProblems, binaryName, buildDir, buildInfoOf, buildTargets, checkTargets, executableMagic, manifestProblems, newestSourceMtime } from "./build-native.mjs"
-
-// npm spells a platform with the Node platform name and an architecture of
-// x64/arm64 — never Go's amd64. npm refuses a cpu it does not recognize
-// (`cpu:["amd64"]` is EBADPLATFORM, npm 12.2.1, measured 2026-11-15) while bun
-// ignores the field, so the Go spelling installs for one package manager and
-// fails for the other. See native/binary-name.mjs, which the runtime lookup
-// uses to find these packages by the same names.
-const packageCpu = (arch) => (arch === "amd64" ? "x64" : arch)
-const packageName = (os, arch) => `magpie-plugin-codar-${os}-${packageCpu(arch)}`
 
 // verifyArtifacts is the release door's own reading of each build: the Go
 // record says which program it is, for which platform, by which toolchain and

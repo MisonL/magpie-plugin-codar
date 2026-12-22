@@ -77,7 +77,12 @@ for (const name of expected) {
   // the manifest's own digest, so a mixed directory (a fresh build beside last
   // week's manifest) is caught here and not only by build-native --check
   const want = recorded?.builds?.[name]?.sha256
-  if (want && got !== want) problems.push(`${name} is not the build ${BUILD_MANIFEST} recorded (${got.slice(0, 12)}… vs ${want.slice(0, 12)}…)`)
+  // The same rule build-native --check keeps: an entry the manifest does not
+  // hold is nothing saying these bytes came from this tree, and printing their
+  // digest as a release fact is how a deleted entry beside a modified binary
+  // passed (2026-12-22 review).
+  if (!want) problems.push(`${name} is not in its ${BUILD_MANIFEST}`)
+  else if (got !== want) problems.push(`${name} is not the build ${BUILD_MANIFEST} recorded (${got.slice(0, 12)}… vs ${want.slice(0, 12)}…)`)
 }
 for (const name of present) if (!expected.includes(name)) problems.push(`${name} is not one of the five`)
 if (problems.length) {
