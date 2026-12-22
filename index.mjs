@@ -97,6 +97,7 @@ import {
   noMagicKeys,
   numOf,
   pointsOf,
+  policyRefusal,
   refusalWithin,
   refusedCode,
   refreshToken,
@@ -156,6 +157,12 @@ const signInFailure = (e) => {
     // Codar's own app, and the person signs in again with the password.
     return "该账号当前需要短信安全验证：请在科搭 App 中完成验证后，重新用「科搭账号密码登录」登录"
   }
+  // A policy refusal is the card's sentence, not the envelope's success
+  // word: a 403 that kept 「登录成功」 outside and the restriction or gate
+  // sentence one level down told the person they had signed in
+  // (2026-12-22 re-review).
+  if (restrictedError(e)) return ACCOUNT_RESTRICTED
+  if (gatedError(e)) return CLIENT_GATED
   const said = saidBy(body).trim()
   if (said) return said
   return whyOf(e) || "登录失败"
@@ -746,11 +753,20 @@ export async function CodarPlugin(input) {
                   // plugin's fallback while the vendor had named the reason
                   // (2026-12-22 re-review; sentencesWithin is the family's own
                   // walk of every field a sentence can sit in).
+                  // The walk reads the whole answer, so the outer success
+                  // word sits before a sibling refusal: a body that says
+                  // 「验证码发送成功」 outside and carries only a number
+                  // inside ({"code":200,"message":"验证码发送成功","data":{"code":500}})
+                  // was shown as the page's error sentence, telling the person
+                  // a code went out when the refusal was the whole answer
+                  // (2026-12-22 re-review). A sentence that claims the send
+                  // is not a reason for a refused send.
+                  const told = [saidBy(unwrapped(body) ?? body), ...sentencesWithin(body)].filter((x) => x && !SUCCESS_WORD.test(x) && !/已发送/.test(x))
                   const why = restrictedWithin(body)
                     ? ACCOUNT_RESTRICTED
                     : gateWithin(body)
                       ? CLIENT_GATED
-                      : saidBy(unwrapped(body) ?? body) || sentencesWithin(body)[0] || "发送失败，请稍后重试"
+                      : told[0] || "发送失败，请稍后重试"
                   const e = new Error(scrubLine(String(why), phone))
                   // the page's own 429 is what it shows for a refused send; a
                   // refusal here left the vendor's cooldown untouched, so the
@@ -1701,7 +1717,8 @@ export async function CodarPlugin(input) {
           // vendor, only the latter means signing in again. Recognize the
           // vendor's account_restricted first, then the re-login case; the
           // word in the body counts even beside the client gate's sentence, as
-          // the balance reads have it (one question, asked by restrictedError).
+          // the balance reads have it (one question, asked by restrictedError;
+          // 2026-12-22 re-review).
           if (restrictedError(e)) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
           if (gatedError(e)) return { outcome: "failed", message: CLIENT_GATED }
           if (signedOut(e)) return { outcome: "failed", message: "登录已过期，请重新登录" }
@@ -2184,8 +2201,8 @@ export async function CodarPlugin(input) {
         } catch (e) {
           // token is not read yet on this path (getAuth failed): the key the
           // auth callback did answer with, as the check-in's catch cuts by.
-          const why = restricted(e) ? ACCOUNT_RESTRICTED : scrub(whyOf(e), token ?? auth?.key) || "用量查询失败"
-          return { error: why, signIn: restricted(e) ? "" : signedOut(e) ? "expired" : "" }
+          const why = restrictedError(e) ? ACCOUNT_RESTRICTED : scrub(whyOf(e), token ?? auth?.key) || "用量查询失败"
+          return { error: why, signIn: restrictedError(e) ? "" : signedOut(e) ? "expired" : "" }
         }
         if (!token)
           return { error: unusableKey(auth) ? "令牌内容无法识别（含空格、换行或非 ASCII 字符），请重新登录" : "没有登录信息，请先登录", signIn: "" }
@@ -2230,7 +2247,7 @@ export async function CodarPlugin(input) {
           // a restriction on the second read is the account's answer even when
           // the first read worked; an expiry there is not (the token was just
           // accepted), so the agent figure is simply left unspecified.
-          if (agentR.status === "rejected" && restricted(agentR.reason))
+          if (agentR.status === "rejected" && restrictedError(agentR.reason))
             return { error: ACCOUNT_RESTRICTED, signIn: "" }
           if (agentR.status === "rejected" && gatedError(agentR.reason))
             return { error: CLIENT_GATED, signIn: "" }
@@ -2242,7 +2259,7 @@ export async function CodarPlugin(input) {
           // sentence; do not turn it into a code. Account restriction (403
           // account_restricted) is not expiry and re-login does not fix it;
           // say it the way the vendor does.
-          if (restricted(e)) return { error: ACCOUNT_RESTRICTED, signIn: "" }
+          if (restrictedError(e)) return { error: ACCOUNT_RESTRICTED, signIn: "" }
           if (gatedError(e)) return { error: CLIENT_GATED, signIn: "" }
           if (signedOut(e)) return { error: "登录已过期，请重新登录", signIn: "expired" }
           // The general-points read failed: if the other balance endpoint
@@ -2255,7 +2272,7 @@ export async function CodarPlugin(input) {
           // its restriction or expiry is the account's answer, not one row's.
           // Swallowed before, the card reported the first read's 500 while
           // the account was actually restricted or signed out.
-          if (agentR.status === "rejected" && restricted(agentR.reason))
+          if (agentR.status === "rejected" && restrictedError(agentR.reason))
             return { error: ACCOUNT_RESTRICTED, signIn: "" }
           if (agentR.status === "rejected" && gatedError(agentR.reason))
             return { error: CLIENT_GATED, signIn: "" }
@@ -2328,7 +2345,7 @@ export async function CodarPlugin(input) {
           }
         }
         const refusedWord = saidCodes.some((c) => expiredWord(c) || restrictedWord(c))
-        const statusRefused = Boolean(status) && (Boolean(refusalWithin(status)) || numericRefused || refusedWord)
+        const statusRefused = Boolean(status) && (Boolean(refusalWithin(status)) || numericRefused || refusedWord || Boolean(policyRefusal(status)))
         // The state may sit one or more `data` wrappers down; the deepest
         // object that still is one is the state's own body (a boolean data
         // is the state itself and is not descended into).

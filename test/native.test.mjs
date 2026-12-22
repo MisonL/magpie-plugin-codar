@@ -1876,6 +1876,39 @@ test("a digest directory built from another source says so instead of passing", 
   }
 })
 
+test("the release digest refuses the builds --check refuses", { skip: process.platform === "win32" || !existsSync(join(here, "..", "native", "bin", "builds.json")), timeout: 60_000 }, async () => {
+  // The two gates of one directory disagreed: release-digest checked names and
+  // manifest digests only, so a build that lost its executable bit, or one
+  // swapped for the other architecture with the manifest updated, printed a
+  // full digest while --check --strict refused the same directory
+  // (2026-12-22 re-review).
+  const { spawnSync } = await import("node:child_process")
+  const root = join(here, "..")
+  const bin = join(root, "native", "bin")
+  const out = mkdtempSync(join(tmpdir(), "codar-digest-inspect-"))
+  const digest = (d) => spawnSync(process.execPath, [join(root, "scripts", "release-digest.mjs"), d], { encoding: "utf8" })
+  try {
+    cpSync(bin, out, { recursive: true })
+    // a non-executable file
+    chmodSync(join(out, binaryFile("darwin", "amd64")), 0o644)
+    const noExec = digest(out)
+    assert.notEqual(noExec.status, 0, `the digest passed a non-executable build: ${noExec.stdout}${noExec.stderr}`)
+    assert.match(noExec.stdout + noExec.stderr, /codar-proxy-darwin-amd64 not executable/, "and names why")
+    // the other architecture's bytes under this name, manifest digest updated
+    chmodSync(join(out, binaryFile("darwin", "amd64")), 0o755)
+    copyFileSync(join(out, binaryFile("darwin", "arm64")), join(out, binaryFile("darwin", "amd64")))
+    const manifestPath = join(out, "builds.json")
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"))
+    manifest.builds[binaryFile("darwin", "amd64")].sha256 = sha256Of(join(out, binaryFile("darwin", "amd64")))
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2))
+    const swapped = digest(out)
+    assert.notEqual(swapped.status, 0, `the digest passed another target's bytes: ${swapped.stdout}${swapped.stderr}`)
+    assert.match(swapped.stdout + swapped.stderr, /codar-proxy-darwin-amd64 built for arm64, not amd64/, "and names the target it is")
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+  }
+})
+
 test("staging refuses an empty build directory before it writes anything", { timeout: 120_000 }, async () => {
   // The five platform packages cannot be overwritten once published, so a
   // release that stages (or publishes) stale or missing builds is not
@@ -3733,6 +3766,19 @@ test("a shared temp directory is recognized whatever spelling it arrives in", as
   ]) {
     assert.equal(sharedTemp(env, said, "win32"), false, `${said} is not a shared root`)
   }
+  // an extended-length UNC path names the UNC path itself: stripping the
+  // four-character prefix alone left `UNC\server\share`, so the extended
+  // spelling of a shared root's UNC path was never recognized — the proxy
+  // started in a directory every user of the share can read (2026-12-22
+  // re-review)
+  const unc = { SystemRoot: "\\\\server\\share\\Windows", ProgramData: "C:\\ProgramData", PUBLIC: "C:\\Users\\Public" }
+  for (const said of [
+    "\\\\server\\share\\Windows\\Temp",
+    "\\\\?\\UNC\\server\\share\\Windows\\Temp",
+    "\\\\.\\UNC\\server\\share\\Windows\\Temp",
+  ]) {
+    assert.equal(sharedTemp(unc, said, "win32"), true, `${said} is the shared temp`)
+  }
   // the fold is the Windows question; a POSIX temp is never answered by it
   assert.equal(sharedTemp(env, "/tmp", "darwin"), false, "a POSIX temp is not a Windows root")
   assert.equal(sharedTemp(env, "C:\\Windows\\Temp", "linux"), false, "and a Windows spelling on Linux is not either")
@@ -3917,6 +3963,18 @@ test("a build tree whose manifest is absent or from another source is refused by
     const stray = check()
     assert.notEqual(stray.status, 0, `--check --strict passed a leftover target file: ${stray.stdout}${stray.stderr}`)
     assert.match(stray.stdout + stray.stderr, /codar-proxy-solaris-sparc.*not one of this tree's targets/, "and names the file")
+    // and a directory that is not there yet — the fresh clone's normal state —
+    // prints the five missing rows rather than an ENOENT stack (2026-12-22
+    // re-review)
+    const gone = join(out, "never-built")
+    const absent = spawnSync(process.execPath, [join(here, "..", "scripts", "build-native.mjs"), "--check", "--strict"], {
+      encoding: "utf8",
+      timeout: 60_000,
+      env: { ...process.env, CODAR_NATIVE_OUT: gone },
+    })
+    assert.equal(absent.status, 1, `--check --strict on a directory that does not exist: ${absent.stdout}${absent.stderr}`)
+    assert.match(absent.stderr, /5 target\(s\) unusable \(5 missing\)/, "and says five are missing")
+    assert.ok(!/ENOENT|at .*\.mjs:/.test(absent.stderr), `it answered with a stack: ${absent.stderr}`)
   } finally {
     rmSync(out, { recursive: true, force: true })
   }

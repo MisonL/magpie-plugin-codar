@@ -622,7 +622,10 @@ function build(argv) {
     // leftover from an older target list: nothing reads it, and a release
     // built beside it would carry a binary nothing names (2026-12-22 re-review).
     const targetNames = new Set(rows.map((r) => r.name))
-    const strays = readdirSync(out).filter((n) => n.startsWith("codar-proxy-") && !targetNames.has(n))
+    // a directory that is not there yet is the fresh clone's normal state, and
+    // it answered with an ENOENT stack instead of the five missing rows
+    // (2026-12-22 re-review)
+    const strays = existsSync(out) ? readdirSync(out).filter((n) => n.startsWith("codar-proxy-") && !targetNames.has(n)) : []
     // Printed after the comparison: a truncated build read as "present" on the
     // line above the refusal that named it (2026-12-13, the review's own
     // measurement had that shape).

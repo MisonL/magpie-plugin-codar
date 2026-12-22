@@ -887,7 +887,96 @@ test("a failed redraw is held as a failure, with the refresh button usable", asy
   // the stylesheet is in the same HTML, outside the script
   assert.match(html, /@media \(max-width: 360px\)/, "a phone-sized viewport has its own QR sizing")
   assert.match(html, /\.qr img \{ width: 100%; height: auto; aspect-ratio: 1 \}/, "the code shrinks to fit instead of clipping")
-  assert.match(script, /e\.fatal \|\| e\.status === 400/, "a refusal of what the page sent ends it rather than being retried")
+  assert.match(script, /e\.fatal \|\| e\.invalid/, "a refusal of the request itself ends the page; other failures are retried")
+  assert.ok(!/e\.status === 400/.test(script), "and a listener 400 on its own is not an end: the wrong code and vendor failures answer 400 too")
+})
+
+test("a poll the listener refused as the request's own ends the page; a plain 400 is retried", { skip, timeout: 60_000 }, async () => {
+  // The two 400s the listener answers are not the same: a name it will not
+  // ask the vendor with is marked `invalid` and ends the page with its
+  // sentence, while a vendor failure is a plain 400 the poll retries. A regex
+  // over the page script pinned neither (2026-12-22 re-review).
+  const browser = await launch()
+  let page
+  try {
+    const opened = await ready(browser, {
+      qrcode: async () => ({ scene: "scene-1", qrUrl: `data:image/gif;base64,${GIF}` }),
+      status: async () => ({ state: "waiting" }),
+      sendCode: async () => {},
+      verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
+    })
+    page = opened.page
+    const ui = opened.ui
+    await ui.until(`typeof window.box === "object"`, "the widget")
+    await ui.until(`${JSON.stringify("请使用微信扫码")} === ${status}`, "the first code on screen", 8000)
+    await ui.eval(`(() => {
+      window.__calls = []
+      const real = window.fetch
+      window.fetch = async (url, init) => {
+        if (String(url).endsWith("/status")) {
+          window.__calls.push(String(url))
+          const body = window.__mode === "invalid" ? { error: "缺少 scene", invalid: true } : { error: "状态查询失败" }
+          return new Response(JSON.stringify(body), { status: 400, headers: { "Content-Type": "application/json" } })
+        }
+        return real(url, init)
+      }
+    })()`)
+    await ui.until(`window.__calls.length >= 2`, "the page retried the plain 400", 8000)
+    assert.equal(await ui.eval(ended), false, "a 400 the listener did not mark as the request's own is a retry, not an end")
+    await ui.eval(`window.__mode = "invalid"`)
+    await ui.until(ended, "the sign-in ended on the marked refusal", 8000)
+    assert.match(await ui.eval(status), /缺少 scene/, "and shows the listener's sentence")
+    assert.deepEqual(ui.errors, [], "the page's script threw")
+  } finally {
+    page?.close()
+    browser.close()
+  }
+})
+
+test("a code the vendor refused leaves the form to try again", { skip, timeout: 60_000 }, async () => {
+  // The listener answers 400 for a wrong SMS code (index.mjs wraps the
+  // vendor's refusal in a plain Error), and the first cut of the page's 400
+  // rule took that for its own fatal refusal: the first typo ended the screen,
+  // hid the form and left the host's wait pending (2026-12-22 re-review).
+  const browser = await launch()
+  let page
+  try {
+    let tries = 0
+    const opened = await ready(browser, {
+      qrcode: async () => ({ scene: "scene-1", qrUrl: `data:image/gif;base64,${GIF}` }),
+      status: async () => ({ state: "waiting" }),
+      sendCode: async () => {},
+      verifyCode: async () => {
+        tries += 1
+        if (tries === 1) throw new Error("验证码错误")
+        return { token: TOKEN, username: "user_1" }
+      },
+    })
+    page = opened.page
+    const ui = opened.ui
+    await ui.until(`typeof window.box === "object"`, "the widget")
+    await ui.click("#tab-sms")
+    await ui.until(`window.__inits >= 1`, "the SMS side's own script", 10000)
+    await ui.type("#phone", "13800138000")
+    await ui.click("#send")
+    await ui.eval("window.box.ok()")
+    await ui.until(`${JSON.stringify("验证码已发送，请查看短信")} === ${status}`, "the sent line")
+    await ui.type("#code", "000000")
+    await ui.click("#go")
+    await ui.until(`(${status}).includes("验证码错误")`, "the vendor's refusal on the line", 8000)
+    assert.equal(await ui.eval(ended), false, "the sign-in is still open")
+    assert.equal(await ui.eval(panel), "sms", "and the form is still the panel")
+    assert.equal(await ui.eval(`document.getElementById("go").disabled`), false, "the button is usable again")
+    // the second try goes through
+    await ui.eval(`document.getElementById("code").value = ""`)
+    await ui.type("#code", "123456")
+    await ui.click("#go")
+    await ui.until(ended, "the finished screen", 8000)
+    assert.deepEqual(ui.errors, [], "the page's script threw")
+  } finally {
+    page?.close()
+    browser.close()
+  }
 })
 
 test("a refresh pressed over an open poll waits its turn", { skip, timeout: 60_000 }, async () => {
@@ -1001,6 +1090,7 @@ test("a scene too long to be a scene is refused at the route", async () => {
     assert.equal(r.status, 400, `the name's own bound refuses it: ${r.status}`)
     const said = await r.json().catch(() => ({}))
     assert.match(String(said.error ?? ""), /scene|缺少/, `and says what was wrong: ${JSON.stringify(said)}`)
+    assert.equal(said.invalid, true, "the answer is marked as the request's own refusal so the page ends instead of repolling it")
     assert.deepEqual(asked, [], "and it never reached the vendor")
     // past the body cap the listener refuses the body itself, as its own answer
     const tooBig = await post("s".repeat(20000))

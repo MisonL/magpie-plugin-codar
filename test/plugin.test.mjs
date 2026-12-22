@@ -1395,6 +1395,10 @@ test("a code the vendor refused in the body is not a code it sent", async () => 
     // (2026-12-22 re-review)
     [{ code: 403, message: "发送成功", detail: { message: "This login credential is restricted to Codar. Use an API key for other clients." } }, 403, GATE],
     [{ code: 403, message: "发送成功", detail: { message: "API access is restricted. Please contact support." } }, 403, LIMITED],
+    // a refusal with no sentence of its own and the vendor's send-success word
+    // outside: the whole-answer walk picked 发送成功 as the reason nothing was
+    // sent (2026-12-22 re-review)
+    [{ code: 200, message: "验证码发送成功", data: { code: 500 } }, 200, "发送失败"],
   ]) {
     const p = await CodarPlugin()
     const sms = p.auth.methods.find((x) => x.label === "科搭OAuth登录")
@@ -10708,6 +10712,84 @@ test("a restriction said only in a sentence is refused by both balance readers",
   await assert.rejects(withFetch({ "/v1/agent/balance": { body: both } }, async () => agentPointsOf(TOKEN, "user_1", {})), said, "both policies: the agent one")
 })
 
+test("a policy sentence in a success answer is refused by every reader of it", async () => {
+  // The check-in, the send and the balances read the account restriction and
+  // the client gate wherever their words sit. The sign-in, renewal, QR,
+  // free-model and catalog readers asked only for a refusal code, so a 200
+  // that said 「登录成功」 outside and the policy sentence in `detail.message`
+  // handed over its token, scene, list or claim — the same body answered two
+  // ways by two readers (2026-12-22 re-review).
+  const { login, refreshToken, wechatQrOf, wechatStatusOf, freeModelOf, claimFreeModel, catalogOf, runningActivities } = testables
+  const RESTRICTED = "API access is restricted. Please contact Codar support."
+  const GATED = "This login credential is restricted to Codar. Use an API key for other clients."
+  const wrap = (sentence, data) => ({ code: 200, message: "登录成功", detail: { message: sentence }, data })
+  for (const [label, sentence, code, shown] of [
+    ["the restriction", RESTRICTED, "account_restricted", /账号 API 访问受限/],
+    ["the gate", GATED, "client_not_supported", /client_not_supported|科搭限制登录凭据/],
+  ]) {
+    const refuses = (e) => {
+      assert.equal(e.code, code, `${label}: the reader names it`)
+      assert.match(e.message, shown, `${label}: and speaks its sentence`)
+      return true
+    }
+    const body = wrap(sentence, { token: TOKEN, username: "user_1" })
+    await withFetch({ "POST /v1/login": { body } }, () => assert.rejects(login("user_1", "pw"), refuses, `${label}: login`))
+    await withFetch({ "POST /v1/token/refresh": { body } }, () => assert.rejects(refreshToken(TOKEN, {}), refuses, `${label}: renewal`))
+    assert.equal(wechatQrOf(wrap(sentence, { scene: "s1", qr_url: "https://codar-web.speedai.com/qr/s1.png" })), null, `${label}: a QR answer is no code`)
+    const state = wechatStatusOf(wrap(sentence, { status: "SUCCESS", token: TOKEN }))
+    assert.equal(state.state, "error", `${label}: a status answer is no sign-in`)
+    assert.match(state.message, shown, `${label}: with the policy sentence`)
+    assert.equal(freeModelOf(wrap(sentence, { status: "available", activity_id: "a1" })), null, `${label}: a campaign answer is no campaign`)
+    assert.equal(catalogOf(wrap(sentence, [{ id: "m1", context_window: 10, protocol: { type: "anthropic_messages" } }]), TOKEN), null, `${label}: a catalog answer is no list`)
+    assert.deepEqual(runningActivities(wrap(sentence, [{ free_until: Math.floor(Date.now() / 1000) + 3600, remaining_quota: 5 }])), [], `${label}: no running activity`)
+    await withFetch(
+      { "/api/codar/activities/free-model": { body: wrap(sentence, { status: "available", activity_id: "a1" }) } },
+      async () => assert.equal(await claimFreeModel(TOKEN, { claimed: () => false }), null, `${label}: no claim`),
+    )
+    await withFetch(
+      {
+        "/api/codar/activities/free-model": { body: { code: 200, data: { status: "available", activity_id: "a1", free_until: 4102444800 } } },
+        "/api/codar/activities/free-model/claim": { body: wrap(sentence, {}) },
+      },
+      async () => assert.equal(await claimFreeModel(TOKEN, { claimed: () => false }), null, `${label}: a refused claim is no claim`),
+    )
+  }
+  // a word-code policy beside a success word is named by the policy's sentence,
+  // not by the envelope's success word
+  const { refusalOf } = testables
+  assert.match(refusalOf({ code: 200, message: "登录成功", error: { code: "client_not_supported" } }, 200).message, /client_not_supported|科搭限制登录凭据/, "the gate word's message")
+  assert.match(refusalOf({ code: 200, message: "查询成功", detail: { code: "account_restricted" } }, 200).message, /账号 API 访问受限/, "the restriction word's message")
+})
+
+test("usage reads the account restriction behind an envelope success word", async () => {
+  // usage still asked restricted(e) / restricted(agentR.reason), which reads
+  // the error's own message and code: an HTTP 403 whose envelope said 「签到成功」
+  // and whose detail named the restriction read as an expired sign-in, and a
+  // restricted agent balance beside a good general wallet was swallowed
+  // (2026-12-22 re-review).
+  const p = await CodarPlugin()
+  const RESTRICTED = "API access is restricted. Please contact Codar support."
+  const routes = (over) => ({
+    "/v1/gettoken": { body: { code: 200, token: 10, agent_token: 0 } },
+    "/v1/agent/balance": { body: { data: { agent_balance: 0 } } },
+    "/v1/daily-sign/status": { body: { code: 200, data: { isSigned: false } } },
+    "/api/codar/activities/mine": { body: { code: 200, data: [] } },
+    ...over,
+  })
+  const first = await withFetch(
+    routes({ "/v1/gettoken": { status: 403, body: { code: 403, message: "签到成功", detail: { message: RESTRICTED } } } }),
+    async () => p.auth.usage(auth),
+  )
+  assert.match(first.error, /账号 API 访问受限/, `the general read's restriction is named: ${JSON.stringify(first)}`)
+  assert.equal(first.signIn, "", "and it is not marked as an expired sign-in")
+  const second = await withFetch(
+    routes({ "/v1/agent/balance": { status: 403, body: { code: 403, message: "签到成功", detail: { message: RESTRICTED } } } }),
+    async () => p.auth.usage(auth),
+  )
+  assert.match(second.error, /账号 API 访问受限/, `the agent read's restriction is named: ${JSON.stringify(second)}`)
+  assert.equal(second.signIn, "", "and it is not marked as an expired sign-in either")
+})
+
 test("a check-in refusal wrapped in data is a refusal", async () => {
   const p = await CodarPlugin()
   const read = (body) => withFetch({ "/v1/gettoken": { body: { code: 200, token: 500, agent_token: 0 } }, "/v1/daily-sign": { body } }, async () => p.auth.checkin(auth))
@@ -13385,7 +13467,12 @@ test("a table magpie froze is copied, not written into", async () => {
   assert.ok(out && typeof out === "object", "the hook answered rather than throwing")
   assert.ok(!JSON.stringify(out).includes(TOKEN.slice(0, 24)), `a piece of the credential is in the answer: ${JSON.stringify(out).slice(0, 120)}`)
   assert.equal(out.mine?.name, "mine", "the name fell back to the id")
+  // every host stamp is stripped, not only providerID: the empty options and
+  // variants maps are the host's too, and a partial strip passed this test
+  // (2026-12-22 re-review)
   assert.ok(!("providerID" in (out.mine ?? {})), "and the host's own stamp did not ride along")
+  assert.ok(!("options" in (out.mine ?? {})), "nor its empty options")
+  assert.ok(!("variants" in (out.mine ?? {})), "nor its empty variants")
 })
 
 test("a catalog the vendor refused is not held for the rest of the window", async () => {
@@ -13509,6 +13596,40 @@ test("a list that read first does not refill after a newer refusal cleared it", 
       await older.catch(() => {})
       await p.provider.models(given, { auth: { type: "api", key: TOKEN } })
       assert.equal(asked, 3, "the next render asks the vendor: the older list did not refill the cache")
+    },
+  )
+})
+
+test("a refusal that fails at the transport does not clear the list a newer read held", async () => {
+  // The catch-road delete of a dead sign-in was fenced the same way: a slower
+  // read that rejected at the transport level (a 401, not a 200 body) landed
+  // after a newer list was held and deleted it, and the next render asked the
+  // vendor again; reverting only this line left the two tests above green
+  // (2026-12-22 re-review).
+  const p = await CodarPlugin()
+  const given = { id: "codar", models: {} }
+  let asked = 0
+  let releaseRefusal
+  const slowRefusal = new Promise((resolve) => {
+    releaseRefusal = () => resolve(new Response(JSON.stringify({ code: 401, message: "Invalid token" }), { status: 401, headers: { "content-type": "application/json" } }))
+  })
+  await withFetch(
+    {
+      "/v1/codar/models": () => {
+        asked += 1
+        return asked === 1 ? slowRefusal : vendorList([vendorRecord("newer-model")])
+      },
+    },
+    async () => {
+      const older = p.provider.models(given, { auth: { type: "api", key: TOKEN }, signal: new AbortController().signal })
+      await new Promise((r) => setTimeout(r, 20))
+      const newer = await p.provider.models(given, { auth: { type: "api", key: TOKEN }, signal: new AbortController().signal })
+      assert.ok(newer["newer-model"], "the newer read holds its list")
+      releaseRefusal()
+      await older.catch(() => {})
+      const held = await p.provider.models(given, { auth: { type: "api", key: TOKEN } })
+      assert.equal(asked, 2, "the list is still held: the older transport refusal did not clear it")
+      assert.ok(held["newer-model"], "and it is the newer list")
     },
   )
 })

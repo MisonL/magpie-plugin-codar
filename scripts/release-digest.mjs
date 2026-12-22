@@ -9,7 +9,7 @@
 // Usage: node scripts/release-digest.mjs [dir]   (dir defaults to native/bin)
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
-import { binaryName, BUILD_MANIFEST, buildDir, buildTargets, sha256Of, sourceHash } from "./build-native.mjs"
+import { binaryName, BUILD_MANIFEST, buildDir, buildTargets, inspectTarget, sha256Of, sourceHash } from "./build-native.mjs"
 
 // The five names are the table's, not "whatever starts with codar-proxy-":
 // a directory holding four of them, an extra one, or a directory named like a
@@ -83,6 +83,12 @@ for (const name of expected) {
   // passed (2026-12-22 review).
   if (!want) problems.push(`${name} is not in its ${BUILD_MANIFEST}`)
   else if (got !== want) problems.push(`${name} is not the build ${BUILD_MANIFEST} recorded (${got.slice(0, 12)}… vs ${want.slice(0, 12)}…)`)
+  // and the inspection `--check --strict` makes of the same file: a build that
+  // is not executable, or whose header, architecture or embedded fingerprint
+  // is another target's, printed a digest here while `--check` refused it
+  // (2026-12-22 re-review)
+  const row = inspectTarget(dir, buildTargets.find((t) => binaryName(t) === name))
+  if (row.state !== "present") problems.push(`${name} ${row.reason ?? "is not a build of this target"}`)
 }
 for (const name of present) if (!expected.includes(name)) problems.push(`${name} is not one of the five`)
 if (problems.length) {
