@@ -80,6 +80,7 @@ import {
   failureSaidWithin,
   deepCodes,
   isDayWord,
+  refusalSaid,
   refusalSaidWithin,
   sentencesWithin,
   nestedRefusalCode,
@@ -764,9 +765,14 @@ export async function CodarPlugin(input) {
                   // Only an affirmative landing claim is skipped: 「验证码发送不成功」
                   // and 「验证码已发送次数过多，请稍后再试」 are refusals that
                   // happen to carry the success word or 已发送, and the person
-                  // needs their reason and wait advice (2026-12-22 re-review).
+                  // needs their reason — while a landing claim that also
+                  // carries retry advice (「验证码已发送，如未收到请稍后重试」)
+                  // is still a claim that a code went out, not a failure
+                  // (2026-12-22 re-review).
                   const claimsSent = (x) =>
-                    !failureSaid(x) && !/过多|次数|频繁|限流|请稍|稍后|稍候|失败|错误|无法|不能|风控|维护|超限|上限/.test(x) && /已发送|发送成功|成功发送/.test(x)
+                    !refusalSaid(x) &&
+                    !/过多|次数|频繁|限流|上限|超限|无法|不能|风控|维护|失败|错误/.test(x) &&
+                    (SUCCESS_WORD.test(x) || /已发送|发送成功|成功发送|\bsent\b/i.test(x))
                   const told = [saidBy(unwrapped(body) ?? body), ...sentencesWithin(body)].filter((x) => x && !claimsSent(x))
                   const why = restrictedWithin(body)
                     ? ACCOUNT_RESTRICTED

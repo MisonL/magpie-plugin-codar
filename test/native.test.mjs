@@ -1906,12 +1906,19 @@ test("the release digest refuses the builds --check refuses", { skip: process.pl
     assert.match(swapped.stdout + swapped.stderr, /codar-proxy-darwin-amd64 built for arm64, not amd64/, "and names the target it is")
     // a build older than the source it claims to come from: --check refuses it
     // as stale, and the digest passed it while inspectTarget ran without the
-    // source's clock (2026-12-22 re-review)
-    const agedFile = join(out, binaryFile("darwin", "arm64"))
-    utimesSync(agedFile, new Date("2020-01-01T00:00:00Z"), new Date("2020-01-01T00:00:00Z"))
-    const aged = digest(out)
-    assert.notEqual(aged.status, 0, `the digest passed a stale build: ${aged.stdout}${aged.stderr}`)
-    assert.match(aged.stdout + aged.stderr, /older than its source/, "and says it is stale")
+    // source's clock (2026-12-22 re-review). A fresh copy of the real builds,
+    // so the only fault is the age.
+    const agedDir = mkdtempSync(join(tmpdir(), "codar-digest-aged-"))
+    try {
+      cpSync(bin, agedDir, { recursive: true })
+      const agedFile = join(agedDir, binaryFile("darwin", "arm64"))
+      utimesSync(agedFile, new Date("2020-01-01T00:00:00Z"), new Date("2020-01-01T00:00:00Z"))
+      const aged = digest(agedDir)
+      assert.notEqual(aged.status, 0, `the digest passed a stale build: ${aged.stdout}${aged.stderr}`)
+      assert.match(aged.stdout + aged.stderr, /older than its source/, "and says it is stale")
+    } finally {
+      rmSync(agedDir, { recursive: true, force: true })
+    }
   } finally {
     rmSync(out, { recursive: true, force: true })
   }

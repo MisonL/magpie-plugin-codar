@@ -1423,9 +1423,13 @@ test("a code the vendor refused in the body is not a code it sent", async () => 
     // sent (2026-12-22 re-review)
     [{ code: 200, message: "验证码发送成功", data: { code: 500 } }, 200, "发送失败"],
     // and a refusal that merely carries the success word or 已发送 keeps its
-    // own reason and wait advice (2026-12-22 re-review)
+    // own reason and wait advice, while a landing claim that also carries
+    // retry advice is still a claim that a code went out (2026-12-22
+    // re-review)
     [{ code: 200, message: "验证码发送不成功，请稍后再试" }, 200, "发送不成功"],
-    [{ code: 429, message: "验证码已发送次数过多，请稍后再试" }, 429, "次数过多"],
+    [{ code: 200, message: "验证码已发送次数过多，请稍后再试", data: { code: 500 } }, 200, "次数过多"],
+    [{ code: 200, message: "验证码已发送，如未收到请稍后重试", data: { code: 500 } }, 200, "发送失败"],
+    [{ code: 200, message: "发送验证码成功", data: { code: 500 } }, 200, "发送失败"],
   ]) {
     const p = await CodarPlugin()
     const sms = p.auth.methods.find((x) => x.label === "科搭OAuth登录")
