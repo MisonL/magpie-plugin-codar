@@ -10696,6 +10696,16 @@ test("a restriction said only in a sentence is refused by both balance readers",
   }
   await assert.rejects(withFetch({ "/v1/gettoken": { body } }, async () => pointsOf(TOKEN, "user_1", {})), said, "the general balance")
   await assert.rejects(withFetch({ "/v1/agent/balance": { body } }, async () => agentPointsOf(TOKEN, "user_1", {})), said, "and the agent one")
+  // a body naming both policies is the restriction's here too, the rank the
+  // check-in and the send keep (2026-12-22 re-review)
+  const both = {
+    code: 200,
+    message: "This login credential is restricted to Codar. Use an API key for other clients.",
+    detail: { message: "API access is restricted. Please contact Codar support." },
+    data: { balance: 77 },
+  }
+  await assert.rejects(withFetch({ "/v1/gettoken": { body: both } }, async () => pointsOf(TOKEN, "user_1", {})), said, "both policies: the general balance")
+  await assert.rejects(withFetch({ "/v1/agent/balance": { body: both } }, async () => agentPointsOf(TOKEN, "user_1", {})), said, "both policies: the agent one")
 })
 
 test("a check-in refusal wrapped in data is a refusal", async () => {
