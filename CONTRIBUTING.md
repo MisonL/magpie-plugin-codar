@@ -257,7 +257,7 @@ since nothing is ever going to appear in it.
 
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.8–6.7 MB build (2.4–2.8 MB of tarball,
-plus the main package's 314 kB, measured 2026-12-22) instead of all five: 32.0 MB unpacked became
+plus the main package's 317 kB, measured 2026-12-22) instead of all five: 32.0 MB unpacked became
 about 7 MB on disk and a 13.3 MB download became about 3 MB. The `cpu` field is
 npm's spelling — `x64`, never Go's `amd64`, which npm refuses outright with
 `EBADPLATFORM` — while the binary inside keeps the Go-flavoured file name
@@ -522,7 +522,7 @@ stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
 the test suite (`test/` and `main_test.go`): those are 56% of the unpacked
-package (1.22 MB of its 2.18 MB, measured 2026-12-22) and no user imports them.
+package (1.24 MB of its 2.21 MB, measured 2026-12-22) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are
