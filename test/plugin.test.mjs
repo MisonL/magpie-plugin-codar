@@ -1511,6 +1511,8 @@ test("the send's one reader answers both roads the same way", async () => {
     [{ code: 0, message: "验证码已发送，如发送失败请稍后重试" }, 200, "SENT"],
     [{ code: 0, message: "The verification code was sent. If the send failed, try again." }, 200, "SENT"],
     [{ code: 0, message: "验证码已发送，短信发送不成功请稍后重试" }, 200, "发送不成功"],
+    [{ code: 0, message: "若手机号欠费，验证码发送失败" }, 200, "验证码发送失败"],
+    [{ message: "如手机号格式不正确，请核对后重试" }, 500, "手机号格式不正确"],
   ]) {
     const p = await CodarPlugin()
     const sms = p.auth.methods.find((x) => x.label === "科搭OAuth登录")

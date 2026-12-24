@@ -536,8 +536,8 @@ its generator, the tarball gate, the build script and the platform-package
 stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
-the test suite (`test/` and `main_test.go`): those are 56.6% of the unpacked
-package (1,281,531 B of its 2,265,688 B, measured 2026-12-24) and no user imports them.
+the test suite (`test/` and `main_test.go`): those are 56.5% of the unpacked
+package (1,281,739 B of its 2,266,722 B, measured 2026-12-24) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are

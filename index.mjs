@@ -675,8 +675,12 @@ export async function CodarPlugin(input) {
             // went out answered the page as a failure).
             // A clause that opens with a condition (「如发送失败请稍后重试」,
             // "If the send failed, try again") is advice for a case that may
-            // happen, not a report that it did: it is neither a landing claim
-            // nor a refusal (2026-12-24 review).
+            // happen, not a report that it did: beside a landing claim it is
+            // neither a claim nor a refusal. A conditional sentence standing
+            // alone is still the vendor's own sentence and its failure words
+            // are still read: 「若手机号欠费，验证码发送失败」 is a refusal and
+            // 「如手机号格式不正确，请核对后重试」 is a reason to show
+            // (2026-12-24 review).
             const conditionalSaid = (x) => /^\s*(?:如|若|假如|倘若|万一|if\b)/i.test(String(x ?? ""))
             const claimsSent = (x) => {
               const parts = String(x).split(/[，,。.；;！!？?：:\n]/)
@@ -709,13 +713,22 @@ export async function CodarPlugin(input) {
               return /已发送|发送成功|成功发送|\bsent\b/i.test(bare) || SUCCESS_WORD.test(bare)
             }
             // A refusal sentence: the family's words, unless the sentence is a
-            // landing claim whose qualifiers merely happen to carry one
-            const refusedSaid = (body) => sentencesWithin(body).some((x) => x && refusalSaid(x) && !claimsSent(x) && !conditionalSaid(x))
+            // landing claim whose qualifiers merely happen to carry one (or
+            // conditional advice beside such a claim)
+            const refusedSaid = (body) => {
+              const sentences = sentencesWithin(body)
+              const claimed = sentences.some((x) => x && claimsSent(x))
+              return sentences.some((x) => x && refusalSaid(x) && !claimsSent(x) && !(claimed && conditionalSaid(x)))
+            }
             // The reason a refused send gives the page: the policy first (the
             // restriction, then the gate), then the vendor's own non-claim
             // sentence, then the caller's fallback
             const sendReason = (body, fallback) => {
-              const told = [saidBy(unwrapped(body) ?? body), ...sentencesWithin(body)].filter((x) => x && !claimsSent(x) && !conditionalSaid(x))
+              const sentences = sentencesWithin(body)
+              const claimed = sentences.some((x) => x && claimsSent(x))
+              const told = [saidBy(unwrapped(body) ?? body), ...sentences].filter(
+                (x) => x && !claimsSent(x) && !(claimed && conditionalSaid(x)),
+              )
               if (restrictedWithin(body)) return ACCOUNT_RESTRICTED
               if (gateWithin(body)) return CLIENT_GATED
               return told[0] || fallback
