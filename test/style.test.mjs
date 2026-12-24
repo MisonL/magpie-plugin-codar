@@ -320,7 +320,7 @@ test("a tag is tested, and only the tag's digest job is conditional", READING, (
 })
 
 test("the macOS job unpacks the darwin build before its suite", READING, (t) => {
-  // The eight build-dependent tests skip without native/bin. Running the suite
+  // The nine build-dependent tests skip without native/bin. Running the suite
   // before download-artifact left them skipped on the only runner that can
   // execute the darwin build; this pins the order that makes them run
   // (2026-12-20 review).

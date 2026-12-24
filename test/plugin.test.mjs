@@ -1502,6 +1502,11 @@ test("the send's one reader answers both roads the same way", async () => {
     [{ message: "发送成功", detail: { message: "手机号格式不正确" } }, 500, "手机号格式不正确"],
     [{ message: "The verification code was sent. Do not share it." }, 500, "发送失败"],
     [{ message: "发送过于频繁，请稍后再试" }, 500, "发送过于频繁"],
+    // a tail that says the send itself failed is a second, harder answer than
+    // the advice or expiry qualifiers the head rule ignores (2026-12-24
+    // re-review: this read as sent and answered 200 before)
+    [{ code: 0, message: "验证码已发送，发送失败" }, 200, "发送失败"],
+    [{ message: "The verification code was sent. The send failed." }, 500, "failed"],
   ]) {
     const p = await CodarPlugin()
     const sms = p.auth.methods.find((x) => x.label === "科搭OAuth登录")
@@ -1900,6 +1905,7 @@ test("a QR status the vendor answers with 404 is an expired code, not a broken p
     const opened = await wechat.authorize({}, { signal: ctl.signal })
     const answered = await (await real(`${opened.url}status`, { method: "POST", headers: { "Content-Type": "application/json", Origin: new URL(opened.url).origin }, body: JSON.stringify({ scene: "s-gone" }) })).json()
     assert.equal(answered.state, "expired", `a 404 was not read as an expiry: ${JSON.stringify(answered)}`)
+    assert.equal(answered.message, "", "and the HTTP expiry answers the same message field as the reader's own")
   } finally {
     ctl.abort()
     globalThis.fetch = real
@@ -1980,9 +1986,11 @@ test("the scan status reads the vendor's words as the page's own states", () => 
   const { wechatStatusOf, wechatQrOf } = testables
   const done = wechatStatusOf({ code: 200, data: { status: "success", token: TOKEN, username: "user_1" } })
   assert.deepEqual(done, { state: "done", token: TOKEN, username: "user_1", message: "" })
-  // One shape for all five states: the page reads `message` on every answer, so
-  // a state that has nothing to say answers an empty one rather than a key the
-  // caller has to test for (2026-12-23 review)
+  // Every state answers a message string: the page reads `message` on every
+  // answer, so a state that has nothing to say answers an empty one rather
+  // than a key the caller has to test for. Waiting passes on a vendor sentence
+  // when it wrote one for an unusual state (2026-12-23 review; corrected
+  // 2026-12-24: the claim was "empty on every road that is not a refusal")
   for (const [label, body] of [
     ["scanned", { data: { status: "scanned" } }],
     ["expired", { data: { status: "expired" } }],
@@ -6694,14 +6702,37 @@ test("the anonymous generator writes no credential-shaped record either", async 
   assert.ok(!after.includes("sk-live-AbCd"), "the key-shaped display name does not reach the file")
   assert.ok(!after.includes("eyJhbGciOiJIUzI1NiI"), "the JWT-shaped id does not reach the file")
   assert.ok(after.includes("safe-model"), "and the record that names nothing is written")
+  // catalogOf with a key falls the name back to the id and keeps the model;
+  // the anonymous generator now keeps the same record, not a shorter list
+  // (2026-12-24 re-review)
+  assert.ok(after.includes('"id": "synthetic-model"'), "a credential-shaped display name keeps the model under its id")
 })
 
-test("the generator drops a record carrying another provider's credential", async () => {
+test("the key-independent shape gate is not left mid-scan by a match", () => {
+  // jwtShape is a global regex: catalogCredentialShaped used test(), so a
+  // match left lastIndex at the end and the next credential asked (a
+  // different JWT, or the same one on a later record) read as clean until a
+  // failure reset it (2026-12-24 re-review). scripts/catalog.mjs called it
+  // twice on the same string, which masked the bug; one call is what the
+  // gate promises.
+  const { catalogCredentialShaped } = testables
+  const a = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyXzEifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+  const b = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyXzIifQ.abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"
+  for (let i = 0; i < 3; i++) {
+    assert.equal(catalogCredentialShaped(a), true, `first JWT (pass ${i})`)
+    assert.equal(catalogCredentialShaped(b), true, `second JWT (pass ${i})`)
+    assert.equal(catalogCredentialShaped("Safe Model"), false, `a plain name (pass ${i})`)
+  }
+})
+
+test("the generator keeps a record whose credential-shaped name falls back to its id", async () => {
   // The generator's own cut asks echoesIn with the current token over the
   // file's reading of a string and the string as read: another provider's key
   // in a display name never reaches the committed catalog, while an ordinary
   // record beside it is kept — and an unlabelled run of letters and digits is
   // an id (catalogOf's own rule), not a secret, so the generator keeps it too.
+  // The record whose name was cut stays, under its id, as catalogOf with a key
+  // answers it (2026-12-24 re-review).
   const body = {
     code: 200,
     data: [
@@ -6715,6 +6746,7 @@ test("the generator drops a record carrying another provider's credential", asyn
   assert.ok(after && !after.includes("sk-live"), "another provider's key is not written")
   assert.ok(after.includes("q7z9x2v5"), "an unlabelled run of letters and digits is an id, not a secret")
   assert.ok(after.includes("safe-model"), "the readable record is kept")
+  assert.ok(after.includes('"id": "synthetic-model"'), "the record with a cut name is kept under its id, not dropped")
 })
 
 test("the generator's fallback fetch does not follow a redirect off the vendor", async () => {
@@ -11295,18 +11327,37 @@ test("the token split into 5-character pieces, each with a label, is not served"
   assert.equal(exit, 2, "and the generator refuses to write them")
 })
 
-test("a catalog id spelled with an invisible separator is not served", () => {
-  // The cheap pre-filter in front of the shape pass is a subset of that pass on
-  // purpose (it runs over every raw field of a large catalog), so the two start
-  // from different spellings of one credential. The answer the card gets must
-  // still be the same record set: the per-record pass decides, and a record
-  // whose id is a credential spelled around an invisible separator is dropped
-  // rather than served renamed (2026-12-23 review).
+test("a catalog id carrying a control or zero-width character is not served", () => {
+  // cleanText folds these characters, so the id changes and catalogOf drops
+  // the record (an id the vendor did not write is not one a request can ask
+  // for). The shape pass is a different question and has its own test below
+  // (2026-12-24 re-review: this test's comment had claimed the shape pass
+  // decided it, but it passed with that path removed).
   const { catalogOf } = testables
   const rec = (id) => ({ id, name: "GLM 5", object: "model", owned_by: "codar" })
   const mixed = catalogOf({ object: "list", data: [rec("glm-5-flash"), rec("Ab3d\u000bEf6GhIj2Kl4Mn6Op8Qr0StUv"), rec("glm-5\u200cflash")] })
-  assert.deepEqual(mixed.map((x) => x.id), ["glm-5-flash"], "the invisible-separated spellings are not served, the plain one is")
+  assert.deepEqual(mixed.map((x) => x.id), ["glm-5-flash"], "the control/zero-width spellings are not served, the plain one is")
   assert.equal(catalogOf({ object: "list", data: [rec("glm-5\u200cflash")] }), null, "a catalog that is only such a record is refused, not served renamed")
+})
+
+test("a credential folded with a space-like separator is dropped by the shape pass", async () => {
+  // U+00A0 inside an id survives cleanText (a single whitespace is not
+  // collapsed), so the per-record shape gate is what refuses it: modelCredential
+  // folds INVISIBLE_BETWEEN before matching sk-/Bearer, and the anonymous
+  // generator asks the same key-independent question (2026-12-24 re-review).
+  const folded = "sk-live-AbCd\u00a0EfGhIjKlMnOpQrStUv"
+  const rec = (id) => ({ id, name: "GLM 5", object: "model", owned_by: "codar", context_window: 1000 })
+  const { catalogOf } = testables
+  const key = mkKey()
+  assert.deepEqual(
+    catalogOf({ object: "list", data: [rec(folded), rec("safe-model")] }, key).map((x) => x.id),
+    ["safe-model"],
+    "the live reader drops the folded key-carrying id",
+  )
+  const { exit, after } = await genRun({ body: { code: 200, data: [rec(folded), rec("safe-model")] }, noConfig: true })
+  assert.equal(exit, 0, "the generator writes the remaining record")
+  assert.ok(!after.includes("sk-live"), "the folded key is not written")
+  assert.ok(after.includes("safe-model"), "the clean record is kept")
 })
 
 test("a hex, fullwidth or labelled-base64 token does not reach the catalog file", async () => {

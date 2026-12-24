@@ -1219,10 +1219,9 @@ const heard = new Promise((resolve) => {
   })
   setTimeout(() => resolve(""), 300)
 })
-// FAKE_PROXY_READY_MS widens the window between a restart starting a
-// replacement and that replacement being reachable: two refused requests inside
-// that window are the race, and a test that cannot open it proves nothing
-// (2026-12-23 review). Unset, nothing changes.
+// FAKE_PROXY_READY_MS delays a replacement's listen so a test can hold two
+// requests on the same missing socket while that replacement is still
+// starting (2026-12-23 review). Unset, nothing changes.
 const slow = Number(process.env.FAKE_PROXY_READY_MS ?? 0)
 const listen = (nonce) => {
   server.listen(address, () => writeFileSync(ready, JSON.stringify({ transport, address, pid: String(process.pid), ...(nonce || process.env.CODAR_PROXY_NONCE ? { nonce: nonce || process.env.CODAR_PROXY_NONCE } : {}) })))
@@ -1346,20 +1345,14 @@ test("the packed main package installs and starts exactly this machine's platfor
 const copyOf = (files) => readFileSync(fileURLToPath(new URL(files, import.meta.url)), "utf8")
 
 test("two requests that find the proxy dead get one replacement, not two", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: 60_000 }, async () => {
-  // One restart per dead proxy: the decision used to be taken twice over, each
-  // refused request clearing the cached start whenever the dead child was still
-  // the running one, so a request arriving while the first replacement was
-  // coming up could drop that start, spawn another and leave the first child
-  // running with nobody able to reach it or stop it (2026-12-23 review).
+  // One replacement for a refused pair, and closeProxy reaps every child it
+  // started: both requests find the same missing socket while the replacement
+  // is still coming up, and the cached start is shared between them.
   //
-  // What this run pins is the visible rule — the pair is served by one
-  // replacement, and closeProxy leaves nothing alive — and it is honest about
-  // what it is not: the dropped-start window itself could not be opened from the
-  // public path on this machine. With the replacement's own ready delayed 1.5 s
-  // and six refused requests at once, the previous ordering also started exactly
-  // one replacement and left no orphan. The identity check in restartProxy is
-  // what closes that window by construction; a test that cannot reproduce a
-  // race says nothing about it either way.
+  // Measured 2026-12-24: the previous ordering also started exactly one
+  // replacement (the in-flight `started` promise serialises the pair) and left
+  // no orphan, even with six refused requests at once. This pins the visible
+  // rule; it is not a reproduction of a race the public path cannot open.
   const dir = mkdtempSync(join(tmpdir(), "codar-native-pair-"))
   const bin = join(dir, "fake-proxy.mjs")
   const log = join(dir, "starts.log")
@@ -4094,12 +4087,22 @@ test("a build whose bytes no longer match builds.json is refused by --check and 
     cpSync(join(here, "..", "scripts"), join(root, "scripts"), { recursive: true, preserveTimestamps: true })
     cpSync(join(here, "..", "native"), join(root, "native"), { recursive: true, preserveTimestamps: true })
     cpSync(join(here, "..", "package.json"), join(root, "package.json"), { preserveTimestamps: true })
+    cpSync(join(here, "..", "LICENSE"), join(root, "LICENSE"), { preserveTimestamps: true })
+    // Stage this copied tree's own builds first. --check needs a staged set,
+    // and a fresh checkout with built native/bin but no native/packages (the
+    // macOS CI job runs the suite before its --stage step) has none; taking
+    // whatever the developer's tree happened to have staged also hid this from
+    // the suite on a machine where native/packages existed (2026-12-24
+    // re-review: the test failed 1 !== 0 on any built tree without staging).
+    rmSync(join(root, "native", "packages"), { recursive: true, force: true })
     const run = (args) =>
       spawnSync(process.execPath, [join(root, "scripts", "native-packages.mjs"), ...args], {
         encoding: "utf8",
         timeout: 60_000,
         cwd: root,
       })
+    const stagedClean = run(["--stage"])
+    assert.equal(stagedClean.status, 0, "an untouched tree could not be staged:\n" + stagedClean.stdout + stagedClean.stderr)
     const clean = run(["--check"])
     assert.equal(clean.status, 0, "an untouched tree was refused:\n" + clean.stdout + clean.stderr)
     const target = buildTargets.find((t) => existsSync(join(root, "native", "bin", builtName(t))))

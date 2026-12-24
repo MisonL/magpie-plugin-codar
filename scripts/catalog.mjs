@@ -450,7 +450,17 @@ export const main = async ({ argv = process.argv, env = process.env, out = OUT_P
     const text = String(said ?? "")
     return rules.echoesIn([asRead(text), text], sent)
   }
-  const kept = made.filter((r) => !idCut(r) && !nameCut(r))
+  // A name the gate cuts is not a reason to drop the model: the live reader
+  // (catalogOf, given the key) answers it with the id as the name, so the
+  // fallback keeps the same records. Dropping it here made the generator's
+  // list a record shorter than the live path's (2026-12-24 re-review:
+  // catalogOf(body, key) kept synthetic-model under its id while the
+  // anonymous generator wrote only the safe record).
+  const kept = []
+  for (const r of made) {
+    if (idCut(r)) continue
+    kept.push(nameCut(r) ? { ...r, name: r.id } : r)
+  }
   // the pieces read both in file order and in the order the vendor wrote
   // them: a split follows whichever order it was built in.
   const stringsOf = (rows, field) => rows.flatMap((r) => [asRead(r[field] ?? ""), String(r[field] ?? "")])

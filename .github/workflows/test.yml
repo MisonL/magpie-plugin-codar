@@ -292,7 +292,7 @@ jobs:
           path: native/bin
       - run: chmod +x native/bin/*
         timeout-minutes: 2
-      # The darwin build is here before the suite: the eight build-dependent
+      # The darwin build is here before the suite: the nine build-dependent
       # tests (release-digest, buildinfo, installed proxy) run on this job
       # only if the artifact is already unpacked. Run first, they were skip
       # lines on the one runner that can execute the darwin binary

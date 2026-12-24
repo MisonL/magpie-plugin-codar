@@ -674,7 +674,8 @@ export async function CodarPlugin(input) {
             // refusal while this same sentence read as a claim, so a send that
             // went out answered the page as a failure).
             const claimsSent = (x) => {
-              const head = String(x).split(/[，,。.；;！!？?：:\n]/)[0].trim()
+              const parts = String(x).split(/[，,。.；;！!？?：:\n]/)
+              const head = parts[0].trim()
               if (!head || refusalSaid(head)) return false
               // 「sent with no errors」 is not a negation: NO_ERRORS is the
               // family's stripping of the phrase, and a bare `no` read it as
@@ -682,6 +683,11 @@ export async function CodarPlugin(input) {
               const bare = head.replace(NO_ERRORS, "")
               if (/\b(?:not|never|no|without|unable|cannot)\b|n['’]t\b/i.test(bare)) return false
               if (/过多|次数|频繁|限流|上限|超限|无法|不能|风控|维护|失败|错误/.test(bare)) return false
+              // A tail that says the send itself failed is a second, harder
+              // answer than the advice or expiry qualifiers the head rule
+              // ignores: 「验证码已发送，发送失败」 is not a claim that a code
+              // went out (2026-12-24 re-review; it read as sent before)
+              if (parts.slice(1).some((part) => /失败|错误|不成功|未发送|\b(?:was\s+)?not\s+sent\b|\bfailed\b/i.test(part))) return false
               return /已发送|发送成功|成功发送|\bsent\b/i.test(bare) || SUCCESS_WORD.test(bare)
             }
             // A refusal sentence: the family's words, unless the sentence is a
@@ -909,7 +915,7 @@ export async function CodarPlugin(input) {
                     try {
                       return wechatStatusOf(await request(`${ACCOUNT}${WECHAT_STATUS_PATH}`, { method: "POST", body: { scene }, timeoutMs: WECHAT_POLL_MS, signal }))
                     } catch (e) {
-                      if (e?.status === 404 || e?.status === 410) return { state: "expired" }
+                      if (e?.status === 404 || e?.status === 410) return { state: "expired", message: "" }
                       throw e
                     }
                   },

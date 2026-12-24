@@ -148,15 +148,15 @@ on `testables`) and its per-request timeout are pinned against those figures.
 ## Development
 
 ```bash
-node --test                        # the whole suite (a 127.0.0.1 registry, no vendor calls)
-bun test                           # the runtime magpie actually loads plugins on
+npm test                           # the whole suite (a 127.0.0.1 registry, no vendor calls)
+bun test test/guarded.test.mjs test/native.test.mjs test/plugin.test.mjs test/signinpage-ui.test.mjs test/style.test.mjs test/token-rules.test.mjs  # the runtime magpie actually loads plugins on
 node scripts/catalog.mjs --check   # is lib/catalog.mjs still what the vendor says?
 ```
 
 The tests stub `fetch`; nothing here talks to the vendor. One preflight
-(`scripts/tarball.mjs`) serves a `127.0.0.1` registry, and a bare
-`node --test` run may ask `registry.npmjs.org` for one check —
-`CODAR_OFFLINE=1` skips the one ask to `registry.npmjs.org`; the local-registry
+(`scripts/tarball.mjs`) serves a `127.0.0.1` registry, and a run of `npm test`
+may ask `registry.npmjs.org` for one check — `CODAR_OFFLINE=1` skips the one ask
+to `registry.npmjs.org`; the local-registry
 preflight still runs, since it needs no outside network, and no test sends a
 request to a speedai host. `scripts/check-packed-install.mjs` installs the two
 local tarballs directly; npm may still ask a registry for the five optional
@@ -536,8 +536,8 @@ its generator, the tarball gate, the build script and the platform-package
 stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
-the test suite (`test/` and `main_test.go`): those are 56.5% of the unpacked
-package (1,276,954 B of its 2,258,456 B, measured 2026-12-24) and no user imports them.
+the test suite (`test/` and `main_test.go`): those are 56.6% of the unpacked
+package (1,280,562 B of its 2,263,102 B, measured 2026-12-24) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are
@@ -545,6 +545,6 @@ complete — and `files` stays the list of what users receive; the gate refuses 
 tarball that carries test code back. The tarball gate ships because
 `test:tarball` is in `package.json`: a script entry that points at a file
 outside `files` is a command that fails for everyone who installs the package.
-`test` is the checkout's entry (`node --test` where the suite lives); from an
-installed copy it finds no tests and exits 0, so CI and the docs call the suite
-directly.
+`test` is the checkout's entry and names the six suite files; from an
+installed copy (which ships no `test/`) it fails on the missing files rather
+than passing an empty run.
