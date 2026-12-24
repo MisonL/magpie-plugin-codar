@@ -142,6 +142,12 @@ Each one has already cost an afternoon; the rule is what to do next time.
   touching `native/cmd/**/*.go` that goes into the build makes `--check` fail
   until you rebuild. `_test.go` is **not** part of that set — it is not
   compiled in, so a test-only change cannot change the binary.
+- `build-native.mjs --check` judges freshness by **mtime**, so a review tree
+  that received its `native/bin` by `cp` reads every build as older than its own
+  source and two tests fail for a reason that is not in the code (measured
+  2026-12-24 in a detached worktree: copied builds stamped 2026-12-20, checkout
+  stamped 2026-12-24). `touch native/bin/*` in the copy before running the build
+  gates there, or read their logic instead of their output.
 - A `bun (macos-latest)` job cancelled with **zero steps** and no log never got
   a runner: the check-run annotations say "The job was not acquired by Runner of
   type hosted even after multiple attempts" (2026-12-10, 2026-12-17 and

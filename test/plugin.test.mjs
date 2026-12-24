@@ -1511,6 +1511,15 @@ test("the send's one reader answers both roads the same way", async () => {
     [{ code: 0, message: "验证码已发送，如发送失败请稍后重试" }, 200, "SENT"],
     [{ code: 0, message: "The verification code was sent. If the send failed, try again." }, 200, "SENT"],
     [{ code: 0, message: "验证码已发送，短信发送不成功请稍后重试" }, 200, "发送不成功"],
+    // a denial in its own single clause: the head-clause rule has no tail to
+    // look at, so it is the shared refusal list that has to know the negated
+    // send verb and the missing target (2026-12-24 review)
+    [{ code: 0, message: "验证码未发送" }, 200, "验证码未发送"],
+    [{ code: 0, message: "没有发送短信" }, 200, "没有发送短信"],
+    [{ code: 0, message: "The code was not sent" }, 200, "not sent"],
+    [{ code: 0, message: "SMS was never sent" }, 200, "never sent"],
+    [{ code: 0, message: "手机号不存在" }, 200, "手机号不存在"],
+    [{ code: 0, message: "Invalid phone number" }, 200, "Invalid"],
     [{ code: 0, message: "若手机号欠费，验证码发送失败" }, 200, "验证码发送失败"],
     [{ message: "如手机号格式不正确，请核对后重试" }, 500, "手机号格式不正确"],
   ]) {
@@ -4943,12 +4952,19 @@ test("vendor strings are cleaned, and an id that needs cleaning is left out", ()
   const list = catalogOf({
     data: [
       { id: "ok", display_name: "Fine\u0007Name", protocol: { type: "openai_chat_completions" } },
+      { id: "trim", display_name: "  GLM 4.6  ", protocol: { type: "openai_chat_completions" } },
       { id: "bad\u0001id", display_name: "Bad", protocol: { type: "openai_chat_completions" } },
       { id: "  ", display_name: "Blank" },
     ],
   })
-  assert.deepEqual(list.map((m) => m.id), ["ok"], "the two unusable ids are left out")
-  assert.equal(list[0].name, "Fine Name", "the control character in the name is a space")
+  assert.deepEqual(list.map((m) => m.id), ["ok", "trim"], "the two unusable ids are left out")
+  // A name with an invisible separator inside a word is not cleaned to one
+  // line: the shape pass folds it, which is the folded-credential spelling the
+  // catalog gate refuses, so the record is named by its id (2026-12-24 review —
+  // keyless catalogOf kept the cleaned line while catalogOf with a token cut it,
+  // and the generator is the keyless caller).
+  assert.equal(list[0].name, "ok", "a name carrying a control character is named by its id")
+  assert.equal(list[1].name, "GLM 4.6", "a name that only needs trimming keeps its cleaned line")
 })
 
 test("a reply that starts with a byte-order mark still reads", async () => {
@@ -5545,7 +5561,13 @@ test("a vendor string with a bidi override or a zero-width space is cleaned", ()
     ],
   })
   assert.deepEqual(list.map((m) => m.id), ["ok"], "an id with a bidi override in it is not an id a request can ask for")
-  assert.equal(list[0].name, "Fine Name", "the name is one clean line")
+  // The name is not drawn as one clean line: the shape pass folds the override
+  // to a space, so a name carrying an invisible separator is the folded-credential
+  // shape the catalog gate refuses, and it falls back to the id — which is what
+  // catalogOf with a key has always done with the same body (2026-12-24 review:
+  // the keyless reader kept 「Fine Name」 while the keyed one cut it, so the
+  // generator's fallback list named a model the live list would not)
+  assert.equal(list[0].name, "ok", "the name is cut the way the keyed reader cuts it")
 })
 
 test("the usage account name is cleaned like every other vendor string", async () => {
@@ -6832,8 +6854,42 @@ test("the catalog generator builds its records with the plugin's own rules", asy
   assert.equal(byId.get("strsizes").context, 1000000, "a size the vendor spells as a string is a size")
   assert.equal(byId.get("strsizes").maxOutput, 131072, "and so is its reply ceiling")
   assert.equal(byId.get("dup").name, "Second", "a repeated id keeps the later record, as the run's map does")
-  assert.equal(byId.get("ctrl").name, cleanText("Na‮me​"), "a name is a cleaned line")
+  assert.equal(byId.get("ctrl").name, "ctrl", "a name carrying an invisible separator falls back to its id, as the keyed reader names it")
   assert.equal(await recordsOf({ code: 200, data: "nope" }), null, "an answer naming no list is no rows, not an empty list")
+})
+
+test("a 200 that says the day is still open is not a claim", async () => {
+  // claimDenied knew the negated already-claimed wording but not the plain
+  // statement of the open day, so a body carrying code:200 (or success:true)
+  // beside 「今天还没有签到」 settled the day, magpie stopped asking and the
+  // person lost the claim, while the card reading the same words said the day
+  // was open (2026-12-24 review).
+  const p = await CodarPlugin()
+  const read = (body) =>
+    withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 500, agent_token: 0 } },
+        "/v1/daily-sign": { body },
+      },
+      async () => p.auth.checkin(auth),
+    )
+  for (const [label, body] of [
+    ["Chinese, today", { code: 200, message: "今天还没有签到" }],
+    ["Chinese, 尚未", { code: 200, data: { message: "尚未领取" } }],
+    ["English", { code: 200, message: "You have not checked in today" }],
+    ["the success flag", { success: true, message: "还没有签到" }],
+    ["a 400 saying the same", { code: 400, message: "今天还没有签到", data: { retry_after: 3600 } }],
+  ]) {
+    const r = await read(body)
+    assert.equal(r.outcome, "failed", `${label}: the day stated open is not a settled day`)
+    assert.match(String(r.message ?? ""), /签到|领取|claim|checked/i, `${label}: and the vendor's own sentence survives`)
+  }
+  // the negated form the gate already knew still reads the same way
+  const negated = await read({ code: 200, message: "You have not already claimed today" })
+  assert.equal(negated.outcome, "failed", "a denied claim wording is still denied")
+  // and a day that really landed is unaffected
+  const landed = await read({ code: 200, message: "签到成功", data: { points: 50 } })
+  assert.equal(landed.outcome, "claimed", "a success that is not denied is still a claim")
 })
 
 test("the generator writes what it would serve, and says so", async () => {
@@ -6844,7 +6900,10 @@ test("the generator writes what it would serve, and says so", async () => {
   const written = parseCatalog(after)
   assert.deepEqual(written, [...(await recordsOf(body))].map(({ rate, ...rest }) => rest),
     "the file holds exactly the records the live path would serve, but a model with no rate is written without one")
-  assert.equal(written[0].name, cleanText("Na\u0007me"), "with the name cleaned, as the card will show it")
+  // the control character is a folded-credential spelling, not a space to
+  // clean: the record is written under its id, which is what the live path
+  // serves for the same body (2026-12-24 review)
+  assert.equal(written[0].name, "only", "a name carrying a control character is written as its id")
   // The file is read by people as much as by the plugin: its header says what
   // it is and how to regenerate it. --check compares records, so a run that
   // dropped the header would otherwise leave the committed file unreadable
@@ -11344,6 +11403,45 @@ test("a catalog id carrying a control or zero-width character is not served", ()
   const mixed = catalogOf({ object: "list", data: [rec("glm-5-flash"), rec("Ab3d\u000bEf6GhIj2Kl4Mn6Op8Qr0StUv"), rec("glm-5\u200cflash")] })
   assert.deepEqual(mixed.map((x) => x.id), ["glm-5-flash"], "the control/zero-width spellings are not served, the plain one is")
   assert.equal(catalogOf({ object: "list", data: [rec("glm-5\u200cflash")] }), null, "a catalog that is only such a record is refused, not served renamed")
+})
+
+test("the keyed and the keyless reader answer one catalog body the same way", () => {
+  // catalogOf's shape half used to depend on whether a token was at hand: with a
+  // key it cut a credential-shaped name to the id and dropped a credential-shaped
+  // id; without one it served both, and the generator — the only keyless caller —
+  // then wrote the fallback list the live path refuses to serve (2026-12-24 review;
+  // measured: a 40-hex id, a JWT display_name and an sk- display_name all agreed
+  // only after the keyless gate asked the same shapes).
+  const { catalogOf } = testables
+  const key = mkKey()
+  const rec = (id, name) => ({ id, display_name: name, context_window: 1000 })
+  const jwt = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyXzEifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+  const hex40 = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0"
+  const mixed = "Ab3dEf6GhIj2Kl4Mn6Op8Qr0StUvXy1"
+  const cases = [
+    ["jwt id", [rec(jwt, "JWT Model"), rec("safe-model", "Safe")]],
+    ["hex id", [rec(hex40, "Hex"), rec("safe-model", "Safe")]],
+    ["mixed id", [rec(mixed, "Mixed"), rec("safe-model", "Safe")]],
+    ["jwt name", [rec("safe-model", jwt), rec("other-model", "Other")]],
+    ["sk name", [rec("safe-model", "sk-proj-AbCdEfGhIjKlMnOpQrStUvWx"), rec("other-model", "Other")]],
+    ["bidi name", [rec("safe-model", "Fi‮ne"), rec("other-model", "Other")]],
+    ["nbsp name", [rec("safe-model", "Fine\u00a0Name"), rec("other-model", "Other")]],
+    ["bel name", [rec("safe-model", "Fine\u0007Name"), rec("other-model", "Other")]],
+    ["plain names", [rec("glm-4.6", "  GLM 4.6  "), rec("other-model", "Other")]],
+  ]
+  for (const [label, data] of cases) {
+    const body = { object: "list", data }
+    const keyed = catalogOf(body, key) ?? []
+    const keyless = catalogOf(body) ?? []
+    assert.deepEqual(
+      keyless.map((r) => [r.id, r.name]),
+      keyed.map((r) => [r.id, r.name]),
+      `${label}: the two readers pick the same records and the same names`,
+    )
+  }
+  // and neither of them serves the planted shapes
+  const none = catalogOf({ object: "list", data: cases.flatMap(([, d]) => d) })
+  assert.ok(none.every((r) => !/eyJ|^sk-|‮/.test(r.name)), "no credential-shaped name survives")
 })
 
 test("a credential folded with a space-like separator is dropped by the shape pass", async () => {

@@ -2759,9 +2759,11 @@ setTimeout(() => {}, 60000)
 
 test("every platform's build carries its own sidecar's GODEBUG defaults", () => {
   // read off the sidecars with `go version -m`, and re-read on 2026-12-02 from
-  // the then-current stable desktop (0.3.21): macOS and Linux carry none,
+  // the then-current stable desktop (0.3.21) and on 2026-12-24 from 0.3.27:
+  // macOS and Linux carry none (the 0.3.27 universal package still ships an
+  // amd64 sidecar built by go1.24.3, and its arm64 slice carries none either),
   // Windows carries the go 1.24 set (its sidecar is a 1.24 module built by Go
-  // 1.26.7) — identical in both versions. tlssecpmlkem decides whether the
+  // 1.26.7) — identical in all three reads. tlssecpmlkem decides whether the
   // ClientHello offers
   // X25519MLKEM768, so getting this wrong changes the fingerprint.
   const win = buildTargets.filter((t) => t.os === "win32")
@@ -3657,28 +3659,38 @@ test("a fallback stream's silence is bounded by the stream bound, not the head b
   }
 })
 
-test("a slow fallback stream is not cut for being long", async () => {
+test(
+  "a slow fallback stream is not cut for being long",
+  // three seconds of streaming, so the budget is stated: bun's five-second
+  // default ended it on a loaded machine before the last chunk arrived
+  // (2026-12-24 review).
+  { timeout: 30_000 },
+  async () => {
   // The bound is silence, not duration: an idle deadline re-armed on every
   // chunk lets a stream that keeps sending outlive it, which is the whole
   // difference between this and a plain timeout.
-  // 60 ms apart against a 400 ms deadline: the stream still outlives the
-  // deadline (12 x 60 = 720 ms), while every gap has 6.7x of margin. At 120 ms
-  // against 300 ms a loaded macOS runner coalesced one timer past the deadline
-  // and the test failed for the machine, not the code (2026-12-05).
+  // 250 ms apart against a 2000 ms deadline: the stream still outlives the
+  // deadline (12 x 250 = 3000 ms), while every gap has 8x of margin. The
+  // previous numbers (60 ms against 400) failed in a full-suite run for the
+  // machine, not the code: the head itself had not reached the transport inside
+  // 400 ms while six suite files shared the CPU, and the same head-deadline
+  // starvation was already the reason its sibling test moved to 1000 ms
+  // (2026-12-23 review) and this one's timer margin to 120 ms against 300 before
+  // that (2026-12-05).
   let sent = 0
   const server = createServer2(async (req, res) => {
     res.writeHead(200, { "content-type": "text/event-stream" })
     for (let i = 0; i < 12; i++) {
       res.write(`data: ${i}\n\n`)
       sent++
-      await new Promise((r) => setTimeout(r, 60))
+      await new Promise((r) => setTimeout(r, 250))
     }
     res.end()
   })
   await new Promise((r) => server.listen(0, "127.0.0.1", r))
   try {
     const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`
-    const ans = await chatFetch(url, { method: "POST", body: '{"stream":true}', stream: true, timeoutMs: 400 })
+    const ans = await chatFetch(url, { method: "POST", body: '{"stream":true}', stream: true, timeoutMs: 2000 })
     let text = ""
     for await (const chunk of ans.body) text += new TextDecoder().decode(chunk)
     assert.equal(sent, 12, "the server finished sending")
@@ -3687,7 +3699,8 @@ test("a slow fallback stream is not cut for being long", async () => {
     server.closeAllConnections?.()
     await new Promise((r) => server.close(r))
   }
-})
+  })
+
 
 test("a caller's cancel after the head reaches the fallback transport", async () => {
   // The relay used to be detached with the head, so a cancel that arrived

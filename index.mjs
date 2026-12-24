@@ -37,6 +37,7 @@ import {
   ACCOUNT_RESTRICTED,
   ACTIVITIES_PATH,
   ALREADY_CLAIMED,
+  NOT_CLAIMED,
   API,
   CATALOG_PATH,
   CHECKIN_BUDGET_MS,
@@ -1608,7 +1609,12 @@ export async function CodarPlugin(input) {
         // claimed, and the card then reports a claim that never happened.
         const claimDenied = (words) => {
           const m = ALREADY_CLAIMED.exec(head(words))
-          return Boolean(m) && negatedAt(words, m.index, true)
+          // The day stated as open is the day not claimed: a plain 「今天还没有
+          // 签到」 beside code:200 settled the day through this gate's absence
+          // (2026-12-24 review). Every road to a settled day asks this one
+          // function, so the wording road, the word-code road and the bare
+          // code:200 road all respect it.
+          return NOT_CLAIMED.test(head(words)) || (Boolean(m) && negatedAt(words, m.index, true))
         }
         // deniedAnywhere is a denial in any sentence the answer carries, not
         // only the one the day's checks chose: with the day's sentence picked

@@ -3,17 +3,25 @@
 //
 // The desktop never calls the vendor from its Electron processes: gateway
 // requests leave through a Go sidecar binary (Resources/bin/codar in the
-// desktop package; read from 0.3.13 and re-read from 0.3.21 on 2026-12-02 —
-// same Go 1.24.3 on macOS, same go1.26.7 and DefaultGODEBUG on Windows), and
-// its provider client is
+// desktop package; read from 0.3.13, re-read from 0.3.21 on 2026-12-02 and
+// from 0.3.27 on 2026-12-24 — same Go 1.24.3 on macOS, same go1.26.7 and
+// DefaultGODEBUG on Windows), and its provider client is
 // internal/provider.newProviderHTTPClient, recovered from those binaries:
 //
 //	t := http.DefaultTransport.(*http.Transport).Clone()
 //	t.DialContext = dialWithLastKnownAddress(t.DialContext)
 //	if os.Getenv("CODAR_MODE") != "desktop" || providerAPIRequiresDirectConnection(base) {
 //		t.Proxy = nil
+//		if mode == "web" || mode == "cloud" { t.DialContext = retryCloudGatewayDial(t.DialContext) }
 //		if explicitProxyEnvironmentConfigured() { slog.Info("provider API direct connection enabled", "msg", "proxy_env_detected", ...) }
 //	}
+//
+// retryCloudGatewayDial arrived with 0.3.27 and is not on the desktop's own
+// route: the CODAR_MODE test that reaches it passes only for the vendor's web
+// and cloud builds, and it rewrites the same DialContext slot (0xb8) with a
+// retry wrapper. Measured on both 0.3.27 sidecars: no transport field other than
+// 0xb8 and 0xa8 is written, so this program keeps the desktop shape and mirrors
+// none of the retry.
 //
 // dialWithLastKnownAddress substitutes (&net.Dialer{Timeout: 30s, KeepAlive:
 // 30s}).DialContext when the one it is given is nil. Read off the macOS
@@ -28,12 +36,12 @@
 // non-nil DialContext (its own net.Dialer with the same 30s values), so the
 // substitution is unreachable in practice; it is kept for the shape.
 //
-// On macOS that is the whole function (0.3.13 and 0.3.21 alike: Go 1.24.3, no
+// On macOS that is the whole function (0.3.13, 0.3.21 and 0.3.27 alike: Go 1.24.3, no
 // DefaultGODEBUG, CGO_ENABLED=0, and — worth knowing — GOARCH=amd64 even in the
 // universal package, so Apple Silicon runs it under Rosetta; this program ships
 // a native arm64 build instead, which changes no byte on the wire because Go's
-// TLS is pure Go). On Windows 0.3.13 (Go 1.26.7, `-gcflags=all=-N -l`) the
-// function is the same — Clone, 0xb8, 0xa8 — except that it ends by wrapping
+// TLS is pure Go). On Windows 0.3.13 (Go 1.26.7, `-gcflags=all=-N -l`) and
+// 0.3.27 alike the function is the same — Clone, 0xb8, 0xa8 — except that it ends by wrapping
 // the transport in internal/cloudnet.DesktopTransport, so this program follows
 // the macOS route, whose surface a plugin can replicate exactly.
 //
