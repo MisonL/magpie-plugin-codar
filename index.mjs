@@ -673,6 +673,11 @@ export async function CodarPlugin(input) {
             // it (2026-12-23 review: the walk read the trailing qualifier as a
             // refusal while this same sentence read as a claim, so a send that
             // went out answered the page as a failure).
+            // A clause that opens with a condition (「如发送失败请稍后重试」,
+            // "If the send failed, try again") is advice for a case that may
+            // happen, not a report that it did: it is neither a landing claim
+            // nor a refusal (2026-12-24 review).
+            const conditionalSaid = (x) => /^\s*(?:如|若|假如|倘若|万一|if\b)/i.test(String(x ?? ""))
             const claimsSent = (x) => {
               const parts = String(x).split(/[，,。.；;！!？?：:\n]/)
               const head = parts[0].trim()
@@ -689,23 +694,28 @@ export async function CodarPlugin(input) {
               // went out (2026-12-24 re-review; it read as sent before). The
               // failure must be the send's own: 「如接收失败请稍后重试」 is
               // conditional delivery advice after a send that went out, not a
-              // refusal (2026-12-24 re-review of the first narrowing).
+              // refusal (2026-12-24 re-review of the first narrowing), and a
+              // conditional clause is advice, not a report of one.
               if (
                 parts
                   .slice(1)
-                  .some((part) => /发送(?:不成功|失败|错误)|未发送|(?:send|sending|delivery|sms)[^,.;!?。；！？]*\bfailed\b|\bfailed\s+to\s+send\b|\bnot\s+sent\b/i.test(part))
+                  .some(
+                    (part) =>
+                      !conditionalSaid(part) &&
+                      /发送(?:不成功|失败|错误)|未发送|(?:send|sending|delivery|sms)[^,.;!?。；！？]*\bfailed\b|\bfailed\s+to\s+send\b|\bnot\s+sent\b/i.test(part),
+                  )
               )
                 return false
               return /已发送|发送成功|成功发送|\bsent\b/i.test(bare) || SUCCESS_WORD.test(bare)
             }
             // A refusal sentence: the family's words, unless the sentence is a
             // landing claim whose qualifiers merely happen to carry one
-            const refusedSaid = (body) => sentencesWithin(body).some((x) => x && refusalSaid(x) && !claimsSent(x))
+            const refusedSaid = (body) => sentencesWithin(body).some((x) => x && refusalSaid(x) && !claimsSent(x) && !conditionalSaid(x))
             // The reason a refused send gives the page: the policy first (the
             // restriction, then the gate), then the vendor's own non-claim
             // sentence, then the caller's fallback
             const sendReason = (body, fallback) => {
-              const told = [saidBy(unwrapped(body) ?? body), ...sentencesWithin(body)].filter((x) => x && !claimsSent(x))
+              const told = [saidBy(unwrapped(body) ?? body), ...sentencesWithin(body)].filter((x) => x && !claimsSent(x) && !conditionalSaid(x))
               if (restrictedWithin(body)) return ACCOUNT_RESTRICTED
               if (gateWithin(body)) return CLIENT_GATED
               return told[0] || fallback

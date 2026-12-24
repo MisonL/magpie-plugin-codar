@@ -1508,6 +1508,8 @@ test("the send's one reader answers both roads the same way", async () => {
     [{ code: 0, message: "验证码已发送，发送失败" }, 200, "发送失败"],
     [{ message: "The verification code was sent. The send failed." }, 500, "failed"],
     [{ code: 0, message: "验证码已发送，如接收失败请稍后重试" }, 200, "SENT"],
+    [{ code: 0, message: "验证码已发送，如发送失败请稍后重试" }, 200, "SENT"],
+    [{ code: 0, message: "The verification code was sent. If the send failed, try again." }, 200, "SENT"],
     [{ code: 0, message: "验证码已发送，短信发送不成功请稍后重试" }, 200, "发送不成功"],
   ]) {
     const p = await CodarPlugin()
