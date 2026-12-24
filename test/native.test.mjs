@@ -3721,7 +3721,11 @@ test("a caller's cancel after the head reaches the fallback transport", async ()
     })().then(() => "done", (e) => `threw:${e?.name}`)
     const settled = await Promise.race([rest, new Promise((r) => setTimeout(() => r("hung"), 3000))])
     assert.notEqual(settled, "hung", "the read outlived the caller's cancel, so the cancel never reached the transport")
-    await new Promise((r) => setTimeout(r, 200))
+    // the server's close event can land after a fixed pause under load: one
+    // full-suite run on 2026-12-24 sampled at 200 ms with the flag still
+    // unset, then passed five isolated runs and the next full run. Wait for
+    // the event, don't sample once.
+    for (let left = 3000; !closed && left > 0; left -= 25) await new Promise((r) => setTimeout(r, 25))
     assert.equal(closed, true, "the transport kept the connection after the cancel")
   } finally {
     await done()

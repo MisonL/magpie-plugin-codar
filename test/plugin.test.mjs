@@ -1507,6 +1507,8 @@ test("the send's one reader answers both roads the same way", async () => {
     // re-review: this read as sent and answered 200 before)
     [{ code: 0, message: "验证码已发送，发送失败" }, 200, "发送失败"],
     [{ message: "The verification code was sent. The send failed." }, 500, "failed"],
+    [{ code: 0, message: "验证码已发送，如接收失败请稍后重试" }, 200, "SENT"],
+    [{ code: 0, message: "验证码已发送，短信发送不成功请稍后重试" }, 200, "发送不成功"],
   ]) {
     const p = await CodarPlugin()
     const sms = p.auth.methods.find((x) => x.label === "科搭OAuth登录")
@@ -11353,6 +11355,11 @@ test("a credential folded with a space-like separator is dropped by the shape pa
     catalogOf({ object: "list", data: [rec(folded), rec("safe-model")] }, key).map((x) => x.id),
     ["safe-model"],
     "the live reader drops the folded key-carrying id",
+  )
+  assert.deepEqual(
+    catalogOf({ object: "list", data: [rec(folded), rec("safe-model")] }).map((x) => x.id),
+    ["safe-model"],
+    "the keyless reader (the generator's path) drops it too, not only the generator's own extra cut",
   )
   const { exit, after } = await genRun({ body: { code: 200, data: [rec(folded), rec("safe-model")] }, noConfig: true })
   assert.equal(exit, 0, "the generator writes the remaining record")

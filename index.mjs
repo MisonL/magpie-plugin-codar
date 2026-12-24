@@ -686,8 +686,16 @@ export async function CodarPlugin(input) {
               // A tail that says the send itself failed is a second, harder
               // answer than the advice or expiry qualifiers the head rule
               // ignores: 「验证码已发送，发送失败」 is not a claim that a code
-              // went out (2026-12-24 re-review; it read as sent before)
-              if (parts.slice(1).some((part) => /失败|错误|不成功|未发送|\b(?:was\s+)?not\s+sent\b|\bfailed\b/i.test(part))) return false
+              // went out (2026-12-24 re-review; it read as sent before). The
+              // failure must be the send's own: 「如接收失败请稍后重试」 is
+              // conditional delivery advice after a send that went out, not a
+              // refusal (2026-12-24 re-review of the first narrowing).
+              if (
+                parts
+                  .slice(1)
+                  .some((part) => /发送(?:不成功|失败|错误)|未发送|(?:send|sending|delivery|sms)[^,.;!?。；！？]*\bfailed\b|\bfailed\s+to\s+send\b|\bnot\s+sent\b/i.test(part))
+              )
+                return false
               return /已发送|发送成功|成功发送|\bsent\b/i.test(bare) || SUCCESS_WORD.test(bare)
             }
             // A refusal sentence: the family's words, unless the sentence is a
