@@ -320,7 +320,7 @@ test("a tag is tested, and only the tag's digest job is conditional", READING, (
 })
 
 test("the macOS job unpacks the darwin build before its suite", READING, (t) => {
-  // The seven build-dependent tests skip without native/bin. Running the suite
+  // The eight build-dependent tests skip without native/bin. Running the suite
   // before download-artifact left them skipped on the only runner that can
   // execute the darwin build; this pins the order that makes them run
   // (2026-12-20 review).
@@ -341,6 +341,70 @@ test("the macOS job unpacks the darwin build before its suite", READING, (t) => 
   const suite = block.search(/run: node --test/)
   assert.ok(download > 0, "the macOS job downloads no native build")
   assert.ok(suite > download, "the macOS job runs its suite before the darwin build is unpacked")
+})
+
+test("a job that unpacks a build restores its modes before a gate reads it", READING, (t) => {
+  // upload-artifact and download-artifact carry bytes, not modes: a build that
+  // was executable in the job that built it comes back read-only, and every
+  // step that runs it then says something different from the machine that made
+  // it — release-digest refuses the package, an install check cannot start the
+  // proxy, and the suite silently skips the build-dependent tests again. The
+  // tag's digest job went red on exactly that (2026-12-23 review), so the order
+  // is pinned here rather than rediscovered on a runner.
+  const wfDir = join(root, ".github", "workflows")
+  if (!existsSync(wfDir)) {
+    t.skip("this is the packed package, not a checkout: the workflows live in the repository")
+    return
+  }
+  const file = readdirSync(wfDir).find((f) => /^test\.ya?ml$/.test(f))
+  assert.ok(file, "test.yml is where the jobs live")
+  const text = readFileSync(join(wfDir, file), "utf8")
+  // Steps are read whole, in document order: the gate step that first went red
+  // is written as `- name: sums` with `run: |` under it, which a line-level
+  // search of the file misses — and a guard that misses the step it was written
+  // for guards nothing.
+  const stepsOf = (block) => {
+    const out = []
+    let cur = null
+    for (const line of block.split("\n")) {
+      // A comment is not part of the step it follows: the note about modes sits
+      // between two steps, and read as the step's own text it would hide the
+      // line the check is about.
+      if (/^ *#/.test(line)) continue
+      if (/^ {6}- /.test(line)) {
+        cur = line
+        out.push(cur)
+        continue
+      }
+      if (cur === null) continue
+      if (/^ {2}[A-Za-z_][A-Za-z0-9_-]*:$/.test(line)) {
+        cur = null
+        continue
+      }
+      out[out.length - 1] = cur + "\n" + line
+      cur = out[out.length - 1]
+    }
+    return out
+  }
+  const gateRe = /run:[\s\S]*(?:node scripts\/(?:build-native|native-packages|release-digest|tarball|check-packed-install)\.mjs|node --test|bun test)/
+  const jobRe = /^ {2}([A-Za-z_][A-Za-z0-9_-]*):$/gm
+  let m
+  let unpacked = 0
+  while ((m = jobRe.exec(text))) {
+    const rest = text.slice(m.index)
+    const next = /\n {2}[A-Za-z_][A-Za-z0-9_-]*:/.exec(rest)
+    const block = rest.slice(0, next ? next.index : undefined)
+    const steps = stepsOf(block)
+    const download = steps.findIndex((x) => /uses: actions\/download-artifact@/.test(x) && /name: native-bin/.test(x) && /^ {10}path: native\/bin[ \t]*$/m.test(x))
+    if (download < 0) continue
+    unpacked += 1
+    const asked = steps.findIndex((x, i) => i > download && gateRe.test(x))
+    if (asked < 0) continue
+    const modes = steps.findIndex((x, i) => i > download && /run:[\s\S]*chmod \+x native\/bin/.test(x))
+    assert.ok(modes >= 0, `${file}: the ${m[1]} job unpacks native/bin and runs a gate over it without restoring the exec modes first`)
+    assert.ok(modes < asked, `${file}: the ${m[1]} job restores the modes only after a gate has read the build`)
+  }
+  assert.ok(unpacked >= 3, `${file}: only ${unpacked} job(s) unpack native/bin; this guard's anchors moved with the workflow`)
 })
 
 test("every JSON and YAML text file is LF, with no CR anywhere", READING, () => {
@@ -764,6 +828,45 @@ test("every CI job has a budget, and the step's is the one that speaks", async (
     }
   }
   assert.ok(seenJobs >= 6, `the workflows parsed into ${seenJobs} jobs in total`)
+})
+
+test("the CI suite steps name every suite file", READING, (t) => {
+  // A suite command with no files discovers the suite, and discovering nothing
+  // is green: measured, `node --test` on a tree with no test files prints
+  // `tests 0` and exits 0, and a glob that matches nothing does the same
+  // (2026-12-23 review). One suite file renamed is the same hole from the other
+  // side: both runtimes quietly run five of six. So every checkout suite step
+  // names every file, and this guard is what keeps the lists from drifting
+  // behind the directory.
+  const wfDir = join(root, ".github", "workflows")
+  const onDisk = readdirSync(join(root, "test")).filter((f) => f.endsWith(".test.mjs")).sort()
+  assert.ok(onDisk.length >= 6, `the suite directory holds only ${onDisk.length} test files; the discovery moved`)
+  const named = (text) => [...text.matchAll(/test\/([\w.-]+\.test\.mjs)/g)].map((m) => m[1]).sort()
+  if (!existsSync(wfDir)) {
+    // Bun's t.skip ends the body where node's only announces it, so a guard
+    // that skips has to return: the packed run of the suite reaches here with
+    // no workflows to read and would otherwise fail on its own skip (2026-12-23
+    // review, the same shape the conclusion guard a few tests below keeps).
+    t.skip("this is the packed package, not a checkout: the CI steps live in the repository")
+    return
+  }
+  const rows = [["package.json's test script", read("package.json").match(/"test":\s*"([^"]*)"/)?.[1] ?? ""]]
+  for (const file of readdirSync(wfDir).filter((f) => /\.ya?ml$/.test(f))) {
+    for (const line of read(join(".github/workflows", file)).split("\n")) {
+      const at = /(?:^|\s)-\s+run:\s*(node --test|bun test)(.*)$/.exec(line)
+      if (!at) continue
+      rows.push([`${file}: ${at[1].trim()}`, at[2]])
+    }
+  }
+  assert.ok(rows.length >= 2, `found no suite step to read (${rows.map((r) => r[0]).join("; ")})`)
+  for (const [where, text] of rows) {
+    assert.ok(text.trim().length > 0, `${where} runs the suite with no files: a discovery that finds nothing exits 0`)
+    assert.deepEqual(named(text), onDisk, `${where} does not name every suite file`)
+  }
+  // and the packed gate runs the same list it copies in
+  const packed = /export const suiteFiles = \[([\s\S]*?)\n\]/.exec(read("scripts/tarball.mjs"))
+  assert.ok(packed, "scripts/tarball.mjs no longer exports the suite list this guard compares")
+  assert.deepEqual([...packed[1].matchAll(/test\/([\w.-]+\.test\.mjs)/g)].map((m) => m[1]).sort(), onDisk, "the packed suite is not the checkout suite")
 })
 
 test("the one required check reads every job, and lets only the tag job be skipped", { timeout: 30000 }, async (t) => {

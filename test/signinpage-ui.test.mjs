@@ -76,6 +76,18 @@ const skip = !CHROME ? "no Chrome or Chromium to drive; set MAGPIE_CHROME" : !HA
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
+// untilNode waits on the test's own bookkeeping, the way ui.until waits on the
+// page's. A route answer that is in flight cannot be waited on with a fixed
+// sleep: the margin between the stub's delay and the sleep is a race the suite
+// wins only while the machine is idle (2026-12-23 review)
+const untilNode = async (what, label, ms = 15_000) => {
+  const since = Date.now()
+  while (!what()) {
+    if (Date.now() - since > ms) throw new Error(`timed out waiting for ${label}`)
+    await sleep(50)
+  }
+}
+
 // launch starts headless Chrome with a throwaway profile and answers a session
 // on a blank target. The resolver rule is the offline guarantee: every name but
 // loopback is unanswered, so the vendor's ct4.js and QR image cannot load even
@@ -377,6 +389,7 @@ test("a QR poll answering behind the SMS tab changes nothing on screen, and noth
   let page
   try {
     let statusCalls = 0
+    let firstAnswered = false
     const opened = await ready(browser, {
       qrcode: async () => ({ scene: "scene-1", qrUrl: `data:image/gif;base64,${GIF}` }),
       status: async (scene) => {
@@ -385,6 +398,7 @@ test("a QR poll answering behind the SMS tab changes nothing on screen, and noth
         // code: it lands with the SMS tab on screen. The next one is FAILED.
         if (statusCalls === 1) {
           await new Promise((r) => setTimeout(r, 1200))
+          firstAnswered = true
           return { state: "scanned", message: "已扫码，请在手机上确认" }
         }
         return { state: "error", message: "扫码登录失败" }
@@ -406,8 +420,10 @@ test("a QR poll answering behind the SMS tab changes nothing on screen, and noth
     await ui.until(`${JSON.stringify("验证码已发送，请查看短信")} === ${status}`, "the sent line")
     await ui.type("#code", "123456")
 
-    // the poll that was answered while the person was on the SMS tab lands
-    await sleep(1300)
+    // the poll that was answered while the person was on the SMS tab lands: the
+    // page asks again only after it has read an answer, so the second call is
+    // the proof the first one reached it
+    await untilNode(() => firstAnswered && statusCalls >= 2, "the answered poll reaching the page")
     const line = await ui.eval(status)
     assert.equal(line, "验证码已发送，请查看短信", `a QR poll wrote over the SMS tab's status line: ${line}`)
     assert.equal(await ui.eval(panel), "sms", "and the form with the code in it is still on screen")
@@ -452,9 +468,22 @@ test("a QR failure waits for the QR tab, and shows there when the person goes ba
     // the test (failNow), so the answer cannot land on the side it is meant to
     // test away from.
     let failNow = false
+    // what the page has actually seen: an answer that returned, and no request
+    // still open on the side the person left
+    let settled = 0
+    let inFlight = 0
     const opened = await ready(browser, {
       qrcode: async () => ({ scene: "scene-1", qrUrl: `data:image/gif;base64,${GIF}` }),
-      status: async () => (failNow ? { state: "error", message: "扫码登录失败" } : { state: "waiting" }),
+      status: async () => {
+        inFlight += 1
+        try {
+          const answer = failNow ? { state: "error", message: "扫码登录失败" } : { state: "waiting" }
+          settled += 1
+          return answer
+        } finally {
+          inFlight -= 1
+        }
+      },
       sendCode: async () => {},
       verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
     })
@@ -463,11 +492,14 @@ test("a QR failure waits for the QR tab, and shows there when the person goes ba
     await ui.until(`typeof window.box === "object"`, "the widget")
     await ui.click("#tab-sms")
     assert.equal(await ui.eval(panel), "sms")
-    // one full poll period: a request sent before the click (and carrying the
-    // QR side) must be answered before the next one is allowed to fail, or the
-    // vendor's failure can land on the side the person already left and the
-    // listener settles the host — which is what this test is about
-    await new Promise((r) => setTimeout(r, 3000))
+    // a request sent before the click (and carrying the QR side) must be
+    // answered, and nothing may still be open, before the next one is allowed to
+    // fail: otherwise the vendor's failure can land on the side the person
+    // already left and the listener settles the host — which is what this test
+    // is about. The old wait was one poll period on a clock; this waits on the
+    // page's own requests (2026-12-23 review)
+    const before = settled
+    await untilNode(() => settled >= before + 1 && inFlight === 0, "the pre-click poll settling on its own side")
     failNow = true
     await ui.until(`document.getElementById("qr").classList.contains("veil")`, "the failure held for the QR tab")
     assert.equal(await ui.eval(panel), "sms", "the SMS tab is not disturbed by it")
@@ -488,6 +520,62 @@ test("a QR failure waits for the QR tab, and shows there when the person goes ba
     browser.close()
   }
 })
+test("a QR done that hands over no token is the QR side's news, not the end of an SMS sign-in", { skip, timeout: 60_000 }, async () => {
+  // A "done" the vendor answers without a token cannot be handed to the host,
+  // so the page reports it as a failure. Reported it used to also *end* the
+  // sign-in from any side: a QR poll answering this while the person types an
+  // SMS code woke the host with a failure over the sign-in they were completing
+  // — the same rule the refusal branch has kept since 2026-11-27, which this
+  // branch did not carry (2026-12-23 review).
+  let tokenless = false
+  let settled = 0
+  let inFlight = 0
+  const browser = await launch()
+  let page
+  try {
+    const opened = await ready(browser, {
+      qrcode: async () => ({ scene: "scene-1", qrUrl: `data:image/gif;base64,${GIF}` }),
+      status: async () => {
+        inFlight += 1
+        try {
+          const answer = tokenless ? { state: "done" } : { state: "waiting" }
+          settled += 1
+          return answer
+        } finally {
+          inFlight -= 1
+        }
+      },
+      sendCode: async () => {},
+      verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
+    })
+    page = opened.page
+    const ui = opened.ui
+    await ui.until(`typeof window.box === "object"`, "the widget")
+    await ui.click("#tab-sms")
+    assert.equal(await ui.eval(panel), "sms")
+    const before = settled
+    await untilNode(() => settled >= before + 1 && inFlight === 0, "the pre-click poll settling on its own side")
+    tokenless = true
+    await untilNode(() => settled >= before + 2 && inFlight === 0, "the tokenless done arriving on the SMS side")
+    assert.equal(await ui.eval(ended), false, "the page keeps the sign-in open: the person is on the SMS tab")
+    assert.equal(await answerOf(page, 500), "pending", "the host is not woken with a failure over an in-flight SMS sign-in")
+    assert.equal(await ui.eval(panel), "sms", "and the form they are filling in is still there")
+
+    // On the QR side the same answer is that side's own ending: the person
+    // recovers with a fresh code, and the next chain's answer closes it.
+    await ui.click("#tab-scan")
+    assert.equal(await ui.eval(panel), "scan", "the QR tab is open")
+    await ui.until(`(${status}).includes("登录没有返回令牌")`, "the held sentence on its own tab")
+    await ui.click("#refresh")
+    const got = await answerOf(page, 8000)
+    assert.equal(got?.error, "登录没有返回令牌，请重新发起登录", `the QR side ends its own sign-in: ${JSON.stringify(got)}`)
+    assert.deepEqual(ui.errors, [], "the page's script threw")
+  } finally {
+    page?.close()
+    browser.close()
+  }
+})
+
 test("the QR tab's own failure is still the end when the QR tab is the one open", { skip, timeout: 60_000 }, async () => {
   const browser = await launch()
   let page

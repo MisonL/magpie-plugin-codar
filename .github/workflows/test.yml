@@ -32,7 +32,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: ${{ matrix.node }}
-      - run: node --test
+      - run: node --test test/guarded.test.mjs test/native.test.mjs test/plugin.test.mjs test/signinpage-ui.test.mjs test/style.test.mjs test/token-rules.test.mjs
         timeout-minutes: 12
         env:
           CODAR_OFFLINE: "1"
@@ -92,7 +92,7 @@ jobs:
       # open at exit", from the shape of the timing alone. The annotations
       # said otherwise, twice (2026-12-10 and 2026-12-17): the job never got
       # a runner, so it never ran a step at all.
-      - run: bun test
+      - run: bun test test/guarded.test.mjs test/native.test.mjs test/plugin.test.mjs test/signinpage-ui.test.mjs test/style.test.mjs test/token-rules.test.mjs
         timeout-minutes: 8
         env:
           CODAR_OFFLINE: "1"
@@ -119,6 +119,11 @@ jobs:
         with:
           name: native-bin
           path: native/bin
+      # the same mode rule as every other job that reads a downloaded build:
+      # upload/download-artifact carries bytes, not modes, and release-digest
+      # refuses a build it cannot run (2026-12-23 review)
+      - run: chmod +x native/bin/*
+        timeout-minutes: 2
       - name: sums
         run: |
           set -e
@@ -221,7 +226,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "24"
-      - run: node --test
+      - run: node --test test/guarded.test.mjs test/native.test.mjs test/plugin.test.mjs test/signinpage-ui.test.mjs test/style.test.mjs test/token-rules.test.mjs
         timeout-minutes: 12
         env:
           CODAR_OFFLINE: "1"
@@ -287,12 +292,12 @@ jobs:
           path: native/bin
       - run: chmod +x native/bin/*
         timeout-minutes: 2
-      # The darwin build is here before the suite: the five build-dependent
+      # The darwin build is here before the suite: the eight build-dependent
       # tests (release-digest, buildinfo, installed proxy) run on this job
       # only if the artifact is already unpacked. Run first, they were skip
       # lines on the one runner that can execute the darwin binary
       # (2026-12-20 review).
-      - run: node --test
+      - run: node --test test/guarded.test.mjs test/native.test.mjs test/plugin.test.mjs test/signinpage-ui.test.mjs test/style.test.mjs test/token-rules.test.mjs
         timeout-minutes: 12
         env:
           CODAR_OFFLINE: "1"

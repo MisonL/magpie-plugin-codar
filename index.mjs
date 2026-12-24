@@ -663,6 +663,39 @@ export async function CodarPlugin(input) {
             // data. Taken as "sent", the page started its countdown over a code
             // that was never sent, and the person had no way to try again in
             // the same minute (2026-11-27 review).
+            // A landing claim is the sentence's head clause saying the code
+            // went out (「验证码已发送…」/「发送成功」/「sent」): advice or expiry
+            // qualifiers after the first comma, period or colon are not a
+            // second answer (「验证码已发送，10分钟内有效，过期无效」 went out),
+            // while a refusal's head (「验证码发送不成功」, 「已发送次数过多」) or a
+            // negated English claim (「was not sent」) is not a claim. One
+            // reader decides it, and both send roads and the refusal walk read
+            // it (2026-12-23 review: the walk read the trailing qualifier as a
+            // refusal while this same sentence read as a claim, so a send that
+            // went out answered the page as a failure).
+            const claimsSent = (x) => {
+              const head = String(x).split(/[，,。.；;！!？?：:\n]/)[0].trim()
+              if (!head || refusalSaid(head)) return false
+              // 「sent with no errors」 is not a negation: NO_ERRORS is the
+              // family's stripping of the phrase, and a bare `no` read it as
+              // one (2026-12-22 re-review)
+              const bare = head.replace(NO_ERRORS, "")
+              if (/\b(?:not|never|no|without|unable|cannot)\b|n['’]t\b/i.test(bare)) return false
+              if (/过多|次数|频繁|限流|上限|超限|无法|不能|风控|维护|失败|错误/.test(bare)) return false
+              return /已发送|发送成功|成功发送|\bsent\b/i.test(bare) || SUCCESS_WORD.test(bare)
+            }
+            // A refusal sentence: the family's words, unless the sentence is a
+            // landing claim whose qualifiers merely happen to carry one
+            const refusedSaid = (body) => sentencesWithin(body).some((x) => x && refusalSaid(x) && !claimsSent(x))
+            // The reason a refused send gives the page: the policy first (the
+            // restriction, then the gate), then the vendor's own non-claim
+            // sentence, then the caller's fallback
+            const sendReason = (body, fallback) => {
+              const told = [saidBy(unwrapped(body) ?? body), ...sentencesWithin(body)].filter((x) => x && !claimsSent(x))
+              if (restrictedWithin(body)) return ACCOUNT_RESTRICTED
+              if (gateWithin(body)) return CLIENT_GATED
+              return told[0] || fallback
+            }
             const sentOk = (body) => {
               const said = unwrapped(body)
               const node = said && typeof said === "object" ? said : body
@@ -709,7 +742,7 @@ export async function CodarPlugin(input) {
               // 重试」), while the refusal tier (失败, 频繁, 限流, ...) names a
               // code that did not go out. The check-in keeps both tiers — a
               // 「稍后再试」 there never settled a day.
-              if (refusalSaidWithin(body)) return false
+              if (refusedSaid(body)) return false
               // A numeric refusal under error/detail is a refusal here as it is
               // to the check-in, a stated 0 included: zeroOk keeps only a
               // node's own 0, the success word, and a 0 under error.code is
@@ -739,57 +772,15 @@ export async function CodarPlugin(input) {
               sendCode: (phone, captcha, signal) => send(phone, captcha, signal).then(
                 (body) => {
                   if (sentOk(body)) return body
-                  // The two gates keep their own sentence, as they do on every
-                  // other road. sentOk refuses them, and the body's message is
-                  // the vendor's success word beside that refusal — so the page
-                  // was told 「发送成功」 was the reason nothing was sent
-                  // (2026-12-22 review). The restriction first, because its fix
-                  // is support and the gate's is a different client.
-                  // The vendor's own sentence: the inner node first, as it
-                  // always was, and then the whole answer — a body whose
-                  // `data` is an empty object and whose refusal sentence sits
-                  // in a sibling `error` ({"code":200,"data":{},
-                  // "error":{"code":"rate_limited","message":"限流"}}) had no
-                  // sentence at either reading spot, and the page was told the
-                  // plugin's fallback while the vendor had named the reason
-                  // (2026-12-22 re-review; sentencesWithin is the family's own
-                  // walk of every field a sentence can sit in).
-                  // The walk reads the whole answer, so the outer success
-                  // word sits before a sibling refusal: a body that says
-                  // 「验证码发送成功」 outside and carries only a number
-                  // inside ({"code":200,"message":"验证码发送成功","data":{"code":500}})
-                  // was shown as the page's error sentence, telling the person
-                  // a code went out when the refusal was the whole answer
-                  // (2026-12-22 re-review). A sentence that claims the send
-                  // is not a reason for a refused send.
-                  // A landing claim is the sentence's head clause saying the
-                  // code went out (「验证码已发送…」/「发送成功」/「sent」): advice
-                  // or expiry qualifiers after the first comma are not a
-                  // refusal (「验证码已发送，10分钟内有效，过期无效」), while a
-                  // refusal's head (「验证码发送不成功」, 「已发送次数过多」) or a
-                  // negated English claim (「was not sent」) is not a claim and
-                  // keeps its sentence (2026-12-22 re-review).
-                  const claimsSent = (x) => {
-                    // a period, colon or full-width colon ends the head clause
-                    // too: 「验证码已发送：过期无效」 and 「…was sent. Do not
-                    // share it.」 are claims whose qualifiers follow
-                    // (2026-12-22 re-review)
-                    const head = String(x).split(/[，,。.；;！!？?：:\n]/)[0].trim()
-                    if (!head || refusalSaid(head)) return false
-                    // 「sent with no errors」 is not a negation: NO_ERRORS is
-                    // the family's stripping of the phrase, and the bare `no`
-                    // read it as one (2026-12-22 re-review)
-                    const bare = head.replace(NO_ERRORS, "")
-                    if (/\b(?:not|never|no|without|unable|cannot)\b|n['’]t\b/i.test(bare)) return false
-                    if (/过多|次数|频繁|限流|上限|超限|无法|不能|风控|维护|失败|错误/.test(bare)) return false
-                    return /已发送|发送成功|成功发送|\bsent\b/i.test(bare) || SUCCESS_WORD.test(bare)
-                  }
-                  const told = [saidBy(unwrapped(body) ?? body), ...sentencesWithin(body)].filter((x) => x && !claimsSent(x))
-                  const why = restrictedWithin(body)
-                    ? ACCOUNT_RESTRICTED
-                    : gateWithin(body)
-                      ? CLIENT_GATED
-                      : told[0] || "发送失败，请稍后重试"
+                  // The reason a refused send gives the page, read by the one
+                  // shared reader: the policy first (the restriction, because
+                  // its fix is support, then the gate), the vendor's own
+                  // sentence next — the inner node first and then every field
+                  // a sentence can sit in — and the plugin's line only when
+                  // the answer said nothing else. A sentence that claims the
+                  // send landed is never the reason it did not
+                  // (2026-12-22 review, 2026-12-23 review).
+                  const why = sendReason(body, "发送失败，请稍后重试")
                   const e = new Error(scrubLine(String(why), phone))
                   // the page's own 429 is what it shows for a refused send; a
                   // refusal here left the vendor's cooldown untouched, so the
@@ -808,16 +799,30 @@ export async function CodarPlugin(input) {
                   // The body can carry the refusal's words where the envelope's
                   // message carries the vendor's success word: an HTTP 403 with
                   // {message:"发送成功", detail:{message: gate sentence}} went
-                  // to the page as 「发送成功」. The two policy refusals keep
-                  // their own sentences here as they do on the 200 road, and
-                  // the restriction first for the reason that road gives
-                  // (2026-12-22 re-review).
-                  if (restrictedError(e)) {
+                  // to the page as 「发送成功」, and an HTTP 500 whose body said
+                  // 「The verification code was sent」 handed that claim to the
+                  // person as the reason nothing was sent. The same reader the
+                  // 200 road uses decides the sentence here, policy first, and
+                  // a body with no sentence of its own keeps the transport's
+                  // words unless they are a landing claim
+                  // (2026-12-22 re-review, 2026-12-23 review).
+                  const body = e?.body ?? null
+                  // the transport's words are the fallback unless they are
+                  // themselves a landing claim: an HTTP 500 whose envelope said
+                  // 「发送成功」 and nothing else is not a reason
+                  const spoke = String(e?.message ?? "").trim()
+                  const why = sendReason(
+                    body ?? {},
+                    spoke && !claimsSent(spoke) ? spoke : "发送失败，请稍后重试",
+                  )
+                  if (restrictedError(e) || (body && restrictedWithin(body))) {
                     e.message = ACCOUNT_RESTRICTED
                     e.code = "account_restricted"
-                  } else if (gatedError(e)) {
+                  } else if (gatedError(e) || (body && gateWithin(body))) {
                     e.message = CLIENT_GATED
                     e.code = "client_not_supported"
+                  } else if (why) {
+                    e.message = scrubLine(String(why), phone)
                   }
                   if (typeof e?.status === "number" && e.status >= 400) e.reply = 429
                   throw e

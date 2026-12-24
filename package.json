@@ -48,7 +48,7 @@
     "icon": "https://codar.speedai.com/assets/codar-icon.png"
   },
   "scripts": {
-    "test": "node --test",
+    "test": "node --test test/guarded.test.mjs test/native.test.mjs test/plugin.test.mjs test/signinpage-ui.test.mjs test/style.test.mjs test/token-rules.test.mjs",
     "catalog": "node scripts/catalog.mjs",
     "catalog:check": "node scripts/catalog.mjs --check",
     "test:tarball": "node scripts/tarball.mjs",

@@ -120,14 +120,20 @@ export const tarballOf = (dir) => {
 }
 
 // cleanEnv is this script's environment for every child it starts: the
-// caller's own npm flags are stripped. `npm publish --dry-run` exports
+// caller's own npm flags are stripped, and so are the plugin's runtime
+// overrides and the suite's fixture knobs. `npm publish --dry-run` exports
 // `npm_config_dry_run`, and a child that inherits it installs nothing while
 // reporting that it added the package — the gate then read a missing
 // node_modules as a broken artifact (2026-12-19 review). Case-insensitive:
-// Windows env vars can be NPM_CONFIG_DRY_RUN.
+// Windows env vars can be NPM_CONFIG_DRY_RUN. A test harness that sets
+// CODAR_PROXY_BIN or FAKE_PROXY_LOG around its own suite would otherwise make
+// the gate's probe start that stand-in instead of the installed package, and
+// the same fixtures would leak into the packed suite (2026-12-23 review); the
+// gate sets what its children need through `extra`, so those survive.
+const CALLER_OVERRIDES = /^(?:CODAR_(?:PROXY_BIN|PROXY_NONCE|PROXY_RETRY_MS|PLUGIN_DISABLE_NATIVE|HOME|NATIVE_OUT|TARBALL_GATE)|FAKE_PROXY_)/i
 export const cleanEnv = (extra = {}, base = process.env) => {
   const env = { ...base }
-  for (const key of Object.keys(env)) if (/^npm_config_/i.test(key)) delete env[key]
+  for (const key of Object.keys(env)) if (/^npm_config_/i.test(key) || CALLER_OVERRIDES.test(key)) delete env[key]
   return { ...env, ...extra }
 }
 
@@ -162,7 +168,7 @@ export const requireNativeBin = (unpacked) => {
 
 // requireNoTests refuses a main package that carries test code: the suite
 // (test/ and *_test.go) is a checkout's tool, not a user's, and shipping it
-// was 52% of the unpacked size then, measured 56% on 2026-12-22. A tree that re-adds either path to `files`
+// was 52% of the unpacked size then, measured 56.5% on 2026-12-24. A tree that re-adds either path to `files`
 // fails here rather than silently growing the package again.
 export const requireNoTests = (unpacked) => {
   // A test file is not always under test/ and not always a Go file: a stray

@@ -257,8 +257,8 @@ since nothing is ever going to appear in it.
 
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.8–6.7 MB build (2.4–2.8 MB of tarball,
-plus the main package's 317 kB, measured 2026-12-22) instead of all five: 32.0 MB unpacked became
-about 7 MB on disk and a 13.3 MB download became about 3 MB. The `cpu` field is
+plus the main package's 322 kB, measured 2026-12-24) instead of all five: 31.1 MB unpacked
+(31,064,190 B) became 5.8–6.7 MB on disk and a 13.1 MB download (13,085,203 B) became 2.4–2.8 MB. The `cpu` field is
 npm's spelling — `x64`, never Go's `amd64`, which npm refuses outright with
 `EBADPLATFORM` — while the binary inside keeps the Go-flavoured file name
 (`codar-proxy-darwin-amd64`), which is the name the plugin looks for.
@@ -281,7 +281,7 @@ Where the builds come from:
 
 - **Built locally, not in a release workflow.** `npm run native:all` (the second release step in `CONTRIBUTING.md`; the first is `catalog.mjs --check`, which reads the vendor's public catalog endpoint and so runs anywhere — on a fresh clone or a CI runner, no token and no config, with the config used only when it is there; `.github/workflows/catalog.yml` runs that same check weekly so drift is noticed before a release rather than during one (the 2026-12-14 slot ran about sixteen hours late and failed on real drift; the 2026-12-21 slot ran about seven hours late and passed; a scheduled slot can arrive hours late, so run it by hand before releasing) — and it is deliberately not part of the push CI — the suite is offline, and a job that goes red when a third party is down teaches people to ignore red) builds every target on the machine running the release, with `CGO_ENABLED=0`, `GOOS`/`GOARCH` per target, and `GOTOOLCHAIN=go1.24.3` (darwin, linux) or `GOTOOLCHAIN=go1.26.7` (win32) — the exact toolchains the Codar desktop sidecars use, re-read against the 0.3.21 stable package (2026-11-27, re-verified 2026-12-02) — with `-trimpath` and `-buildvcs=false`. `npm version` does not run it, and `prepublishOnly` does not build: it refuses to publish unless four checks pass — every build is there, is what its header and machine say it is, is not older than the proxy's own source, and carries this tree's fingerprint (`build-native.mjs --check --strict`); each build's own Go record names this repo, its platform, its toolchain and the sidecar's `DefaultGODEBUG`, and its bytes match the sha256 the build wrote (`--buildinfo`); the packed tarball runs its suite on both runtimes and installs into a scratch project (`tarball.mjs --require-bun --require-builds`); and the staged platform packages hold exactly these builds (`native-packages.mjs --check`).
 - **The binaries in the published platform packages are reproducible from the tag, and that is now a checkable claim.** `native/bin` is not committed, so a fresh checkout of `vX.Y.Z` has no binaries — but a rebuild with the same toolchains and a clean environment gives the same bytes, and `builds.json` records the sha256 of each one. (Measured 2026-11-29: five targets rebuilt in another directory, twice, one with a cold `GOCACHE`, matched the shipped digests exactly.) The build pins what it reads: `-trimpath`, `-buildvcs=false`, `GOOS`/`GOARCH`/`CGO_ENABLED`, `GOEXPERIMENT=none`, `GOAMD64=v1`/`GOARM64=v8.0`, the toolchain per target, `GOENV=off` and `GOWORK=off` — the last two matter because an empty `GOFLAGS` does not clear it, and a `go env -w GOFLAGS=-overlay=…` would otherwise compile another file while the fingerprint still named this tree's sources. The fingerprint covers every file the compiler can read under `native/cmd` (`.go`, assembly, a `.syso`, an embedded asset) plus `native/go.mod`/`go.sum`. A binary whose marker, build record or recorded digest disagrees with the tree is refused before anything is uploaded. Since 0.2.4 each one carries no VCS stamp (`-buildvcs=false`) and no build path (`-trimpath`), so `go version -m` reports the module as `(devel)` rather than naming a commit — a stamp read from the checkout the build ran in named the wrong commit on the 0.2.0–0.2.3 builds.
-- **A tag is what CI verifies.** Pushing a `v*` tag runs the whole suite and, in a `release-digest` job, reuses the five builds the `native` job made and prints `SHA256SUMS` (the source fingerprint and each binary's digest) with the same script the releasing machine runs. Comparing the two files before and after `git push origin v<version>` is how "these bytes came from this commit" is checked; `npm publish --provenance` would say it cryptographically, but it needs a public repository or a paid plan, and this one has neither.
+- **A tag is what CI verifies — after the packages are out.** Pushing a `v*` tag runs the whole suite and, in a `release-digest` job, reuses the five builds the `native` job made and prints `SHA256SUMS` (the source fingerprint and each binary's digest) with the same script the releasing machine runs. `npm publish` happens before that push, so the tag's file is the *confirmation*, not the gate: the release step that can still stop anything is the local `node scripts/release-digest.mjs > /tmp/SHA256SUMS.v<version>` run in the release line below, and its output must be compared with the tag's job before declaring the release done. A mismatch means the published bytes did not come from this tree — deprecate the version (npm will not let the number be reused) and say so in the release notes. `npm publish --provenance` would say it cryptographically, but it needs a public repository or a paid plan, and this one has neither.
 - **What can be checked, and what CI checks.** Anyone can rebuild with `go run`/`npm run native:all` and run `out=$(gofmt -l .) && test -z "$out" && go vet ./... && go test ./...` in `native/` — the formatting check is not decoration: `gofmt -l` exits 0 whether or not it lists a file, so the list must be empty for the command to mean anything (`main_test.go` had been unformatted since it was written, 2026-12-10), where the proxy's tests pin what it sends and how it decides (the forwarded hosts and headers, the proxy decision, the last-address dialer). Every release also ships the source in the package, so the code the binary was built from is readable side by side. CI's `native` job builds all five targets from the same source with the same toolchains and refuses a binary whose `DefaultGODEBUG` differs from its platform sidecar's; it uploads the result for the `tarball`, Windows and macOS jobs to install and run — the binaries in CI are not the ones published (they are built on the releasing machine and the gates read `builds.json`), so a user who wants to verify what they installed must rebuild and compare the digest. The gate also installs the packed main package into a scratch project through a registry served from a local directory, and requires that install to land exactly this machine's platform package and that the plugin starts it: a bare unpack cannot show that, and the release that shipped five builds in one package shipped for two minor versions because nothing checked the install path.
 
 **The darwin builds are not signed or notarized.** They run on an ordinary Mac, but a machine with a mandatory-signing policy or an MDM allow-list can refuse to `spawn` them, and the plugin then falls back to its ordinary fetch — the request still goes out, with the runtime's own TLS shape instead of the desktop's, and nothing tells the person which one carried it. Signing needs a Developer ID certificate at build time; until then, a managed Mac may use the fallback without noticing.
@@ -460,12 +460,18 @@ node scripts/build-native.mjs --buildinfo        # each Go record says this repo
 node scripts/check-packed-install.mjs            # packed install starts the proxy
 node scripts/tarball.mjs --require-bun --require-builds  # packed suite, both runtimes
 git tag -a v<version> -m "v<version>"            # annotated
-node scripts/release-digest.mjs > SHA256SUMS     # source fingerprint + five digests
+node scripts/release-digest.mjs > /tmp/SHA256SUMS.v<version>  # the gate before publishing; out of the tree so it is never committed
 node scripts/native-packages.mjs --publish       # the five platform packages first
 npm publish                                      # prepublishOnly re-runs the gates
 git push origin main && git push origin v<version>  # tag after the packages are up
 gh release create v<version> --target <release commit> --title v<version> --notes "<CHANGELOG section>"
-gh issue close 9 10 --reason completed --comment "Fixed on main before this release."
+# close only what this release answers, and in words that say what it now does:
+# of the open issues, #9 and #11 are the 403 gate and #10 the 429 form of the
+# same vendor client_not_supported refusal. gatedChat rewrites a 403 and a
+# gate-worded 429 into a sentence the person can act on; a plain 429 keeps the
+# vendor's own Retry-After, by design. A comment that just says "fixed" hides
+# that boundary from the next person who reads the issue.
+gh issue close <numbers> --reason completed --comment "Shipped in v<version>: <what changed, and what was deliberately left>"
 ```
 
 A few things that have to be done in this order:
@@ -498,13 +504,22 @@ check with bun and npm) and `native-packages --check`. The freshness rule is
 the built file's mtime against the newest `.go` under `native/cmd`; a copy that
 traveled by archive still needs `npm run native:all` in this checkout.
 
-`sha256sum -c SHA256SUMS` prints one warning — "1 line is improperly formatted"
-— because the first line is the source fingerprint, not a checksum, and a `#`
+`sha256sum -c SHA256SUMS` is run **inside `native/bin`**, because the five names
+in it are bare file names: from the repository root every line reports "NO SUCH
+FILE" (measured 2026-12-23), which reads like a broken digest and is only a
+wrong working directory.
+
+    cd native/bin && sha256sum -c /tmp/SHA256SUMS.v<version>; cd ../..
+
+Read from there it prints one warning — "1 line is improperly formatted" —
+because the first line is the source fingerprint, not a checksum, and a `#`
 does not silence it (measured: GNU and BSD both read a comment as malformed).
 All five digests verify and the exit code is 0. Pushing the tag runs the
 `release-digest` job, which makes the same file from the same source and
 pinned toolchains: equal digests mean the published binaries came from the
-commit the tag names. They are not the same bytes in general (the published
+commit the tag names. That job runs after `npm publish`, so it confirms what
+the local file above already gated; a difference found there is a deprecation,
+not a held-back release. They are not the same bytes in general (the published
 ones are built on the releasing machine), and a private repository on a free
 plan cannot use `--provenance`, so this comparison is the provenance.
 
@@ -521,8 +536,8 @@ its generator, the tarball gate, the build script and the platform-package
 stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
-the test suite (`test/` and `main_test.go`): those are 56% of the unpacked
-package (1.25 MB of its 2.22 MB, measured 2026-12-22) and no user imports them.
+the test suite (`test/` and `main_test.go`): those are 56.5% of the unpacked
+package (1,276,954 B of its 2,258,456 B, measured 2026-12-24) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are

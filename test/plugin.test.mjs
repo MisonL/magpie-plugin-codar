@@ -1488,6 +1488,55 @@ test("a code the vendor refused in the body is not a code it sent", async () => 
   }
 })
 
+test("the send's one reader answers both roads the same way", async () => {
+  // The 200 road and the HTTP-status road used to ask the same question twice:
+  // the refusal walk read a landing claim's trailing qualifier as a refusal, so
+  // 「验证码已发送，10分钟内有效，过期无效」 was reported to the person as a
+  // send that failed, while the status road read only the envelope's message, so
+  // an HTTP 500 whose body said 手机号格式不正确 under 发送成功 handed the page
+  // 发送成功 (2026-12-23 review). One reader, one answer, both roads.
+  const captcha = { lot_number: "l", captcha_output: "o", pass_token: "p", gen_time: "1" }
+  for (const [body, status, want] of [
+    [{ code: 0, message: "验证码已发送，10分钟内有效，过期无效" }, 200, "SENT"],
+    [{ code: 0, message: "The verification code was sent. Do not share it." }, 200, "SENT"],
+    [{ message: "发送成功", detail: { message: "手机号格式不正确" } }, 500, "手机号格式不正确"],
+    [{ message: "The verification code was sent. Do not share it." }, 500, "发送失败"],
+    [{ message: "发送过于频繁，请稍后再试" }, 500, "发送过于频繁"],
+  ]) {
+    const p = await CodarPlugin()
+    const sms = p.auth.methods.find((x) => x.label === "科搭OAuth登录")
+    const ctl = new AbortController()
+    const opened = await sms.authorize({}, { signal: ctl.signal })
+    const real = globalThis.fetch
+    testables.nativeFetch = null
+    globalThis.fetch = async (url, init) => {
+      const u = String(url instanceof Request ? url.url : url)
+      if (u.startsWith("http://127.0.0.1")) return real(url, init)
+      if (new URL(u).pathname === "/v1/verification-code") return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
+      return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 })
+    }
+    try {
+      const sent = await pageFetch(`${opened.url}send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: "13800138000", captcha }),
+      })
+      const shown = await sent.json()
+      if (want === "SENT") {
+        assert.equal(sent.status, 200, `a send that went out answered ${sent.status}: ${JSON.stringify(body)}`)
+        assert.equal(shown.ok, true, `and the page is told it went out: ${JSON.stringify(shown)}`)
+      } else {
+        assert.equal(sent.status, 429, `a refused send answered ${sent.status}: ${JSON.stringify(body)}`)
+        assert.ok(String(shown.error ?? "").includes(want), `the vendor's own sentence reaches the page: ${shown.error}`)
+      }
+      assert.equal(String(shown.error ?? "").includes("13800138000"), false, "the number the person typed is not echoed back")
+    } finally {
+      globalThis.fetch = real
+      ctl.abort()
+    }
+  }
+})
+
 test("a QR answer that is a policy refusal says the policy sentence", async () => {
   // wechatQrOf refuses a 200 policy body, and the /qr handler then named the
   // answer malformed (二维码数据不完整) instead of the policy sentence the
@@ -1930,7 +1979,20 @@ test("the scan status reads the vendor's words as the page's own states", () => 
   // code 404 is its other way of saying the code expired.
   const { wechatStatusOf, wechatQrOf } = testables
   const done = wechatStatusOf({ code: 200, data: { status: "success", token: TOKEN, username: "user_1" } })
-  assert.deepEqual(done, { state: "done", token: TOKEN, username: "user_1" })
+  assert.deepEqual(done, { state: "done", token: TOKEN, username: "user_1", message: "" })
+  // One shape for all five states: the page reads `message` on every answer, so
+  // a state that has nothing to say answers an empty one rather than a key the
+  // caller has to test for (2026-12-23 review)
+  for (const [label, body] of [
+    ["scanned", { data: { status: "scanned" } }],
+    ["expired", { data: { status: "expired" } }],
+    ["waiting", { data: { status: "pending" } }],
+    ["error", { data: { status: "FAILED" } }],
+  ]) {
+    const got = wechatStatusOf(body)
+    assert.ok("message" in got, `${label} answers a message key`)
+    assert.equal(typeof got.message, "string", `${label}'s message is a string`)
+  }
   // The scene reader ran no refusal walk at all: a refusal that still carried
   // a scene and an image URL was drawn and polled by the page (2026-12-20
   // review).
@@ -2233,16 +2295,20 @@ test("a QR failure that lands after a switch to SMS is held for the QR tab", asy
   const { startSignIn } = await import("../lib/signinpage.mjs")
   let release
   const held = new Promise((res) => { release = res })
+  let arrived
+  const entered = new Promise((res) => { arrived = res })
   const page = await startSignIn({
     qrcode: async () => ({ scene: "scene-3", qrUrl: "https://codar-web.speedai.com/qr.png" }),
-    status: async () => { await held; return { state: "error", message: "扫码登录失败" } },
+    status: async () => { arrived(); await held; return { state: "error", message: "扫码登录失败" } },
     pollMs: 60000,
   })
   try {
     const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
-    // the poll is made on the QR side and stays in flight
+    // the poll is made on the QR side and stays in flight; wait for the
+    // handler to actually be inside it — a fixed sleep raced the request's
+    // own delivery under load and landed the switch first (2026-12-23 review)
     const poll = pageFetch(`${page.url}status`, json({ scene: "scene-3", tab: "scan" }))
-    await new Promise((r) => setTimeout(r, 50))
+    await entered
     // the person moves to SMS, then the vendor answers the QR poll
     const switched = await pageFetch(`${page.url}tab`, json({ tab: "sms" }))
     assert.equal((await switched.json()).tab, "sms")
@@ -2267,15 +2333,17 @@ test("a script's own /tab cannot settle a failure the page is holding", async ()
   const { startSignIn } = await import("../lib/signinpage.mjs")
   let release
   const held = new Promise((res) => { release = res })
+  let arrived
+  const entered = new Promise((res) => { arrived = res })
   const page = await startSignIn({
     qrcode: async () => ({ scene: "scene-5", qrUrl: "https://codar-web.speedai.com/qr.png" }),
-    status: async () => { await held; return { state: "error", message: "扫码登录失败" } },
+    status: async () => { arrived(); await held; return { state: "error", message: "扫码登录失败" } },
     pollMs: 60000,
   })
   try {
     const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
     const poll = pageFetch(`${page.url}status`, json({ scene: "scene-5", tab: "scan" }))
-    await new Promise((r) => setTimeout(r, 50))
+    await entered
     await pageFetch(`${page.url}tab`, json({ tab: "sms" })) // the page moves to SMS
     await pageFetch(`${page.url}tab`, json({ tab: "scan" })) // a script's word
     release()
@@ -2298,16 +2366,18 @@ test("a page that announces its side again still holds the failure", async () =>
   const { startSignIn } = await import("../lib/signinpage.mjs")
   let release
   const held = new Promise((res) => { release = res })
+  let arrived
+  const entered = new Promise((res) => { arrived = res })
   const page = await startSignIn({
     qrcode: async () => ({ scene: "scene-6", qrUrl: "https://codar-web.speedai.com/qr.png" }),
-    status: async () => { await held; return { state: "error", message: "扫码登录失败" } },
+    status: async () => { arrived(); await held; return { state: "error", message: "扫码登录失败" } },
     pollMs: 60000,
   })
   try {
     const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
     await pageFetch(`${page.url}tab`, json({ tab: "sms" })) // before the reload: the listener holds SMS
     const poll = pageFetch(`${page.url}status`, json({ scene: "scene-6", tab: "scan" })) // the fresh page is on QR
-    await new Promise((r) => setTimeout(r, 50))
+    await entered
     const said = await (await pageFetch(`${page.url}tab`, json({ tab: "sms" }))).json()
     assert.equal(said.tab, "sms")
     release()
@@ -6565,13 +6635,15 @@ const { recordsOf, render, parseCatalog, main, sortRows, configPathOf } = await 
 const { quoteArg, cleanEnv } = await import("../scripts/tarball.mjs")
 
 // genRun drives the generator against a stub vendor and a scratch directory.
-const genRun = async ({ body, argv = [], seeded, out = "catalog.mjs", throwOnFetch, onReady, onDone, token, fetchImpl } = {}) => {
+const genRun = async ({ body, argv = [], seeded, out = "catalog.mjs", throwOnFetch, onReady, onDone, token, noConfig, fetchImpl } = {}) => {
   const { mkdtempSync } = await import("node:fs")
   const { readFileSync, writeFileSync } = await import("node:fs")
   const root = mkdtempSync(join(tmpdir(), "codar-gen-"))
   const outPath = join(root, out)
   const key = token ?? mkToken({ username: "user_1", exp: Math.floor(Date.now() / 1000) + 86400 })
-  writeFileSync(join(root, "config.json"), JSON.stringify({ provider: { speedai: { token: key } } }))
+  // noConfig is the anonymous read: no config file at all, which is what a
+  // fresh clone and the weekly catalog slot see
+  if (!noConfig) writeFileSync(join(root, "config.json"), JSON.stringify({ provider: { speedai: { token: key } } }))
   if (seeded) writeFileSync(outPath, seeded)
   // onReady runs once the directory is set up and before the generator does:
   // a test that needs to occupy the path the generator writes to (or make the
@@ -6602,6 +6674,27 @@ const genRun = async ({ body, argv = [], seeded, out = "catalog.mjs", throwOnFet
   rmSync(root, { recursive: true, force: true })
   return { exit, logs, after, outPath, siblings }
 }
+
+test("the anonymous generator writes no credential-shaped record either", async () => {
+  // Every leak gate in the generator reads the answer against the token it
+  // sends, and the anonymous read — no config, or a config whose token has
+  // expired — has none to compare with. The shape half of the gate needs no
+  // token, and without it the answer the live reader refused was written into
+  // the fallback the plugin ships to every machine (2026-12-23 review).
+  const body = {
+    code: 200,
+    data: [
+      { id: "synthetic-model", display_name: "sk-live-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789", context_window: 1000 },
+      { id: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyXzEifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c", display_name: "Renamed", context_window: 1000 },
+      { id: "safe-model", display_name: "Safe Model", context_window: 1000 },
+    ],
+  }
+  const { exit, after } = await genRun({ body, noConfig: true })
+  assert.equal(exit, 0, `the anonymous generator refused to write: ${JSON.stringify(after?.slice(0, 200))}`)
+  assert.ok(!after.includes("sk-live-AbCd"), "the key-shaped display name does not reach the file")
+  assert.ok(!after.includes("eyJhbGciOiJIUzI1NiI"), "the JWT-shaped id does not reach the file")
+  assert.ok(after.includes("safe-model"), "and the record that names nothing is written")
+})
 
 test("the generator drops a record carrying another provider's credential", async () => {
   // The generator's own cut asks echoesIn with the current token over the
@@ -8913,9 +9006,38 @@ test("the tarball gate hands every child an environment without the caller's npm
   assert.equal(stripped.PATH, "/bin", "the rest of the environment stays")
   const kept = cleanEnv({ npm_config_registry: "http://127.0.0.1:1/" }, { npm_config_dry_run: "true" })
   assert.equal(kept.npm_config_registry, "http://127.0.0.1:1/", "the flag this script sets itself is kept")
+  // The plugin's runtime overrides and the suite's fixture knobs are the
+  // caller's, not the gate's: a test harness that sets CODAR_PROXY_BIN or
+  // FAKE_PROXY_LOG around its own suite must not have the gate's probes start
+  // that stand-in, and a test that timed out keeps its body running, so the
+  // next test's knobs could otherwise reach it (2026-12-23 review: the pair
+  // test saw three proxy starts, the third from the timed-out install test's
+  // bare probe inheriting CODAR_PROXY_BIN and FAKE_PROXY_LOG).
+  const caller = {
+    CODAR_PROXY_BIN: "/fake/proxy",
+    CODAR_PROXY_NONCE: "n",
+    CODAR_PROXY_RETRY_MS: "1",
+    CODAR_PLUGIN_DISABLE_NATIVE: "1",
+    CODAR_HOME: "/tmp/home",
+    CODAR_NATIVE_OUT: "/tmp/out",
+    CODAR_TARBALL_GATE: "1",
+    FAKE_PROXY_LOG: "/tmp/starts.log",
+    FAKE_PROXY_READY_MS: "1",
+    FAKE_PROXY_STEPS: "[]",
+    PATH: "/bin",
+  }
+  const noCaller = cleanEnv({}, caller)
+  for (const key of Object.keys(caller)) {
+    if (key === "PATH") continue
+    assert.equal(key in noCaller, false, `${key} from the caller reached the child`)
+  }
+  assert.equal(noCaller.PATH, "/bin", "PATH is still the caller's")
+  const extra = cleanEnv({ FAKE_PROXY_LOG: "/tmp/probe.log", CODAR_TARBALL_GATE: "1" }, caller)
+  assert.equal(extra.FAKE_PROXY_LOG, "/tmp/probe.log", "a fixture knob passed by the gate itself survives")
+  assert.equal(extra.CODAR_TARBALL_GATE, "1", "and so does the gate's own packed-run marker")
 })
 
-test("a missing Bun is a skip, and --require-bun makes it exit 2", { skip: process.platform === "win32" || Boolean(process.env.CODAR_TARBALL_GATE), timeout: 240000 }, async () => {
+test("a missing Bun is a skip, and --require-bun makes it exit 2", { skip: process.platform === "win32" || Boolean(process.env.CODAR_TARBALL_GATE) || Boolean(process.versions.bun), timeout: 240000 }, async () => {
   // Two different answers: a machine without Bun simply skips that half, and a
   // release run that requires Bun has not run the check at all — 2 ("could not
   // run here"), not 1 ("the packed suite failed"). The old code answered 1 for
@@ -8924,11 +9046,14 @@ test("a missing Bun is a skip, and --require-bun makes it exit 2", { skip: proce
   // (CODAR_TARBALL_GATE), which is also how the suite inside a tarball avoids
   // running this gate again.
   //
-  // Run from bun it proves nothing: the child it starts is bun itself, and bun
-  // puts its own directory back on the PATH it hands that child, so the gate
-  // always finds a bun and runs the whole suite instead of answering 2
-  // (2026-11-29 review). The gate is a node entry point; this file's node run
-  // is where the rule is pinned.
+  // Skipped under bun: the child it starts is bun itself (process.execPath),
+  // not the node entry point this gate is. The PATH filter does hide bun from
+  // that child (measured 2026-12-23 on bun 1.4.4: spawnSync with the filtered
+  // PATH answers "bun was not found"), but each gate run still packs the tree
+  // and runs the whole packed node suite inside, about a minute alone; twice
+  // that under a loaded machine passed the 110 s child bound and came back
+  // with status null instead of 0 or 2. The node run pins the rule; the bun
+  // run skips it.
   const { existsSync } = await import("node:fs")
   const { spawnSync } = await import("node:child_process")
   const { fileURLToPath } = await import("node:url")
@@ -8942,7 +9067,7 @@ test("a missing Bun is a skip, and --require-bun makes it exit 2", { skip: proce
   assert.equal(required.status, 2, `a required Bun that is missing is "could not run": ${required.stdout}${required.stderr}`)
 })
 
-test("the gate fails a release run without builds, and skips the check otherwise", { skip: process.platform === "win32" || Boolean(process.env.CODAR_TARBALL_GATE), timeout: 600000 }, async () => {
+test("the gate fails a release run without builds, and skips the check otherwise", { skip: process.platform === "win32" || Boolean(process.env.CODAR_TARBALL_GATE) || Boolean(process.versions.bun), timeout: 600000 }, async () => {
   // The install check needs native/bin, and a tree without it used to report
   // the platform packages as "not installed" and exit 0: a dry run and a fresh
   // clone both passed a check they never ran. A release run
@@ -8971,6 +9096,9 @@ test("the gate fails a release run without builds, and skips the check otherwise
     // twice (node, then bun): about a minute alone, and several under a machine
     // running other suites. The point of the two runs is the exit code and the
     // message, so the bound is generous — a killed run says nothing either way.
+    // Skipped under bun for the same reason as the two gate tests above: the
+    // child is bun itself (not the node entry point) and the full packed suite
+    // took 273 s on this machine (2026-12-23 review); the node run pins it.
     const required = spawnSync(process.execPath, [join(tree, "scripts", "tarball.mjs"), "--require-builds"], { env, encoding: "utf8", timeout: 280000 })
     assert.equal(required.status, 2, `no builds on a release run is "could not check": ${required.stdout}${required.stderr} tree=${tree}`)
     assert.match(required.stderr + required.stdout, /no builds in .*native[\\/]bin/)
@@ -9163,7 +9291,7 @@ test("a temporary file another process pre-created is not written through", asyn
   assert.equal(outWasLink, false, "and the catalog is a real file, not the link")
 })
 
-test("the tarball gate fails on a Bun that runs and fails", { skip: process.platform === "win32" || Boolean(process.env.CODAR_TARBALL_GATE), timeout: 120000 }, async () => {
+test("the tarball gate fails on a Bun that runs and fails", { skip: process.platform === "win32" || Boolean(process.env.CODAR_TARBALL_GATE) || Boolean(process.versions.bun), timeout: 120000 }, async () => {
   // The gate skipped every Bun failure, not just a missing Bun: a suite that
   // failed inside the tarball was reported as "skipped" and the gate exited
   // 0. It now tells the two apart.
@@ -11165,6 +11293,20 @@ test("the token split into 5-character pieces, each with a label, is not served"
   assert.notEqual(back, key, "the pieces are not served in a shape that reassembles the token")
   const { exit } = await genRun({ body: { code: 200, data }, token: key })
   assert.equal(exit, 2, "and the generator refuses to write them")
+})
+
+test("a catalog id spelled with an invisible separator is not served", () => {
+  // The cheap pre-filter in front of the shape pass is a subset of that pass on
+  // purpose (it runs over every raw field of a large catalog), so the two start
+  // from different spellings of one credential. The answer the card gets must
+  // still be the same record set: the per-record pass decides, and a record
+  // whose id is a credential spelled around an invisible separator is dropped
+  // rather than served renamed (2026-12-23 review).
+  const { catalogOf } = testables
+  const rec = (id) => ({ id, name: "GLM 5", object: "model", owned_by: "codar" })
+  const mixed = catalogOf({ object: "list", data: [rec("glm-5-flash"), rec("Ab3d\u000bEf6GhIj2Kl4Mn6Op8Qr0StUv"), rec("glm-5\u200cflash")] })
+  assert.deepEqual(mixed.map((x) => x.id), ["glm-5-flash"], "the invisible-separated spellings are not served, the plain one is")
+  assert.equal(catalogOf({ object: "list", data: [rec("glm-5\u200cflash")] }), null, "a catalog that is only such a record is refused, not served renamed")
 })
 
 test("a hex, fullwidth or labelled-base64 token does not reach the catalog file", async () => {

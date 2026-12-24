@@ -35,7 +35,7 @@ import { fileURLToPath } from "node:url"
 // while bun ignores the field, and a second copy of the rule here is how the
 // staged name and the resolved name came to differ (2026-12-22 review).
 import { binaryFile, packageCpu, packageName } from "../native/binary-name.mjs"
-import { artifactProblems, binaryName, buildDir, buildInfoOf, buildTargets, checkTargets, executableMagic, manifestProblems, newestSourceMtime } from "./build-native.mjs"
+import { artifactProblems, binaryName, buildDir, buildInfoOf, buildTargets, checkTargets, executableMagic, manifestProblems, newestSourceMtime, sourceHash } from "./build-native.mjs"
 
 // verifyArtifacts is the release door's own reading of each build: the Go
 // record says which program it is, for which platform, by which toolchain and
@@ -54,6 +54,17 @@ const verifyArtifacts = (dir) => {
     if (unsure.length) out.push(`${name}: ${unsure.join("; ")}`)
   }
   return out
+}
+
+// manifestCheck is verifyArtifacts' digest half, on its own: what a build must
+// answer to `builds.json` before any gate stages or checks it. The source
+// fingerprint is read once for the whole directory.
+const manifestCheck = (dir) => {
+  const hash = sourceHash()
+  return buildTargets.flatMap((t) => {
+    const unsure = manifestProblems(dir, t, hash)
+    return unsure.length ? [`${binaryName(t)}: ${unsure.join("; ")}`] : []
+  })
 }
 
 // Every target, in the order scripts/build-native.mjs builds them: the build
@@ -300,12 +311,24 @@ function main(argv) {
   // anything irreversible.
   const builds = checkTargets(buildDir(pkgRoot), newestSourceMtime())
   const brokenBuilds = builds.filter((r) => r.state !== "present")
+  // The manifest is the cheap half of the release door: it needs no toolchain,
+  // and it is what tells a build whose bytes are not the ones `builds.json`
+  // recorded from one that merely has the right magic, size and marker string.
+  // --check --strict and release-digest both read it; --stage and --check did
+  // not, so an appended chunk passed the staged gate and only --publish refused
+  // it, and a package staged from that directory can be published by hand
+  // (2026-12-23 review).
+  const unrecorded = manifestCheck(buildDir(pkgRoot))
   // --stage writes the five packages and stops: a CI job that checks the
   // staged set has to build it first, and a bare `--check` on a checkout with
   // no staging tree reported every package "broken: no package.json"
   // (2026-11-28 review).
   if (args.has("--stage")) {
     if (problems.length) return 1
+    if (unrecorded.length) {
+      console.error(`native-packages: ${unrecorded.join("; ")}; run \`npm run native:all\` first`)
+      return 1
+    }
     if (brokenBuilds.length) {
       console.error(`native-packages: ${brokenBuilds.map((r) => `${r.name} ${r.reason ?? "no build"}`).join("; ")}; run \`npm run native:all\` first`)
       return 1
@@ -317,9 +340,10 @@ function main(argv) {
   if (args.has("--check")) {
     for (const r of brokenBuilds) console.error(`native-packages: ${r.name} ${r.reason ?? "no build"}`)
     if (brokenBuilds.length) console.error("native-packages: run `npm run native:all` first")
+    for (const why of unrecorded) console.error(`native-packages: ${why}`)
     const rows = checkPackages({ dir: staged, version: manifest.version, bin: buildDir(pkgRoot) })
     for (const r of rows) console.log(r.state === "present" ? `present ${r.name}@${manifest.version}` : `broken ${r.name}: ${r.reason}`)
-    return problems.length || brokenBuilds.length || rows.some((r) => r.state !== "present") ? 1 : 0
+    return problems.length || brokenBuilds.length || unrecorded.length || rows.some((r) => r.state !== "present") ? 1 : 0
   }
   if (problems.length) return 1
   // The builds are gated before anything is staged: --publish is the one step

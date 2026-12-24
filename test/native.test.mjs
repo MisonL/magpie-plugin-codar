@@ -1135,7 +1135,7 @@ test("the tarball gate refuses a main package that carries the builds", { timeou
 
 test("the gate refuses a package that carries the test suite", { timeout: 60_000 }, async () => {
   // The published package ships no tests (2026-12-17 review: they were 52% of
-  // the unpacked bytes then, measured 56% on 2026-12-22, and the panel's file scan read the suite's own
+  // the unpacked bytes then, measured 56% on 2026-12-22 and 55.1% on 2026-12-23, and the panel's file scan read the suite's own
   // fixtures — loopback httptest servers, planted bidi characters — as findings
   // about the plugin). The gate is what keeps them out: it refuses a `test/`
   // directory or a Go test file in the unpacked package.
@@ -1164,8 +1164,10 @@ test("the gate refuses a package that carries the test suite", { timeout: 60_000
 })
 
 // A real install through the package manager and a started child per
-// manager: well past the runners' default five-second test bound.
-const INSTALL_MS = 180000
+// manager: well past the runners' default five-second test bound. 300 s: the
+// full bun suite on a loaded machine once ran this past 180 s, and the body
+// kept running after the runner gave up on it (2026-12-23 review).
+const INSTALL_MS = 300000
 // fakeProxy is a stand-in for the Go binary: it speaks the same ready-file
 // protocol and answers every request, logging one line per start so a test
 // can see that a new process was started.
@@ -1217,8 +1219,17 @@ const heard = new Promise((resolve) => {
   })
   setTimeout(() => resolve(""), 300)
 })
-heard.then((nonce) => {
+// FAKE_PROXY_READY_MS widens the window between a restart starting a
+// replacement and that replacement being reachable: two refused requests inside
+// that window are the race, and a test that cannot open it proves nothing
+// (2026-12-23 review). Unset, nothing changes.
+const slow = Number(process.env.FAKE_PROXY_READY_MS ?? 0)
+const listen = (nonce) => {
   server.listen(address, () => writeFileSync(ready, JSON.stringify({ transport, address, pid: String(process.pid), ...(nonce || process.env.CODAR_PROXY_NONCE ? { nonce: nonce || process.env.CODAR_PROXY_NONCE } : {}) })))
+}
+heard.then((nonce) => {
+  if (slow > 0) setTimeout(() => listen(nonce), slow)
+  else listen(nonce)
 })
 `
 
@@ -1226,7 +1237,7 @@ heard.then((nonce) => {
 // this check's own registry server has to answer, and it has not been made to
 // work there yet (it failed on a real Windows machine: "Child returned status
 // 128"). Everything else about Windows is covered by the windows job.
-test("the packed main package installs and starts exactly this machine's platform package", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: INSTALL_MS }, async () => {
+test("the packed main package installs and starts exactly this machine's platform package", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: INSTALL_MS }, async (t) => {
   const { consumerInstall, packedPackage } = await import("../scripts/tarball.mjs")
   const { packageCpu, packageName } = await import("../native/binary-name.mjs")
   const managers = ["bun", "npm"].filter((cmd) => {
@@ -1239,8 +1250,31 @@ test("the packed main package installs and starts exactly this machine's platfor
   })
   assert.ok(managers.length, "neither bun nor npm is on PATH; the gate needs one to test an install")
   const work = mkdtempSync(join(tmpdir(), "codar-consumer-"))
-  // declared out here so the finally can put it back
+  // declared out here so the cleanup can put it back
   const savedDryRun = process.env.npm_config_dry_run
+  // A test that runs out of budget under Bun keeps its body going, so the
+  // finally below is not reached when the runner gives up; t.after does run
+  // (measured 2026-12-23). Reap the stand-in proxies this test started (their
+  // pids are the first column of the starts logs) and remove its directory
+  // there too, so nothing it started is still answering or holding a socket
+  // while the next test runs.
+  const cleanup = () => {
+    if (savedDryRun === undefined) delete process.env.npm_config_dry_run
+    else process.env.npm_config_dry_run = savedDryRun
+    try {
+      for (const f of readdirSync(work)) {
+        if (!/^starts-.*\.log$/.test(f)) continue
+        const lines = readFileSync(join(work, f), "utf8").split("\n")
+        for (const line of lines) {
+          const pid = Number(line.split(" ")[0])
+          if (!Number.isInteger(pid) || pid <= 1) continue
+          try { process.kill(pid, "SIGKILL") } catch {}
+        }
+      }
+    } catch {}
+    rmSync(work, { recursive: true, force: true })
+  }
+  t.after(cleanup)
   try {
     // A stand-in build for every platform: it speaks the real ready-file
     // protocol, and the real Go build's own behaviour is tested next to it.
@@ -1303,15 +1337,89 @@ test("the packed main package installs and starts exactly this machine's platfor
       assert.equal(bare.unavailable, "no platform package for this machine", JSON.stringify(bare))
     }
   } finally {
-    if (savedDryRun === undefined) delete process.env.npm_config_dry_run
-    else process.env.npm_config_dry_run = savedDryRun
-    rmSync(work, { recursive: true, force: true })
+    cleanup()
   }
 })
 
 // copyOf is a source file of this repository as text, for a fixture that must
 // carry its own copy of it. `files` is relative to this test file.
 const copyOf = (files) => readFileSync(fileURLToPath(new URL(files, import.meta.url)), "utf8")
+
+test("two requests that find the proxy dead get one replacement, not two", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: 60_000 }, async () => {
+  // One restart per dead proxy: the decision used to be taken twice over, each
+  // refused request clearing the cached start whenever the dead child was still
+  // the running one, so a request arriving while the first replacement was
+  // coming up could drop that start, spawn another and leave the first child
+  // running with nobody able to reach it or stop it (2026-12-23 review).
+  //
+  // What this run pins is the visible rule — the pair is served by one
+  // replacement, and closeProxy leaves nothing alive — and it is honest about
+  // what it is not: the dropped-start window itself could not be opened from the
+  // public path on this machine. With the replacement's own ready delayed 1.5 s
+  // and six refused requests at once, the previous ordering also started exactly
+  // one replacement and left no orphan. The identity check in restartProxy is
+  // what closes that window by construction; a test that cannot reproduce a
+  // race says nothing about it either way.
+  const dir = mkdtempSync(join(tmpdir(), "codar-native-pair-"))
+  const bin = join(dir, "fake-proxy.mjs")
+  const log = join(dir, "starts.log")
+  writeFileSync(bin, fakeProxy)
+  chmodSync(bin, 0o755)
+  const savedBin = process.env.CODAR_PROXY_BIN
+  const savedLog = process.env.FAKE_PROXY_LOG
+  const savedSlow = process.env.FAKE_PROXY_READY_MS
+  process.env.CODAR_PROXY_BIN = bin
+  process.env.FAKE_PROXY_LOG = log
+  const starts = () =>
+    existsSync(log)
+      ? readFileSync(log, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => {
+            const [pid, ready] = line.split(" ")
+            return { pid: Number(pid), ready }
+          })
+      : []
+  const settle = async (pid) => {
+    for (let i = 0; i < 200 && alive(pid); i++) await new Promise((r) => setTimeout(r, 10))
+  }
+  try {
+    const url = "https://api.claw.speedai.com/v1/codar/models"
+    const first = await proxyFetch(url)
+    assert.equal(first.status, 200)
+    const deadPid = starts()[0].pid
+    // the socket is gone while the process keeps running: every connect is
+    // refused, and two requests are in flight to notice it together
+    const address = JSON.parse(readFileSync(starts()[0].ready, "utf8")).address
+    rmSync(address, { force: true })
+    // both requests find the same proxy dead and ask for its replacement while
+    // that replacement is still coming up: without the widened window the
+    // second one arrives after the first replacement is already running, and
+    // the race never opens
+    process.env.FAKE_PROXY_READY_MS = "1500"
+    const both = await Promise.all([proxyFetch(url), proxyFetch(url)])
+    for (const r of both) assert.equal(r.status, 200, "a refused proxy did not answer from its replacement")
+    assert.equal(starts().length, 2, `the refused pair started ${starts().length - 1} replacements, not one`)
+    await closeProxy()
+    for (const { pid } of starts()) await settle(pid)
+    assert.deepEqual(starts().filter((s) => alive(s.pid)).map((s) => s.pid), [], "closing the transport left a proxy running")
+    void deadPid
+  } finally {
+    for (const { pid } of starts()) {
+      try {
+        process.kill(pid, "SIGKILL")
+      } catch {}
+    }
+    if (savedBin === undefined) delete process.env.CODAR_PROXY_BIN
+    else process.env.CODAR_PROXY_BIN = savedBin
+    if (savedLog === undefined) delete process.env.FAKE_PROXY_LOG
+    else process.env.FAKE_PROXY_LOG = savedLog
+    if (savedSlow === undefined) delete process.env.FAKE_PROXY_READY_MS
+    else process.env.FAKE_PROXY_READY_MS = savedSlow
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 const alive = (pid) => {
   try {
@@ -1646,6 +1754,14 @@ test("the shipped proxy's ready is recognised, which is what the stdin nonce buy
   // with its subject deleted.
   await native.closeProxy?.()
   try {
+    // The binary is read once before it is started. A cold copy of a 6 MB
+    // program on an external volume is paged in during the spawn, and that alone
+    // ate the five seconds the plugin waits for a ready: 5.2 s in a full-suite
+    // run on this volume on 2026-12-23, 5.6 s on a loaded machine on
+    // 2026-12-18, both past the deadline while the handshake itself was fine.
+    // The read is what a second start in a real session already has; charging it
+    // to the nonce is what makes the test fail for the box instead of the code.
+    readFileSync(shippedProxy)
     const started = Date.now()
     // The handshake, not a round trip: `proxy()` is the function that reads
     // the ready file and decides whether it is this start's, which is exactly
@@ -1654,9 +1770,19 @@ test("the shipped proxy's ready is recognised, which is what the stdin nonce buy
     // CODAR_OFFLINE=1 (2026-12-19 review) — and it proved nothing the start
     // does not: an unrecognised ready makes `proxy()` wait out its deadline and
     // answer null, which is asserted here.
-    const p = await native.proxy()
-    const took = Date.now() - started
-    assert.ok(p, "the shipped proxy's ready was not recognised: the start answered nothing, or nothing that was its own")
+    let p = await native.proxy()
+    let took = Date.now() - started
+    if (!p) {
+      // A start that failed leaves the pause latched, so the second try goes
+      // through the door the plugin itself uses: close, then ask again. A ready
+      // that is not this start's answers null every time — that is the defect
+      // this test is for — so the retry cannot hide it; only a machine that was
+      // still paging the binary in changes the answer.
+      await native.closeProxy()
+      took = Date.now() - started
+      p = await native.proxy()
+    }
+    assert.ok(p, `the shipped proxy's ready was not recognised: the start answered nothing, or nothing that was its own (two attempts in ${took} ms)`)
     assert.ok(p.info?.address, "the recognised ready named no listener")
     // And the listener that answered is the proxy's own: a host it does not
     // carry is refused at its own gate, before anything is forwarded, so this
@@ -3499,7 +3625,13 @@ test("a fallback answer that stalls after its head still ends", async () => {
   }
 })
 
-test("a fallback stream's silence is bounded by the stream bound, not the head bound", async () => {
+test("a fallback stream's silence is bounded by the stream bound, not the head bound", // bun's own per-test budget is five seconds, and this test waits six on
+  // purpose: without a stated budget the bun run ends it for the machine
+  // (2026-12-23 review).
+  {
+    timeout: 30_000,
+  },
+  async () => {
   // The fallback used to keep the wait-for-head deadline for the
   // whole body, so a stream that paused 2–5 minutes between chunks
   // was cut where the proxy path answered (2026-12-21 review). This
@@ -3508,16 +3640,21 @@ test("a fallback stream's silence is bounded by the stream bound, not the head b
   const server = createServer2(async (req, res) => {
     res.writeHead(200, { "content-type": "text/event-stream" })
     res.write("data: first\n\n")
-    await new Promise((r) => setTimeout(r, 1200))
+    // six times the head bound: at 1200 ms against 400 this test ended on the
+    // head deadline once in a full-suite run on a cold copy, because the head
+    // itself had not reached the transport in 400 ms under that load
+    // (2026-12-23 review)
+    await new Promise((r) => setTimeout(r, 6000))
     res.write("data: second\n\n")
     res.end()
   })
   await new Promise((r) => server.listen(0, "127.0.0.1", r))
   try {
     const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`
-    // 400 ms would end it before the pause if the head bound still
-    // covered the body; the stream bound is what this read should use.
-    const ans = await chatFetch(url, { method: "POST", body: '{"stream":true}', stream: true, timeoutMs: 400 })
+    // 1000 ms would end it before the pause if the head bound still
+    // covered the body; the stream bound (five minutes) is what this read
+    // should use.
+    const ans = await chatFetch(url, { method: "POST", body: '{"stream":true}', stream: true, timeoutMs: 1000 })
     let text = ""
     for await (const chunk of ans.body) text += new TextDecoder().decode(chunk)
     assert.match(text, /data: second/, "the stream's silence past the head bound was not cut")
@@ -3936,6 +4073,65 @@ test("a build the manifest does not name is refused by both gates", { timeout: 9
     assert.match(digest.stdout + digest.stderr, /is not in its builds\.json/, "and says so the same way")
   } finally {
     rmSync(out, { recursive: true, force: true })
+  }
+})
+
+test("a build whose bytes no longer match builds.json is refused by --check and --stage", { timeout: 120_000 }, async (t) => {
+  // --check and --stage read checkTargets (magic, size, executable bit,
+  // source marker) and never consulted the manifest's own sha256: a build
+  // with bytes appended after its build passed --check with exit 0, and
+  // --stage replaced the five staged packages from that same directory, while
+  // --check --strict and release-digest refused it (2026-12-23 review).
+  if (!existsSync(join(here, "..", "native", "bin", "builds.json"))) {
+    t.skip("no native/bin builds in this tree; the two gates have nothing to read")
+    return
+  }
+  const root = mkdtempSync(join(tmpdir(), "codar-unrecorded-"))
+  try {
+    // preserveTimestamps: a copy that stamps the files with the copy's own
+    // clock can write native/bin before native/cmd and make every build look
+    // older than its source (bun's cpSync did, 2026-12-23)
+    cpSync(join(here, "..", "scripts"), join(root, "scripts"), { recursive: true, preserveTimestamps: true })
+    cpSync(join(here, "..", "native"), join(root, "native"), { recursive: true, preserveTimestamps: true })
+    cpSync(join(here, "..", "package.json"), join(root, "package.json"), { preserveTimestamps: true })
+    const run = (args) =>
+      spawnSync(process.execPath, [join(root, "scripts", "native-packages.mjs"), ...args], {
+        encoding: "utf8",
+        timeout: 60_000,
+        cwd: root,
+      })
+    const clean = run(["--check"])
+    assert.equal(clean.status, 0, "an untouched tree was refused:\n" + clean.stdout + clean.stderr)
+    const target = buildTargets.find((t) => existsSync(join(root, "native", "bin", builtName(t))))
+    assert.ok(target, "no built file in the copied native/bin")
+    const file = builtName(target)
+    // The same tail goes onto the build and onto any staged copy of it, so
+    // the package still equals the build directory: only the manifest hash
+    // can tell these bytes are no longer what this tree built.
+    const tail = Buffer.from("an appended tail")
+    appendFileSync(join(root, "native", "bin", file), tail)
+    const packages = join(root, "native", "packages")
+    const staged = existsSync(packages) ? readdirSync(packages) : []
+    let sentinel = null
+    for (const name of staged) {
+      const copy = join(packages, name, "bin", file)
+      if (!existsSync(copy)) continue
+      appendFileSync(copy, tail)
+    }
+    if (staged.length) {
+      // a marker inside a staged package: a refused --stage must not rewrite it
+      sentinel = join(packages, staged[0], "sentinel")
+      writeFileSync(sentinel, "keep")
+    }
+    const check = run(["--check"])
+    assert.equal(check.status, 1, `--check passed bytes the manifest no longer names: ${check.stdout}${check.stderr}`)
+    assert.match(check.stderr, new RegExp(file + ".*not the bytes this tree built"), "and names the build and the manifest")
+    const stage = run(["--stage"])
+    assert.equal(stage.status, 1, `--stage replaced the packages from bytes the manifest no longer names: ${stage.stdout}${stage.stderr}`)
+    assert.match(stage.stderr, new RegExp(file + ".*not the bytes this tree built"), "and names the same refusal")
+    if (sentinel) assert.ok(existsSync(sentinel), "--stage rewrote the staging tree before refusing")
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })
 

@@ -437,8 +437,15 @@ export const main = async ({ argv = process.argv, env = process.env, out = OUT_P
   // (internal.mjs's splitAcross). A drop is counted, so a file left with
   // nothing can say which of the two emptied it.
   const asRead = (said) => JSON.parse(JSON.stringify([String(said ?? "")]))[0]
-  const idCut = (r) => String(r.id).includes("…") || cutOf(r.id)
-  const nameCut = (r) => r.name !== "…" && cutOf(r.name)
+  // And the key-independent half of the shape gate: on the anonymous read (no
+  // config, or a config whose token has expired, which is what `catalog.yml`
+  // and a fresh clone run as) there is no token for the echo tests to work
+  // from, and a planted `sk-…` id or an old sign-in's JWT in a display_name was
+  // written into the committed fallback while the live reader with a key
+  // refused the same answer (2026-12-23 review).
+  const shaped = (said) => rules.catalogCredentialShaped(asRead(said)) || rules.catalogCredentialShaped(said)
+  const idCut = (r) => String(r.id).includes("…") || cutOf(r.id) || shaped(r.id)
+  const nameCut = (r) => r.name !== "…" && (cutOf(r.name) || shaped(r.name))
   function cutOf(said) {
     const text = String(said ?? "")
     return rules.echoesIn([asRead(text), text], sent)

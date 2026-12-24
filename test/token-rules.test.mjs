@@ -73,10 +73,13 @@ const refreshRoute = (body, status = 200) => ({ "POST /v1/token/refresh": { body
 
 // --- 1. every entrance that hands a token to the host reads the card's claim
 
-test("password and IP verification refuse a token without a username claim", async () => {
+// The IP verification entrance used to be the second row here; it is not a
+// token handover any more (nothing spends the temp token), so the name says the
+// one road this loop runs (2026-12-23 review).
+test("the password login refuses a token without a username claim", async () => {
   for (const entry of [
     ["password", () => login("alice", "pw"), loginRoute({ code: 200, token: SUB_ONLY, username: "alice" })],
-      ]) {
+  ]) {
     const [name, call, routes] = entry
     await withFetch(routes, async () => {
       await assert.rejects(call(), (e) => /账号名/.test(e.message), `${name}: a sub-only token is not a sign-in`)
