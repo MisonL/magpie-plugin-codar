@@ -21,14 +21,12 @@
 
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { randomBytes } from "node:crypto"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
-import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 
-import { DEFAULT_CAPTCHA_ID, startSignIn } from "../lib/signinpage.mjs"
+import { startSignIn } from "../lib/signinpage.mjs"
 import { SCENE_MAX, wechatQrOf } from "../lib/internal.mjs"
 
 const GIF = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"

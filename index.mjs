@@ -82,6 +82,7 @@ import {
   deepCodes,
   isDayWord,
   refusalSaid,
+  refusalSaidWithin,
   dayClaimSaid,
   dayOpenSaid,
   sentencesWithin,
@@ -1416,6 +1417,11 @@ export async function CodarPlugin(input) {
         // before the word list is read, so the failure word inside a denial
         // does not veto the claim. Only error-shaped nouns: "no points were
         // added" is a different statement and must stay readable.
+        // The shared walk reads the fields a sentence can sit in — message, msg,
+        // error, detail — at each node of the wrapper chain; it does not read an
+        // arbitrary field, and it does not read arrays (2026-12-25 review: a
+        // sentence in `detail: [...]` or in a `reason` field is not seen by any
+        // reader, which is one answer from all of them rather than two).
         // The failure wording is read by one shared reader (failureSaid in
         // lib/internal.mjs), so the daily check-in and the SMS send read the
         // same sentence the same way; the local names keep the call sites
@@ -1621,6 +1627,12 @@ export async function CodarPlugin(input) {
           // 「今天已签到，昨天还没签到」 the earlier gate read the second clause and
           // turned a landed day into a failure the host retries every 30 minutes
           // (2026-12-24 re-review; measured both orders beside a 400 with a wait).
+          //
+          // What pins that order: the `both` / `bothEnglish` lines in test/plugin.test.mjs's
+          // "a 200 that says the day is still open is not a claim" and the card row for
+          // 「今天已签到，今天还没有领取」. Reverting either half — this return, or
+          // dayOpenSaid's !ALREADY_CLAIMED — leaves every other row green and flips exactly
+          // those (2026-12-25 review: measured by reverting each half on its own).
           if (m) return negatedAt(words, m.index, true)
           return NOT_CLAIMED.test(head(words))
         }
@@ -2474,9 +2486,18 @@ export async function CodarPlugin(input) {
         // asking the same sentence through the same list, answered `failed`
         // (2026-12-24 re-review; the card read no words at all before this).
         const state = signStateOf(data)
+        // A refusal in this same body stops the prose from deciding anything. The
+        // boolean may still be shown — `isSigned` is the vendor's own field for the
+        // day, and the row answers "is today claimed", not "did the last request
+        // work" — but a sentence beside 「系统繁忙」 is not evidence, and the check-in
+        // refuses that body outright, so the two readers must not let one of its
+        // sentences flip the row (2026-12-25 review). `refusalSaid` is the words-only
+        // half: a bare "try again later" beside a statement does not silence it
+        // (ADVICE_WORDS belongs to failureSaid alone).
+        const saidRefusal = refusedWord || refusalSaidWithin(status)
         const claimedSaid = claimWord || dayClaimSaid(status)
         const dayOpen = dayOpenSaid(status) && !claimedSaid
-        const signed = state === false && claimedSaid && !refusedWord ? true : state === true && dayOpen ? false : state
+        const signed = state === false && claimedSaid && !saidRefusal ? true : state === true && dayOpen && !saidRefusal ? false : state
         if (signed !== null) {
           // Seconds must first be statable, and within what check-in can
           // state: when not (absent, 0, or too large for the calendar to

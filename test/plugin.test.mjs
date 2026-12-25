@@ -37,7 +37,6 @@ const {
   restricted,
   retryAfterOf,
   signStateOf,
-  signedIn,
   runningActivities,
   freeModelOf,
   scrubLine,
@@ -45,7 +44,6 @@ const {
   cutKey,
   echoesKey,
   echoesIn,
-  windowsOf,
   WINDOWS_OF,
   decodedCarriesKey,
   cutProjected,
@@ -71,7 +69,6 @@ const {
   MAX_MODELS,
   MAX_ANSWER_BYTES,
   MAX_SCRUB_CHARS,
-  unusableKey,
   login,
   refreshToken,
   LOGIN_PATH,
@@ -5952,6 +5949,22 @@ test("the day stated open in words is not drawn as claimed", async () => {
   assert.equal(await row({ code: 200, data: { isSigned: false }, message: "昨天已签到" }), "今天还没领，现在可以领", "a claim about another day is not this day's")
   assert.equal(await row({ code: 200, data: { isSigned: false }, message: "活动奖励已领取" }), "今天还没领，现在可以领", "a reward claimed is not the day claimed")
   assert.equal(await row({ code: 200, data: { isSigned: false } }), "今天还没领，现在可以领", "a stated false is still no words needed")
+  // the same disclaimed condition words the check-in now reads as asides: one
+  // question, one answer (2026-12-25 review — before the tiers split, each of these
+  // bodies drew 今天已领 here while check-in answered `failed` for it)
+  assert.equal(await row({ code: 200, data: { isSigned: true }, message: "签到成功，无效时段不计入" }), "今天已领", "an aside about 无效 does not open the day")
+  assert.equal(await row({ code: 200, data: { isSigned: true }, message: "签到成功，未触发风控" }), "今天已领", "a negated 风控 is not a refusal")
+  assert.equal(await row({ code: 200, data: { isSigned: true }, message: "今日已签到，频率限制未命中" }), "今天已领", "a rate limit that did not hit is not a refusal")
+  assert.equal(await row({ code: 200, data: { isSigned: true }, message: "Checked in done, maintenance ended." }), "今天已领", "the same in English")
+  // where a claim sentence and a denial share the body, the claim is what the row
+  // shows — the ordering inside dayOpenSaid, pinned nowhere else (2026-12-25 review:
+  // dropping its !ALREADY_CLAIMED guard flipped this row and left the whole
+  // check-in table green)
+  assert.equal(await row({ code: 200, data: { isSigned: true }, message: "今天已签到，今天还没有领取" }), "今天已领", "a denial beside the day's claim does not flip the row")
+  // and a refusal in the body silences the prose in both directions: the row keeps
+  // the state field and does not let a sentence move it (the check-in refuses the
+  // same body outright)
+  assert.notEqual(await row({ code: 200, data: { isSigned: false }, message: "今天已领取，系统繁忙" }), "今天已领", "a claim sentence beside a refusal does not draw 已领")
   assert.equal(await row({ code: 200, message: "今天还没有签到" }), null, "a body that names no state still draws no row")
 })
 
@@ -7262,6 +7275,22 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // absence alone (2026-12-24 re-review: bare 不存在 and `invalid` refused these)
     ["an aside with 不存在", { code: 200, message: "今日已签到，不存在重复领取" }],
     ["an aside with invalid", { code: 200, message: "Check-in successful. Invalid streaks are not counted." }],
+    // The state tier names a *condition*, not this request's result, so a clause that
+    // disclaims the condition is not a refusal of the day: 「签到成功，超时不算」 says the
+    // timeout did not apply. The bare words over-reached until the 2026-12-25 review,
+    // which measured each of these beside the card's row for the same body: the
+    // check-in said failed and the row said 今天已领 — two readers, one question.
+    ["a disclaimed 无效", { code: 200, message: "签到成功，无效时段不计入" }],
+    ["a disclaimed 风控", { code: 200, message: "签到成功，未触发风控" }],
+    ["a disclaimed 超时", { code: 200, message: "签到成功，超时不算" }],
+    ["a disclaimed 频率", { code: 200, message: "今日已签到，频率限制未命中" }],
+    ["a disclaimed 维护", { code: 200, message: "今天已签到，维护已完成" }],
+    ["maintenance ended", { code: 200, message: "Checked in done, maintenance ended." }],
+    // A sentence about something else's absence is not the day's own denial either:
+    // the day-open list carried a bare 领 for one release, which read 「今天没有领券入口」
+    // as "today is unclaimed" and retried a landed day (2026-12-25 review).
+    ["a marketing aside", { code: 200, message: "今天没有领券入口" }],
+    ["a 领导 aside", { code: 200, message: "今日没有领导签字" }],
   ]) {
     const r = await read(body)
     assert.notEqual(r.outcome, "failed", `${label}: the day's own claim stands (${JSON.stringify(r)})`)
@@ -7273,10 +7302,41 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["签到未开始", { code: 200, data: { message: "签到未开始" } }],
     ["今日签到未开放", { code: 200, message: "今日签到未开放" }],
     ["English, not open", { code: 200, message: "The check-in is not open yet" }],
+    // The subject-anchored English branch dropped the bare statement entirely:
+    // 「Not claimed yet」 is the whole sentence, with no "I/you/today" to anchor on, and
+    // the Chinese side has a whole-sentence branch for exactly that shape. Restored
+    // symmetrically on 2026-12-25 (a 188e6ff comparison run reads these three as
+    // `failed` and this tree read them `claimed` before the branch came back).
+    ["English, bare claim", { code: 200, message: "Not claimed yet" }],
+    ["English, bare check-in", { code: 200, message: "Not checked in" }],
+    ["English, bare signed", { code: 200, message: "Have not signed in yet" }],
   ]) {
     const r = await read(body)
     assert.equal(r.outcome, "failed", `${label}: a window that has not opened is not a settled day`)
   }
+  // A state word nobody disclaims is still a refusal, and the outcome tier is
+  // unconditional: narrowing the asides must not quiet a real one (2026-12-25
+  // review — the pair to the disclaimed table above).
+  for (const [label, body] of [
+    ["繁忙", { code: 200, data: { isSigned: true }, message: "系统繁忙，请稍后再试" }],
+    ["频繁", { code: 200, data: { isSigned: true }, message: "操作频繁，请稍后再试" }],
+    ["不可用", { code: 200, message: "服务不可用" }],
+    ["拒绝", { code: 200, message: "访问被拒绝" }],
+    ["超时", { code: 200, message: "请求超时，请稍后重试" }],
+    ["错误", { code: 200, message: "验证码错误" }],
+    ["风控", { code: 200, message: "触发风控，请稍后再试" }],
+  ]) {
+    const r = await read(body)
+    assert.equal(r.outcome, "failed", `${label}: a state word the sentence does not disclaim is still a refusal`)
+  }
+  // where the day's own claim and a denial of something else are both in the body,
+  // the claim is what settles it — the priority inside claimDenied, and the card's
+  // row answers the same way (2026-12-25 review: reverting either half of that
+  // ordering alone left every row above green, so these two lines are its pin).
+  const both = await read({ code: 400, message: "今天已签到，今天还没有领取", data: { retry_after: 86000 } })
+  assert.equal(both.outcome, "done", "the day's claim outranks the denial beside it")
+  const bothEnglish = await read({ code: 400, message: "Already checked in today. You have not claimed.", data: { retry_after: 86000 } })
+  assert.equal(bothEnglish.outcome, "done", "and the same in the other language")
   // the other side: a 200 that says the day is already claimed is not a new
   // claim. It was read as one — a claimed outcome over a day that had already
   // been settled, with a credit of 0.
@@ -9231,7 +9291,7 @@ test("a missing Bun is a skip, and --require-bun makes it exit 2", { skip: proce
   assert.equal(required.status, 2, `a required Bun that is missing is "could not run": ${required.stdout}${required.stderr}`)
 })
 
-test("the gate fails a release run without builds, and skips the check otherwise", { skip: process.platform === "win32" || Boolean(process.env.CODAR_TARBALL_GATE) || Boolean(process.versions.bun), timeout: 600000 }, async () => {
+test("the gate fails a release run without builds, and skips the check otherwise", { skip: process.platform === "win32" || Boolean(process.env.CODAR_TARBALL_GATE) || Boolean(process.versions.bun), timeout: 1_500_000 }, async () => {
   // The install check needs native/bin, and a tree without it used to report
   // the platform packages as "not installed" and exit 0: a dry run and a fresh
   // clone both passed a check they never ran. A release run
@@ -9260,6 +9320,11 @@ test("the gate fails a release run without builds, and skips the check otherwise
     // twice (node, then bun): about a minute alone, and several under a machine
     // running other suites. The point of the two runs is the exit code and the
     // message, so the bound is generous — a killed run says nothing either way.
+    // Four children at 280 s each is 1,120 s, which is more than the 600 s budget
+    // this test carried, so a loaded machine could hit the budget before a child
+    // hit its own bound (2026-12-25 review: the budget is 1,500 s now). And a red
+    // sibling test makes this one red by construction — it packs this same tree
+    // — so read the inner failure's name before blaming the gate.
     // Skipped under bun for the same reason as the two gate tests above: the
     // child is bun itself (not the node entry point) and the full packed suite
     // took 273 s on this machine (2026-12-23 review); the node run pins it.

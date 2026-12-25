@@ -3074,7 +3074,7 @@ test("a release ships each build as its own package, and the main package names 
     // is broken" and turned a job red for a third party — the thing
     // catalog.yml's header was written to avoid (2026-12-15 review).
     const unreachable =
-      /socket disconnected|socket hang up|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|ECONNREFUSED|certificate|Client network|the registry answered (?:429|5\d\d)|the registry at \S+ (?:did not answer|could not be asked)/i
+      /socket disconnected|socket hang up|socket is closed|ERR_SOCKET_CLOSED|ECONNABORTED|other side closed|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|ECONNREFUSED|certificate|Client network|the registry answered (?:429|5\d\d)|the registry at \S+ (?:did not answer|could not be asked)/i
     try {
       assert.deepEqual(took([{ name: "magpie-plugin-codar-darwin-x64" }], "0.3.0"), ["magpie-plugin-codar-darwin-x64"], "a taken version was not seen as taken")
       assert.deepEqual(took([{ name: "magpie-plugin-codar-darwin-x64" }], "9.9.99"), [], "an unpublished version was seen as taken")

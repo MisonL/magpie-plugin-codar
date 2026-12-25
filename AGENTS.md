@@ -53,7 +53,7 @@ cd native && out=$(gofmt -l .) && test -z "$out"  # formatted; captured, so a go
 node scripts/build-native.mjs --check --strict   # every binary is from this source
 node scripts/native-packages.mjs --check         # the five staged packages match
                                               # (stage first: native-packages --stage)
-node scripts/tarball.mjs --require-bun --require-builds   # pack, install, run inside
+CODAR_OFFLINE=1 node scripts/tarball.mjs --require-bun --require-builds   # pack, install, run inside
 node scripts/catalog.mjs --check                 # reads the public endpoint; no token needed
 ```
 
@@ -100,6 +100,12 @@ Measured gaps, not open bugs. Do not "fix" them by guessing:
   invalidate the first, and the status poll answers `waiting` for both. The
   page drops a replaced scene's answer anyway — that guard is about showing
   the right code.
+- **A state word beside its own disclaimer is not a refusal.** the word list in
+  `lib/internal.mjs` used to be one flat list (`REFUSAL_OUTCOME` + `REFUSAL_STATE` now), so 「签到成功，无效时段不计入」 and 「未触发风控」 refused the day while
+  the card said 今天已领 (2026-12-25 review). The condition tier now skips a word a
+  negator stands in front of, or a clause disclaims right after; the outcome tier
+  (失败, did not succeed, fail) never is skipped. When adding a word to the condition
+  tier, ask what a sentence that says the condition *did not apply* looks like.
 - **Which reading of the sidecar's proxy branch is historic.** The 2026-12-24
   re-read against 0.3.27 corrected `native/cmd/codar-proxy/main.go`: the branch that
   zeroes `Proxy` is `CODAR_MODE != "desktop" && requiresDirect(base)`, and the
@@ -145,6 +151,12 @@ Each one has already cost an afternoon; the rule is what to do next time.
   plain SIGKILL leaves helpers re-parented to 1 holding the stderr pipe and
   node waits on it forever. If a run hangs, look for `magpie-page-*` profiles
   and orphaned `Chrome Helper` processes.
+- `the gate fails a release run without builds` **inherits every other failure in
+  the tree**: it copies this tree and runs the whole packed suite inside it, so a red
+  sibling anywhere makes it red too (status 1, not a timeout). Seen three times
+  2026-12-25 while other work was in flight. Read its message for the *inner* failure
+  name before believing anything about the gate; a genuinely slow run says `signal
+  SIGTERM`/null status against the child's own bound instead.
 - `scripts/tarball.mjs` packs and installs: the slowest test, minutes on a
   loaded or external-disk machine, and the one that fails when another npm run
   holds the cache.

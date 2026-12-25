@@ -55,7 +55,7 @@
     "native": "node scripts/build-native.mjs",
     "native:all": "node scripts/build-native.mjs --all",
     "native:test": "cd native && go test ./...",
-    "prepublishOnly": "node scripts/build-native.mjs --check --strict && node scripts/build-native.mjs --buildinfo && node scripts/tarball.mjs --require-bun --require-builds && node scripts/native-packages.mjs --check",
+    "prepublishOnly": "CODAR_OFFLINE=1 node scripts/build-native.mjs --check --strict && node scripts/build-native.mjs --buildinfo && CODAR_OFFLINE=1 node scripts/tarball.mjs --require-bun --require-builds && node scripts/native-packages.mjs --check",
     "native:pack": "node scripts/native-packages.mjs"
   },
   "optionalDependencies": {

@@ -260,7 +260,7 @@ since nothing is ever going to appear in it.
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.8–6.7 MB build (2.4–2.8 MB of tarball — the win32 build
 sits at the top of the unpacked range, so re-measure these numbers whenever the
-proxy grows — plus the main package's 330 kB, measured 2026-12-25) instead of all five: 31.1 MB unpacked
+proxy grows — plus the main package's 333 kB, measured 2026-12-25) instead of all five: 31.1 MB unpacked
 (31,064,190 B) became 5.8–6.7 MB on disk and a 13.1 MB download (13,084,672 B) became 2.4–2.8 MB. The `cpu` field is
 npm's spelling — `x64`, never Go's `amd64`, which npm refuses outright with
 `EBADPLATFORM` — while the binary inside keeps the Go-flavoured file name
@@ -295,10 +295,16 @@ What the proxy does, briefly: it listens on a private socket in the temp directo
 
 The proxy is a rebuild of the Codar desktop sidecar's provider client (the
 0.3.13 binaries, re-read through 0.3.27): the sidecar's `http.DefaultTransport.Clone()` shape, with the
-TLS floor at 1.2, its last-known-address `DialContext`, and a direct connection
-to the gateway with `HTTP(S)_PROXY` ignored — reached by the desktop through
-internal/cloudnet's scoped transport (`(*Manager).newTransport` clones a transport
-and zeroes its `Proxy`), and by this program in one step at `applyProxyPolicy`. It is built with Go 1.24.3 where
+TLS floor at 1.2, its last-known-address `DialContext`, and a direct connection to
+**every** host in the desktop's official set with `HTTP(S)_PROXY` ignored. The desktop
+gets there through internal/cloudnet: `newProviderHTTPClient`'s own branch is
+`CODAR_MODE != "desktop" && requiresDirect(base)`, so in desktop mode it leaves the
+clone's `Proxy` alone and hands the transport to the scoped wrap, whose
+`(*Manager).newTransport` clones a transport and zeroes its `Proxy` — and the set that
+routes a request there, `cloudnet.officialHosts`, is the same four names this proxy
+allowlists (their addresses are the four `mapassign` calls in `cloudnet.init`,
+transport.go:24-27, read out of both 0.3.27 binaries on 2026-12-25). This program
+decides the same question in one step at `applyProxyPolicy`, off the same set. It is built with Go 1.24.3 where
 the macOS and Linux sidecars are, and Go 1.26.7 over a `go 1.24` module where
 the Windows one is, reproducing that sidecar's `DefaultGODEBUG`
 (`tlssecpmlkem=0` among them). Both toolchains were re-read from the current
@@ -510,6 +516,11 @@ A few things that have to be done in this order:
   The no-argument run stages from the current `native/bin` and `package.json`;
   `--publish` stages the same set again before uploading.
 
+The two gate commands carry `CODAR_OFFLINE=1`: the packed suite inside them asks
+the registry only about reachability, and a publish should not stop because a third
+party had a bad minute (measured 2026-12-25: an unprefixed run took the bun half's
+`Socket is closed` as a broken preflight and exited 1).
+
 `prepublishOnly` runs `build-native --check --strict` (a build must exist for
 every platform, be newer than the proxy's source, and carry this tree's source
 fingerprint — a copied binary refreshes an mtime, and the fingerprint is what a
@@ -553,7 +564,7 @@ stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
 the test suite (`test/` and `main_test.go`): those are 56.4% of the unpacked
-package (1,299,391 B of its 2,302,543 B, measured 2026-12-25) and no user imports them.
+package (1,305,220 B of its 2,315,869 B, measured 2026-12-25) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are
