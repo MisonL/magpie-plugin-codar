@@ -5965,6 +5965,14 @@ test("the day stated open in words is not drawn as claimed", async () => {
   // the state field and does not let a sentence move it (the check-in refuses the
   // same body outright)
   assert.notEqual(await row({ code: 200, data: { isSigned: false }, message: "今天已领取，系统繁忙" }), "今天已领", "a claim sentence beside a refusal does not draw 已领")
+  // the ordering the hook uses, in the row: a denial first does not cancel the claim
+  // that follows it, and a claim written in English or in the card's own bare 领 is
+  // still a claim (2026-12-25 review: the row vetoed DAY_CLAIMED on ANY denial in the
+  // sentence, so these three drew 还没领 while check-in answered `done` for the body)
+  assert.equal(await row({ code: 200, data: { isSigned: false }, message: "今天还没有领取，今天已签到" }), "今天已领", "the claim after the denial is still the day's claim")
+  assert.equal(await row({ code: 200, data: { isSigned: false }, message: "Already signed today" }), "今天已领", "the claim in English outranks a false boolean")
+  assert.equal(await row({ code: 200, data: { isSigned: false }, message: "今日已领" }), "今天已领", "the card's own short wording counts as the claim")
+  assert.match(await row({ code: 200, data: { code: "already_claimed", isSigned: false, message: "今天还没有领取", retry_after: 3600 } }), /今天已领/, "a claim stated by code is what the row shows")
   assert.equal(await row({ code: 200, message: "今天还没有签到" }), null, "a body that names no state still draws no row")
 })
 
@@ -7286,6 +7294,23 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a disclaimed 频率", { code: 200, message: "今日已签到，频率限制未命中" }],
     ["a disclaimed 维护", { code: 200, message: "今天已签到，维护已完成" }],
     ["maintenance ended", { code: 200, message: "Checked in done, maintenance ended." }],
+    ["an announcement, not a refusal", { code: 200, message: "维护公告已发布，今日签到成功" }],
+    ["a window that does not bite", { code: 200, message: "维护窗口不影响今日，签到成功" }],
+    // the negator and the condition separated by a quantified noun (「未触发任何限流」):
+    // the before window was three characters wide, so this one clause was read as a
+    // refusal while 「未触发风控」 two characters wide was not (2026-12-25 review).
+    ["a negated 限流 with a 任何", { code: 200, message: "签到成功,未触发任何限流" }],
+    // the condition noun heading some other thing: a rate, a measure, a removed
+    // outlier, a raised threshold, a path in a link. The first cut read the word
+    // wherever it sat, so every one of these refused a day that had landed
+    // (2026-12-25 review, seven bodies).
+    ["an error *rate*, not an error", { code: 200, message: "今日签到成功，错误率 0%" }],
+    ["a busyness *measure*", { code: 200, message: "系统繁忙度较低，签到成功" }],
+    ["removed outliers", { code: 200, message: "异常值已剔除，本次签到成功" }],
+    ["a raised threshold", { code: 200, message: "限流阈值已提升，本次签到成功" }],
+    ["an updated list", { code: 200, message: "风控名单已更新，今日签到成功" }],
+    ["a path in a link", { code: 200, message: "详见 speedai.com/maintenance 页面，签到成功" }],
+    ["an error *code* of 0", { code: 200, message: "错误码为 0，今日签到成功" }],
     // A sentence about something else's absence is not the day's own denial either:
     // the day-open list carried a bare 领 for one release, which read 「今天没有领券入口」
     // as "today is unclaimed" and retried a landed day (2026-12-25 review).
@@ -7310,6 +7335,10 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["English, bare claim", { code: 200, message: "Not claimed yet" }],
     ["English, bare check-in", { code: 200, message: "Not checked in" }],
     ["English, bare signed", { code: 200, message: "Have not signed in yet" }],
+    // the other side of the same character: 「今天没有领」 with a clause after it is the day
+    // stated open, and the first cut of the fix (anchoring 领 to the end of the
+    // sentence) dropped exactly that shape (2026-12-25 review; 188e6ff read it `failed`)
+    ["an open 领 with a tail", { code: 200, message: "今天没有领，明天再来" }],
   ]) {
     const r = await read(body)
     assert.equal(r.outcome, "failed", `${label}: a window that has not opened is not a settled day`)
@@ -7325,6 +7354,19 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["超时", { code: 200, message: "请求超时，请稍后重试" }],
     ["错误", { code: 200, message: "验证码错误" }],
     ["风控", { code: 200, message: "触发风控，请稍后再试" }],
+    // a reassurance in the NEXT clause is not a disclaimer of this one's refusal:
+    // the first cut of the after window crossed commas, so these four read as asides
+    // (2026-12-25 review — 「服务维护中，未发生数据丢失」 is a maintenance refusal that
+    // adds that nothing was lost, and "unavailable, error cleared" is the same shape
+    // in English)
+    ["维护 + next-clause reassurance", { code: 200, message: "服务维护中，未发生数据丢失" }],
+    ["繁忙 + next-clause reassurance", { code: 200, message: "系统繁忙，未影响其他用户" }],
+    ["超时 + next-clause reassurance", { code: 200, message: "请求超时，未发生重试" }],
+    ["English, error cleared", { code: 200, message: "The service is unavailable, error cleared" }],
+    // the same denial with the noun first: 「不存在的用户」 is 「手机号不存在」 said the other
+    // way round, and neither branch of the list knew it (2026-12-25 review)
+    ["不存在的用户", { code: 200, message: "不存在的用户，请核对手机号" }],
+    ["未注册的账号", { code: 200, message: "该账号未注册，无法领取" }],
   ]) {
     const r = await read(body)
     assert.equal(r.outcome, "failed", `${label}: a state word the sentence does not disclaim is still a refusal`)
@@ -7333,6 +7375,13 @@ test("a wording the plugin has never seen is still the day already claimed", asy
   // the claim is what settles it — the priority inside claimDenied, and the card's
   // row answers the same way (2026-12-25 review: reverting either half of that
   // ordering alone left every row above green, so these two lines are its pin).
+  // a claim stated by *code* ranks like a claim stated in words: the card's row read
+  // the code and said 今天已领 while the hook read the sentence and said `failed`, so
+  // magpie re-asked a day the vendor had closed (2026-12-25 review)
+  const byCode = await read({ code: 200, data: { code: "already_claimed", isSigned: false, message: "今天还没有领取", retry_after: 3600 } })
+  assert.equal(byCode.outcome, "done", "the code states the claim, the sentence does not cancel it")
+  const byCodeEnglish = await read({ code: 200, data: { code: "Already-Claimed", isSigned: false, message: "You have not claimed yet", retry_after: 3600 } })
+  assert.equal(byCodeEnglish.outcome, "done", "the same in the other language, and in the rewritten case")
   const both = await read({ code: 400, message: "今天已签到，今天还没有领取", data: { retry_after: 86000 } })
   assert.equal(both.outcome, "done", "the day's claim outranks the denial beside it")
   const bothEnglish = await read({ code: 400, message: "Already checked in today. You have not claimed.", data: { retry_after: 86000 } })

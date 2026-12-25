@@ -51,7 +51,7 @@
     "test": "node --test test/guarded.test.mjs test/native.test.mjs test/plugin.test.mjs test/signinpage-ui.test.mjs test/style.test.mjs test/token-rules.test.mjs",
     "catalog": "node scripts/catalog.mjs",
     "catalog:check": "node scripts/catalog.mjs --check",
-    "test:tarball": "node scripts/tarball.mjs",
+    "test:tarball": "CODAR_OFFLINE=1 node scripts/tarball.mjs",
     "native": "node scripts/build-native.mjs",
     "native:all": "node scripts/build-native.mjs --all",
     "native:test": "cd native && go test ./...",

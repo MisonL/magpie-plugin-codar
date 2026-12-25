@@ -260,7 +260,7 @@ since nothing is ever going to appear in it.
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.8–6.7 MB build (2.4–2.8 MB of tarball — the win32 build
 sits at the top of the unpacked range, so re-measure these numbers whenever the
-proxy grows — plus the main package's 333 kB, measured 2026-12-25) instead of all five: 31.1 MB unpacked
+proxy grows — plus the main package's 335 kB, measured 2026-12-25) instead of all five: 31.1 MB unpacked
 (31,064,190 B) became 5.8–6.7 MB on disk and a 13.1 MB download (13,084,672 B) became 2.4–2.8 MB. The `cpu` field is
 npm's spelling — `x64`, never Go's `amd64`, which npm refuses outright with
 `EBADPLATFORM` — while the binary inside keeps the Go-flavoured file name
@@ -516,10 +516,18 @@ A few things that have to be done in this order:
   The no-argument run stages from the current `native/bin` and `package.json`;
   `--publish` stages the same set again before uploading.
 
-The two gate commands carry `CODAR_OFFLINE=1`: the packed suite inside them asks
-the registry only about reachability, and a publish should not stop because a third
-party had a bad minute (measured 2026-12-25: an unprefixed run took the bun half's
-`Socket is closed` as a broken preflight and exited 1).
+The two packed runs carry `CODAR_OFFLINE=1` (`prepublishOnly`'s tarball step and
+`npm run test:tarball`, pinned by a guard in `test/style.test.mjs`): the suite inside
+them asks the registry only whether a version is taken, and a publish should not stop
+because a third party had a bad minute. The skip list the online path uses is the
+fallback for people who run the gate without the flag — it knows `Socket is closed`,
+`ERR_SOCKET_CLOSED`, `ECONNABORTED`, `other side closed` and `the registry did not
+answer`, and a table test in both directions pins it (`test/native.test.mjs`). The
+first cut of that list was written from one run's output (2026-12-25, bun's socket
+spellings); a second attempt against a listening-but-deaf local registry on
+2026-12-25 produced `the registry did not answer within 10 s` on both runtimes
+instead, so the list is what has been seen, not a proven mechanism, and the flag is
+what actually protects a release.
 
 `prepublishOnly` runs `build-native --check --strict` (a build must exist for
 every platform, be newer than the proxy's source, and carry this tree's source
@@ -564,7 +572,7 @@ stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
 the test suite (`test/` and `main_test.go`): those are 56.4% of the unpacked
-package (1,305,220 B of its 2,315,869 B, measured 2026-12-25) and no user imports them.
+package (1,314,728 B of its 2,332,896 B, measured 2026-12-25 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes, so compare it against the same run) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are

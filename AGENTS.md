@@ -70,6 +70,15 @@ So: when you touch a reader, ask what the *other* readers of that shape do, and
 put the shared walk in one place. `test/plugin.test.mjs` has a table test that
 holds three of them to the same answer.
 
+The word list in `lib/internal.mjs` is the same shape: `REFUSAL_OUTCOME` (this
+request failed — unconditional) and `REFUSAL_STATE` (a condition was there — read
+only where its own clause does not disclaim it and where the word is the clause's
+predicate, not the head of a noun: 「错误率 0%」 is a measure, 「未触发任何限流」 is a
+denial). A flat list refused 「签到成功，无效时段不计入」 while the card's row said
+今天已领 (2026-12-25 reviews). When adding a word to the state tier, ask
+what a sentence saying that condition *did not apply* looks like, and what a
+sentence naming some other thing with the same noun looks like.
+
 ## Vendor facts worth not re-deriving
 
 - Two hosts, and the split matters. `API` is `https://api.claw.speedai.com`
@@ -100,12 +109,6 @@ Measured gaps, not open bugs. Do not "fix" them by guessing:
   invalidate the first, and the status poll answers `waiting` for both. The
   page drops a replaced scene's answer anyway — that guard is about showing
   the right code.
-- **A state word beside its own disclaimer is not a refusal.** the word list in
-  `lib/internal.mjs` used to be one flat list (`REFUSAL_OUTCOME` + `REFUSAL_STATE` now), so 「签到成功，无效时段不计入」 and 「未触发风控」 refused the day while
-  the card said 今天已领 (2026-12-25 review). The condition tier now skips a word a
-  negator stands in front of, or a clause disclaims right after; the outcome tier
-  (失败, did not succeed, fail) never is skipped. When adding a word to the condition
-  tier, ask what a sentence that says the condition *did not apply* looks like.
 - **Which reading of the sidecar's proxy branch is historic.** The 2026-12-24
   re-read against 0.3.27 corrected `native/cmd/codar-proxy/main.go`: the branch that
   zeroes `Proxy` is `CODAR_MODE != "desktop" && requiresDirect(base)`, and the
@@ -122,6 +125,14 @@ Measured gaps, not open bugs. Do not "fix" them by guessing:
   tokens can meet `403 client_not_supported`, both vendor policy the plugin
   only translates; the free-model claim has no campaign to claim from
   (`activities/mine` answered 200 with zero activities).
+- **Whether any of the condition-tier wording is the vendor's.** The disclaimer,
+  compound and comma rules in `lib/internal.mjs` were written against sentences this
+  repository invented (2026-12-25 review: every one of them is a class, not a corpus).
+  What is measured is the endpoint's own pair — 「发送过于频繁」 as refusal, `0` as
+  success — and the two orders of the missing-target denial. A live capture of the
+  vendor's prose for a rate limit, a maintenance window or an invalid field would let
+  the list shrink; until then the rule is "read the clause, not the word", and a new
+  word wants a sentence that says the condition did not apply.
 - **The check-in's success path** is claimed by the desktop at 09:32:3x
   Beijing every morning, about three seconds after the window opens, so a
   run from here never sees it. Two consecutive `until` values were exactly
@@ -155,8 +166,10 @@ Each one has already cost an afternoon; the rule is what to do next time.
   the tree**: it copies this tree and runs the whole packed suite inside it, so a red
   sibling anywhere makes it red too (status 1, not a timeout). Seen three times
   2026-12-25 while other work was in flight. Read its message for the *inner* failure
-  name before believing anything about the gate; a genuinely slow run says `signal
-  SIGTERM`/null status against the child's own bound instead.
+  name before believing anything about the gate: `status 1` with a `(fail)` line in the
+  embedded output is inheritance. A real timeout shows `status null`, and only one of
+  the four assertions also prints `signal SIGTERM` — the other three print the captured
+  streams alone (2026-12-25 review).
 - `scripts/tarball.mjs` packs and installs: the slowest test, minutes on a
   loaded or external-disk machine, and the one that fails when another npm run
   holds the cache.

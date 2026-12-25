@@ -15,7 +15,7 @@
 //
 // Usage: node scripts/check-packed-install.mjs   (exit 0 = installed and ran)
 //        CODAR_NATIVE_OUT names where the builds are, as everywhere else.
-import { execFileSync, spawn, spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { request as httpRequest } from "node:http"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"

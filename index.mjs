@@ -83,6 +83,7 @@ import {
   isDayWord,
   refusalSaid,
   refusalSaidWithin,
+  dayClaimNode,
   dayClaimSaid,
   dayOpenSaid,
   sentencesWithin,
@@ -1564,7 +1565,7 @@ export async function CodarPlugin(input) {
           const deepWords = saidBy(inner)
           const deepCode = codeOf(inner?.code)
           const deepWord = errorCodeOf(inner)
-          return claimedWord(deepWords) && alreadyFirst(deepWords) && !claimDenied(deepWords) && !saidNo(inner?.success) && (deepCode === 400 || deepCode === 200 || Number.isNaN(deepCode)) && (!deepWord || isDayWord(deepWord))
+          return claimedWord(deepWords) && alreadyFirst(deepWords) && !claimDenied(deepWords, Boolean(dayClaimNode(inner))) && !saidNo(inner?.success) && (deepCode === 400 || deepCode === 200 || Number.isNaN(deepCode)) && (!deepWord || isDayWord(deepWord))
         }
         // the wait a deep answer states, read where the daily-sign body carries
         // it (the inner object, or the wrapper's own retry_after)
@@ -1614,7 +1615,7 @@ export async function CodarPlugin(input) {
         // on both the 2xx and the HTTP-error path, and a bare code:200 —
         // because the pair alone settles a day the vendor said was not
         // claimed, and the card then reports a claim that never happened.
-        const claimDenied = (words) => {
+        const claimDenied = (words, codeClaimed = false) => {
           const m = ALREADY_CLAIMED.exec(head(words))
           // The day stated as open is the day not claimed: a plain 「今天还没有
           // 签到」 beside code:200 settled the day through this gate's absence
@@ -1634,6 +1635,11 @@ export async function CodarPlugin(input) {
           // dayOpenSaid's !ALREADY_CLAIMED — leaves every other row green and flips exactly
           // those (2026-12-25 review: measured by reverting each half on its own).
           if (m) return negatedAt(words, m.index, true)
+          // A claim the answer states by *code* ranks the same way its wording
+          // does: `{code:200, data:{code:"already_claimed", message:"今天还没有领取"}}`
+          // settled 「今天已领」 on the card and `failed` here, and magpie re-asked a day
+          // the vendor had closed (2026-12-25 review).
+          if (codeClaimed) return false
           return NOT_CLAIMED.test(head(words))
         }
         // deniedAnywhere is a denial in any sentence the answer carries, not
@@ -1641,7 +1647,7 @@ export async function CodarPlugin(input) {
         // from the whole chain, a denial sitting in another node used to be
         // read by the chosen-words checks alone and the day settled over it
         // (2026-12-20 review).
-        const deniedAnywhere = (r) => sentencesWithin(r).some((s) => claimDenied(s) || successDenied(s))
+        const deniedAnywhere = (r, codeClaimed = false) => sentencesWithin(r).some((s) => claimDenied(s, codeClaimed) || successDenied(s))
         // waitIn says how long a refusal lasts, without saying it twice: request()
         // already wrote the header's Retry-After into the message it threw, and the
         // body's own retry_after would otherwise be appended beside it.
@@ -1867,7 +1873,11 @@ export async function CodarPlugin(input) {
             // spellings of the day's statement (wording vs word code)
             // answered differently on the same body (2026-12-19 review).
             const failedAnywhere = failureSaidWithin(body)
-            const deniedSomewhere = deniedAnywhere(body)
+            // The day's word code, as deep as the 2xx branch reads it, is also the
+            // body's claim stated by code (see claimDenied).
+            const alreadyWordNode = dayClaimNode(body)
+            const codeClaim = Boolean(alreadyWordNode)
+            const deniedSomewhere = deniedAnywhere(body, codeClaim)
             // The vendor's sentence can be the whole refusal: a rewritten
             // body that keeps a 200 beside it is still the client gate, and
             // read as an ordinary failure it hid the fix (an API key or
@@ -1922,14 +1932,6 @@ export async function CodarPlugin(input) {
             // because only the wording was read here. magpie then re-asked
             // every half hour on a day that was already claimed (2026-12-19
             // review, reproduced across the four statuses).
-            const alreadyWordNode = (() => {
-              let node = body
-              for (let i = 0; i < 9 && node && typeof node === "object" && !Array.isArray(node); i++) {
-                if (isDayWord(errorCodeOf(node))) return node
-                node = node.data
-              }
-              return null
-            })()
             if (restrictedWord(wordCode)) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
             if (wordCode === "client_not_supported") return { outcome: "failed", message: CLIENT_GATED }
             if (bc === 401 || bc === 403 || expiredWord(wordCode)) return { outcome: "failed", message: "登录已过期，请重新登录" }
@@ -1951,8 +1953,8 @@ export async function CodarPlugin(input) {
             // statement, and the wording road lets the day win over it (the
             // 2xx road has always read it that way too).
             const dayRefused = wRefused || Boolean(wordCode && !isDayWord(wordCode))
-            const pair = bc === 400 && secs && !failedAnywhere && !claimFirst && !claimDenied(words) && !deniedSomewhere && !deniedFlat
-            if (claimFirst && !claimDenied(words) && !deniedFlat) return await claimAnswer(scrub(words, token), secs)
+            const pair = bc === 400 && secs && !failedAnywhere && !claimFirst && !claimDenied(words, codeClaim) && !deniedSomewhere && !deniedFlat
+            if (claimFirst && !claimDenied(words, codeClaim) && !deniedFlat) return await claimAnswer(scrub(words, token), secs)
             if (pair) return alreadyAnswer(secs)
             // Same gate as the wording above: a code that can carry the day's
             // statement, no explicit refusal in the chain, no success word
@@ -1968,7 +1970,7 @@ export async function CodarPlugin(input) {
             // itself, and the wording road reads the contradiction as no
             // claim. The two spellings of the day's statement must not answer
             // differently (2026-12-19 review).
-            if (alreadyWordNode && !claimFirst && !dayRefused && !failedAnywhere && !claimDenied(words) && !deniedSaid && !deniedSomewhere && (bc === 200 || bc === 400 || Number.isNaN(bc))) return alreadyAnswer(secs)
+            if (alreadyWordNode && !claimFirst && !dayRefused && !failedAnywhere && !claimDenied(words, codeClaim) && !deniedSaid && !deniedSomewhere && (bc === 200 || bc === 400 || Number.isNaN(bc))) return alreadyAnswer(secs)
             if (deniedSaid) return { outcome: "failed", message: (secs ? waitIn(scrub(whyOf(e), token), secs) : scrub(whyOf(e), token)) || "签到失败" }
             // The words that name the day ("24小时内仅可领取一次") are the day's
             // statement on the codes that can carry it: 200 (it already went
@@ -1992,7 +1994,7 @@ export async function CodarPlugin(input) {
             // `failed` here and `claimed` there (2026-12-20 review). A
             // code-less body is not trusted here: the word alone is a gateway
             // shell's text (the pinned {message:"签到成功"} at 400 is failed).
-            if (bc === 200 && !claimDenied(words) && !successDenied(words) && !deniedSomewhere && !failedAnywhere) {
+            if (bc === 200 && !claimDenied(words, codeClaim) && !successDenied(words) && !deniedSomewhere && !failedAnywhere) {
               return await claimAnswer(scrub(words, token), secs)
             }
             if (secs) return { outcome: "failed", message: waitIn(failureLine() || "签到失败", secs) }
@@ -2044,7 +2046,8 @@ export async function CodarPlugin(input) {
         // the day's statement (wording vs word code) answered differently on
         // the same body (2026-12-19 review).
         const failedAnywhere = failureSaidWithin(r)
-        const deniedSomewhere = deniedAnywhere(r)
+        const codeClaim = Boolean(dayClaimNode(r))
+        const deniedSomewhere = deniedAnywhere(r, codeClaim)
         // The sentence alone can be the entire refusal (a rewritten body with
         // a 200 still beside it): the success word it must not override is a
         // claim, this is the vendor saying the credential is not for this
@@ -2125,7 +2128,7 @@ export async function CodarPlugin(input) {
         // success:false is the vendor's explicit refusal; the 400-beside-a-wait
         // pair is weaker evidence and does not override it (words that name the
         // claim itself do — see wordsSaid).
-        const refused = code === 400 && !failedAnywhere && !saidNo(r?.success) && !claimDenied(words) && !deniedSomewhere
+        const refused = code === 400 && !failedAnywhere && !saidNo(r?.success) && !claimDenied(words, codeClaim) && !deniedSomewhere
         // The words say the day is claimed on the codes that can carry that
         // statement: 200 (it already went through), 400 (today's wording),
         // or no code at all. They do not on a 500/503 — that is a server
@@ -2200,16 +2203,10 @@ export async function CodarPlugin(input) {
         // word names this attempt first. Without this the bare code:200
         // below recorded a claim that never landed, with credit off a
         // balance that never grew.
-        const alreadyWordNode = (() => {
-          let node = r
-          // the root and the eight `data` wrappers unwrapped() walks: the same
-          // nodes refusalWithin reads, so the two cannot disagree on a body
-          for (let i = 0; i < 9 && node && typeof node === "object" && !Array.isArray(node); i++) {
-            if (isDayWord(errorCodeOf(node))) return node
-            node = node.data
-          }
-          return null
-        })()
+        // the root and the eight `data` wrappers unwrapped() walks: the same nodes
+        // refusalWithin reads, so the two cannot disagree on a body
+        const alreadyWordNode = dayClaimNode(r)
+        // (codeClaim above is this node's existence, read as the day's claim)
         // The same vetoes the wording road uses, and the same code gate: a
         // code that can carry the day's statement (200, 400, or none), no
         // failure word, no denial of the day, no refusal wrapped in `data`,
@@ -2223,7 +2220,7 @@ export async function CodarPlugin(input) {
         // a body whose words deny the claim does not settle the day by its
         // word code alone, so the two spellings of the day's statement answer
         // the same way (2026-12-19 review).
-        if (alreadyWordNode && !claimFirst && !wrappedRefused && !failedAnywhere && !claimDenied(words) && !successDenied(words) && !deniedSomewhere && (code === 400 || code === 200 || Number.isNaN(code))) return alreadyAnswer(earlySecs)
+        if (alreadyWordNode && !claimFirst && !wrappedRefused && !failedAnywhere && !claimDenied(words, codeClaim) && !successDenied(words) && !deniedSomewhere && (code === 400 || code === 200 || Number.isNaN(code))) return alreadyAnswer(earlySecs)
         // 401/403 is an expired sign-in (or an account restriction), and what
         // the user sees is the fix, not a code — also read before
         // success:false: in `{code:401, success:false}` the success:false is
@@ -2287,7 +2284,7 @@ export async function CodarPlugin(input) {
         // The success flag is a road to a settled day like code:200, so the
         // denial gates it too (see claimDenied): a success flag beside "You
         // have not already claimed today" used to settle the day as claimed.
-        const positive = ((code === 200 || r?.success === true) && !claimDenied(words) && !successDenied(words) && !deniedSomewhere) && !failedAnywhere
+        const positive = ((code === 200 || r?.success === true) && !claimDenied(words, codeClaim) && !successDenied(words) && !deniedSomewhere) && !failedAnywhere
         if (!(positive || successSaid))
           return { outcome: "failed", message: saneCard(waitSaid) || "签到失败（应答没有说明结果）" }
         // The claim answer carries until too, when the vendor stated the next

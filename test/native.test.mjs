@@ -1685,6 +1685,22 @@ async function withProxyEnv(files, body, options = {}) {
 
 const later = (ms) => new Promise((r) => setTimeout(r, ms))
 
+// REGISTRY_UNREACHABLE is the shape of "the registry could not be asked", as opposed
+// to a wrong answer about a version: 429 is the rate limit a shared runner meets, 5xx
+// is the registry having a bad minute, and the socket spellings are what the runtime
+// under the gate says when a connection dies (bun answers `Socket is closed` where
+// node answers `socket hang up` — measured 2026-12-25, and re-measured the same day
+// against a listening-but-deaf local registry, where both runtimes reported
+// `the registry did not answer within 10 s` instead: the spellings below are the set
+// seen, not a proven mechanism). A refusal of that kind skips the three network
+// reads with a note; an assertion failure is still a failure.
+//
+// It lives at module scope and is pinned by the table test below, because the block
+// that uses it is entered only when CODAR_OFFLINE is unset, so a regression in this
+// list cannot make the suite red on its own (2026-12-25 review).
+const REGISTRY_UNREACHABLE =
+  /socket disconnected|socket hang up|socket is closed|ERR_SOCKET_CLOSED|ECONNABORTED|other side closed|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|ECONNREFUSED|certificate|Client network|the registry did not answer|the registry answered (?:429|5\d\d)|the registry at \S+ (?:did not answer|could not be asked)/i
+
 // A packed tarball ships no native/bin, so this is one of the tests that skip
 // in a fresh clone and inside the gate's own run.
 const shippedProxy = join(dirname(fileURLToPath(import.meta.url)), "..", "native", "bin", binaryFile(process.platform, process.arch === "x64" ? "amd64" : process.arch))
@@ -3073,8 +3089,7 @@ test("a release ships each build as its own package, and the main package names 
     // is the registry having a bad minute. Both used to read as "the preflight
     // is broken" and turned a job red for a third party — the thing
     // catalog.yml's header was written to avoid (2026-12-15 review).
-    const unreachable =
-      /socket disconnected|socket hang up|socket is closed|ERR_SOCKET_CLOSED|ECONNABORTED|other side closed|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|ECONNREFUSED|certificate|Client network|the registry answered (?:429|5\d\d)|the registry at \S+ (?:did not answer|could not be asked)/i
+    const unreachable = REGISTRY_UNREACHABLE
     try {
       assert.deepEqual(took([{ name: "magpie-plugin-codar-darwin-x64" }], "0.3.0"), ["magpie-plugin-codar-darwin-x64"], "a taken version was not seen as taken")
       assert.deepEqual(took([{ name: "magpie-plugin-codar-darwin-x64" }], "9.9.99"), [], "an unpublished version was seen as taken")
@@ -3743,6 +3758,39 @@ test(
   }
   })
 
+
+test("the registry's own failures are the only thing that skips the preflight", () => {
+  // The list is used inside an `if (CODAR_OFFLINE !== "1")` block, so nothing else in
+  // this file can notice it being wrong: a dropped pattern means an online run goes
+  // red for a third party's bad minute (which is what the list exists to prevent), and
+  // an over-wide one means a real assertion about the registry is skipped as "network"
+  // (2026-12-25 review). Both directions are pinned here, offline, without a socket.
+  for (const said of [
+    "magpie-plugin-codar-darwin-x64: the registry answered Socket is closed",
+    "magpie-plugin-codar-darwin-x64: Socket is closed",
+    "read ECONNRESET",
+    "socket hang up",
+    "connect ETIMEDOUT 104.16.0.0:443",
+    "getaddrinfo ENOTFOUND registry.npmjs.org",
+    "queryA EAI_AGAIN registry.npmjs.org",
+    "magpie-plugin-codar-darwin-x64: the registry answered 429 Too Many Requests",
+    "magpie-plugin-codar-darwin-x64: the registry answered 503 Service Unavailable",
+    "magpie-plugin-codar-darwin-x64: the registry did not answer within 10 s",
+    "magpie-plugin-codar-darwin-x64: the registry at https://registry.npmjs.org could not be asked",
+    "ECONNREFUSED 127.0.0.1:443",
+    "unable to verify the first certificate",
+  ]) {
+    assert.match(said, REGISTRY_UNREACHABLE, `a network shape the skip list does not know: ${said}`)
+  }
+  for (const said of [
+    "a taken version was not seen as taken",
+    "the version the registry lists is not the one published",
+    "the registry answered 200 with no package at all",
+    "expected the preflight to refuse an unknown package",
+  ]) {
+    assert.doesNotMatch(said, REGISTRY_UNREACHABLE, `an assertion dressed up as the network: ${said}`)
+  }
+})
 
 test(
   "the fetch road ignores the proxy environment, as the proxy's transport does",

@@ -830,6 +830,35 @@ test("every CI job has a budget, and the step's is the one that speaks", async (
   assert.ok(seenJobs >= 6, `the workflows parsed into ${seenJobs} jobs in total`)
 })
 
+test("the release chain's own suite runs are offline", READING, () => {
+  // `prepublishOnly` is the last gate before `npm publish`, and it runs the packed
+  // suite through `scripts/tarball.mjs`. Unprefixed, that run asks the npm registry
+  // whether the platform packages are taken: measured 2026-12-25, an online run on a
+  // loaded machine failed the publish chain on a registry socket error, and 2026-12-25
+  // saw the same reads time out against a listening-but-deaf registry. The suite's
+  // answer about a third party is a skip, not a red, so the release should never hang
+  // on it — which needs the environment variable, not just the skip list. CI sets it
+  // per step (the guard above); nothing pinned the local chain until now.
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
+  const scripts = pkg.scripts ?? {}
+  // Only the packed runs: `npm test` is the developer's own command, and the suite
+  // decides per test whether a read may go out (AGENTS.md tells people to pass the
+  // variable). A packed run is different — it is a *step of the release*, and its inner
+  // suite is not the thing under test there.
+  const runsSuite = (cmd) => /scripts[\/]tarball\.mjs/.test(cmd)
+  const seen = []
+  for (const [name, cmd] of Object.entries(scripts)) {
+    for (const part of String(cmd).split("&&")) {
+      if (!runsSuite(part)) continue
+      seen.push(name)
+      assert.ok(/CODAR_OFFLINE=1(\s|$)/.test(part.trim()), `package.json's \`${name}\` runs the suite without CODAR_OFFLINE=1: ${part.trim().slice(0, 90)}`)
+    }
+  }
+  for (const must of ["prepublishOnly", "test:tarball"]) {
+    assert.ok(seen.includes(must), `\`${must}\` no longer runs the packed suite, so this guard is looking at the wrong thing`)
+  }
+})
+
 test("the CI suite steps name every suite file", READING, (t) => {
   // A suite command with no files discovers the suite, and discovering nothing
   // is green: measured, `node --test` on a tree with no test files prints
