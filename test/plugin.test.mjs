@@ -1681,17 +1681,32 @@ test("the send reads the vendor's sentence, and refuses alike whatever carried i
     ["a 0 that states a refusal", { code: 0, message: "发送过于频繁，请稍后再试" }],
     ["a 0 one wrapper down that states a refusal", { code: 200, data: { code: 0, message: "发送失败" } }],
     ["the check-in's own word code", { code: 200, error: { code: "already_claimed", message: "已领取" } }],
+    // a tail that takes the head's claim back: the check-in's readers call 「限流阈值已触发」
+    // a refusal, and a send road that read the same sentence as a sent code was a third
+    // answer to one question (2026-12-25 review). 「系统维护中」 is the plain case.
+    ["a sent claim with a fired limit behind it", { code: 0, message: "验证码已发送，限流阈值已触发" }],
+    ["a sent claim inside a maintenance window", { code: 0, message: "验证码已发送，系统维护中" }],
   ]) {
     const got = await send(body)
     assert.equal(got.status, 429, `${label} is a refusal, not a sent code (${got.status})`)
     assert.equal(got.body.ok, undefined, `${label} must not answer ok`)
-    assert.match(String(got.body.error ?? ""), /请稍后再试|发送失败|已领取/, `${label} keeps the vendor's sentence`)
+    assert.match(String(got.body.error ?? ""), /请稍后再试|发送失败|已领取|限流|维护/, `${label} keeps the vendor's sentence`)
   }
   const http = await send({ code: 429, message: "发送太频繁" }, 429)
   assert.equal(http.status, 429, `an HTTP refusal is the page's 429 too (${http.status})`)
   assert.match(String(http.body.error ?? ""), /发送太频繁/, "and it keeps the vendor's sentence")
   // The success words still are success.
-  for (const body of [{ code: 0 }, { code: 200, data: { code: 0 } }, { code: 200 }, { code: 0, message: "发送成功" }]) {
+  // …and an aside beside a sent claim is still a sent claim: the state tier's own
+  // asides (「未触发任何限流」, 「错误率 0%」) and a validity qualifier that carries a
+  // refusal word (「过期无效」) must not paint 429 over a code that went out.
+  for (const body of [
+    { code: 0 },
+    { code: 200, data: { code: 0 } },
+    { code: 200 },
+    { code: 0, message: "发送成功" },
+    { code: 0, message: "验证码已发送，未触发任何限流" },
+    { code: 0, message: "发送成功，错误率 0%" },
+  ]) {
     const got = await send(body)
     assert.equal(got.status, 200, `a sent code answers 200: ${JSON.stringify(body)} (${got.status})`)
     assert.equal(got.body.ok, true, `and the page may start its countdown: ${JSON.stringify(body)}`)
@@ -7311,11 +7326,21 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["an updated list", { code: 200, message: "风控名单已更新，今日签到成功" }],
     ["a path in a link", { code: 200, message: "详见 speedai.com/maintenance 页面，签到成功" }],
     ["an error *code* of 0", { code: 200, message: "错误码为 0，今日签到成功" }],
+    ["a failure *rate*", { code: 200, message: "签到成功，失败率 0.1%" }],
+    ["an English bonus aside", { code: 200, message: "Checked in successfully. The bonus is not claimed today." }],
+    ["maintenance that ended before the word", { code: 200, message: "签到成功，系统已结束维护" }],
+    ["a limit lifted before the word", { code: 200, message: "签到成功，已解除限流" }],
     // A sentence about something else's absence is not the day's own denial either:
     // the day-open list carried a bare 领 for one release, which read 「今天没有领券入口」
     // as "today is unclaimed" and retried a landed day (2026-12-25 review).
     ["a marketing aside", { code: 200, message: "今天没有领券入口" }],
     ["a 领导 aside", { code: 200, message: "今日没有领导签字" }],
+    // the seven-character blacklist this list first used named 券/导/衔/卡/花/奖/先 and let
+    // through 领略, 领队, 领号, 领工资; the rule is now "any following Han character makes it
+    // a noun", which costs only the genuinely ambiguous 「今天没领完」 (2026-12-25 review)
+    ["a 领略 aside", { code: 200, message: "今天没有领略过这种" }],
+    ["a 领队 aside", { code: 200, message: "今天没有领队带队" }],
+    ["a 领号 aside", { code: 200, message: "今天没领号" }],
   ]) {
     const r = await read(body)
     assert.notEqual(r.outcome, "failed", `${label}: the day's own claim stands (${JSON.stringify(r)})`)
@@ -7339,6 +7364,10 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // stated open, and the first cut of the fix (anchoring 领 to the end of the
     // sentence) dropped exactly that shape (2026-12-25 review; 188e6ff read it `failed`)
     ["an open 领 with a tail", { code: 200, message: "今天没有领，明天再来" }],
+    // the same shape in English, which the day-open list had no branch for until this
+    // round: 「Not claimed today.」 states the day open, while the same words after a
+    // success sentence name some other thing
+    ["English, open with a tail", { code: 200, message: "Not claimed today." }],
   ]) {
     const r = await read(body)
     assert.equal(r.outcome, "failed", `${label}: a window that has not opened is not a settled day`)
@@ -7363,10 +7392,24 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["繁忙 + next-clause reassurance", { code: 200, message: "系统繁忙，未影响其他用户" }],
     ["超时 + next-clause reassurance", { code: 200, message: "请求超时，未发生重试" }],
     ["English, error cleared", { code: 200, message: "The service is unavailable, error cleared" }],
+    // the before-window stopped only at a full-width comma, so a negation reaching past an
+    // ideographic comma, a colon or a bracket silenced a refusal (2026-12-25 review)
+    ["past an ideographic comma", { code: 200, message: "未启用、频繁请求已生效" }],
+    ["past a bracket", { code: 200, message: "未开启「限流」，本次已被拦截" }],
+    ["past a half-width colon", { code: 200, message: "无权限:超时，请重试" }],
     // the same denial with the noun first: 「不存在的用户」 is 「手机号不存在」 said the other
     // way round, and neither branch of the list knew it (2026-12-25 review)
     ["不存在的用户", { code: 200, message: "不存在的用户，请核对手机号" }],
     ["未注册的账号", { code: 200, message: "该账号未注册，无法领取" }],
+    // the noun is only an aside while the clause stops at it: 「限流阈值已触发」 names a
+    // threshold and then says it fired, which is a refusal of this request. The first cut
+    // of the compound rule stopped at the noun and settled five such bodies as claimed
+    // (2026-12-25 review — the expensive direction)
+    ["a threshold that fired", { code: 200, message: "签到成功，限流阈值已触发" }],
+    ["a list that hit", { code: 200, message: "签到成功，风控名单已命中" }],
+    ["a count that is too high", { code: 200, message: "签到成功，超时次数过多" }],
+    ["a duration that exceeded", { code: 200, message: "签到成功，服务不可用时长超标" }],
+    ["a window that blocks", { code: 200, message: "签到成功，系统维护窗口期间无法签到" }],
   ]) {
     const r = await read(body)
     assert.equal(r.outcome, "failed", `${label}: a state word the sentence does not disclaim is still a refusal`)

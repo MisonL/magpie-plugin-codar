@@ -686,6 +686,11 @@ export async function CodarPlugin(input) {
             // 「如手机号格式不正确，请核对后重试」 is a reason to show
             // (2026-12-24 review).
             const conditionalSaid = (x) => /^\s*(?:如|若|假如|倘若|万一|if\b)/i.test(String(x ?? ""))
+            // Which refusals are about *this send*. The family's state words also cover a
+            // validity qualifier (「10分钟内有效，过期无效」 is a 无效), and that is not the
+            // vendor taking the send back (2026-12-25 review: the first cut of the tail
+            // veto below painted 429 over a code that had gone out).
+            const SEND_SCOPED = /发送|短信|验证码|下行|频率|限流|风控|维护|繁忙|超时|不可用|拒绝|错误|异常|系统|服务|send|sms|code|delivery|rate/i
             const claimsSent = (x) => {
               const parts = String(x).split(/[，,。.；;！!？?：:\n]/)
               const head = parts[0].trim()
@@ -704,7 +709,15 @@ export async function CodarPlugin(input) {
               // conditional delivery advice after a send that went out, not a
               // refusal (2026-12-24 re-review of the first narrowing), and a
               // conditional clause is advice, not a report of one.
+              // A tail the family reads as a refusal vetoes the head's claim too:
+              // 「验证码已发送，限流阈值已触发」 says the limit fired, and the check-in's readers
+              // call that sentence a refusal — one reader, one answer. The asides the
+              // state tier already ignores (「验证码已发送，未触发任何限流」, 「发送成功，错误率 0%」)
+              // stay asides, and a conditional tail stays advice (2026-12-25 review).
               if (
+                parts
+                  .slice(1)
+                  .some((part) => !conditionalSaid(part) && refusalSaid(part) && SEND_SCOPED.test(part)) ||
                 parts
                   .slice(1)
                   .some(

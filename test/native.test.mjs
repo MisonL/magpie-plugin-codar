@@ -1699,7 +1699,7 @@ const later = (ms) => new Promise((r) => setTimeout(r, ms))
 // that uses it is entered only when CODAR_OFFLINE is unset, so a regression in this
 // list cannot make the suite red on its own (2026-12-25 review).
 const REGISTRY_UNREACHABLE =
-  /socket disconnected|socket hang up|socket is closed|ERR_SOCKET_CLOSED|ECONNABORTED|other side closed|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|ECONNREFUSED|certificate|Client network|the registry did not answer|the registry answered (?:429|5\d\d)|the registry at \S+ (?:did not answer|could not be asked)/i
+  /socket disconnected|socket hang up|socket is closed|ERR_SOCKET_CLOSED|ECONNABORTED|other side closed|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|ECONNREFUSED|certificate|Client network|the registry did not answer|the registry answered (?:[45]\d\d|Socket|socket)|is not valid JSON|EPROTO|redirected more than 5 times|the registry at \S+ (?:did not answer|could not be asked)/i
 
 // A packed tarball ships no native/bin, so this is one of the tests that skip
 // in a fresh clone and inside the gate's own run.
@@ -3774,6 +3774,16 @@ test("the registry's own failures are the only thing that skips the preflight", 
     "getaddrinfo ENOTFOUND registry.npmjs.org",
     "queryA EAI_AGAIN registry.npmjs.org",
     "magpie-plugin-codar-darwin-x64: the registry answered 429 Too Many Requests",
+    "magpie-plugin-codar-darwin-x64: ERR_SOCKET_CLOSED",
+    "magpie-plugin-codar-darwin-x64: connect ECONNABORTED 127.0.0.1:443",
+    "magpie-plugin-codar-darwin-x64: other side closed",
+    // a corporate egress answering 403, and a portal answering 200 with a login page:
+    // both are the registry not being asked properly, not a wrong answer about a version
+    // (2026-12-25 review, reproduced against a local server on the real `took()` path)
+    "magpie-plugin-codar-darwin-x64: the registry answered 403 Forbidden",
+    "magpie-plugin-codar-darwin-x64: the registry answered Unexpected token '<', \"<html>bloc\" is not valid JSON",
+    "magpie-plugin-codar-darwin-x64: the registry answered write EPROTO ... wrong version number",
+    "magpie-plugin-codar-darwin-x64: the registry redirected more than 5 times",
     "magpie-plugin-codar-darwin-x64: the registry answered 503 Service Unavailable",
     "magpie-plugin-codar-darwin-x64: the registry did not answer within 10 s",
     "magpie-plugin-codar-darwin-x64: the registry at https://registry.npmjs.org could not be asked",

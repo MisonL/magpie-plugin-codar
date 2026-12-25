@@ -73,8 +73,9 @@ holds three of them to the same answer.
 The word list in `lib/internal.mjs` is the same shape: `REFUSAL_OUTCOME` (this
 request failed — unconditional) and `REFUSAL_STATE` (a condition was there — read
 only where its own clause does not disclaim it and where the word is the clause's
-predicate, not the head of a noun: 「错误率 0%」 is a measure, 「未触发任何限流」 is a
-denial). A flat list refused 「签到成功，无效时段不计入」 while the card's row said
+predicate, not the head of a noun — and the noun reading holds only while the clause
+stops there: 「错误率 0%」 is a measure, 「未触发任何限流」 is a denial, 「限流阈值已触发」
+is a refusal). A flat list refused 「签到成功，无效时段不计入」 while the card's row said
 今天已领 (2026-12-25 reviews). When adding a word to the state tier, ask
 what a sentence saying that condition *did not apply* looks like, and what a
 sentence naming some other thing with the same noun looks like.
@@ -132,7 +133,10 @@ Measured gaps, not open bugs. Do not "fix" them by guessing:
   success — and the two orders of the missing-target denial. A live capture of the
   vendor's prose for a rate limit, a maintenance window or an invalid field would let
   the list shrink; until then the rule is "read the clause, not the word", and a new
-  word wants a sentence that says the condition did not apply.
+  word wants a sentence that says the condition did not apply. The readers are not
+  normalised before matching either: `&#38169;`, a zero-width space inside 错误, 系統繁忙
+  or ｒａｔｅ ｌｉｍｉｔ all read as no refusal (measured 2026-12-25), and 「不是没有错误」 is
+  eaten by the "no errors" scrub — none of which has been seen from the vendor.
 - **The check-in's success path** is claimed by the desktop at 09:32:3x
   Beijing every morning, about three seconds after the window opens, so a
   run from here never sees it. Two consecutive `until` values were exactly
@@ -169,7 +173,9 @@ Each one has already cost an afternoon; the rule is what to do next time.
   name before believing anything about the gate: `status 1` with a `(fail)` line in the
   embedded output is inheritance. A real timeout shows `status null`, and only one of
   the four assertions also prints `signal SIGTERM` — the other three print the captured
-  streams alone (2026-12-25 review).
+  streams alone; the discriminator for a timeout is `status null` **with** a
+  `signal SIGTERM` on that one assertion, since a clean exit prints `signal null`
+  there too (2026-12-25 review).
 - `scripts/tarball.mjs` packs and installs: the slowest test, minutes on a
   loaded or external-disk machine, and the one that fails when another npm run
   holds the cache.
@@ -185,8 +191,10 @@ Each one has already cost an afternoon; the rule is what to do next time.
   gates there, or read their logic instead of their output.
 - A `bun (macos-latest)` job cancelled with **zero steps** and no log never got
   a runner: the check-run annotations say "The job was not acquired by Runner of
-  type hosted even after multiple attempts" (2026-12-10, 2026-12-17 and
-  2026-12-18). GitHub gives up on a hosted macOS arm64 runner about 15 minutes
+  type hosted even after multiple attempts" (2026-12-10, 2026-12-17, 2026-12-18
+  and twice on 2026-12-25, where one run lost **both** macOS jobs — `macos` and
+  `bun (macos-latest)` — within the same minute, and the rerun of the earlier one took
+  1m49s). GitHub gives up on a hosted macOS arm64 runner about 15 minutes
   after the job is queued — measured at 15m01s with both a 15-minute and a
   45-minute budget on the same workflow, while the rerun finished in 2m14s — so
   no job budget prevents it. The answer is `gh run rerun --failed`.
