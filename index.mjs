@@ -82,7 +82,8 @@ import {
   deepCodes,
   isDayWord,
   refusalSaid,
-  refusalSaidWithin,
+  dayClaimSaid,
+  dayOpenSaid,
   sentencesWithin,
   nestedRefusalCode,
   NO_ERRORS,
@@ -1611,10 +1612,17 @@ export async function CodarPlugin(input) {
           const m = ALREADY_CLAIMED.exec(head(words))
           // The day stated as open is the day not claimed: a plain 「今天还没有
           // 签到」 beside code:200 settled the day through this gate's absence
-          // (2026-12-24 review). Every road to a settled day asks this one
-          // function, so the wording road, the word-code road and the bare
-          // code:200 road all respect it.
-          return NOT_CLAIMED.test(head(words)) || (Boolean(m) && negatedAt(words, m.index, true))
+          // (2026-12-24 review). Every road that settles a day on a body's words
+          // asks this one function — the 2xx wording road, the day's word-code
+          // road, the 400-beside-a-wait pair on both roads, the bare code:200 road
+          // and the success-flag road — and `deniedAnywhere` asks it per sentence.
+          //
+          // The day's own claim outranks a denial elsewhere in the same body: with
+          // 「今天已签到，昨天还没签到」 the earlier gate read the second clause and
+          // turned a landed day into a failure the host retries every 30 minutes
+          // (2026-12-24 re-review; measured both orders beside a 400 with a wait).
+          if (m) return negatedAt(words, m.index, true)
+          return NOT_CLAIMED.test(head(words))
         }
         // deniedAnywhere is a denial in any sentence the answer carries, not
         // only the one the day's checks chose: with the day's sentence picked
@@ -2459,7 +2467,16 @@ export async function CodarPlugin(input) {
         // (2026-11-27 review: `{code:"already_claimed", error:{code:
         // "account_restricted"}}` was drawn as 「今天已领」).
         const claimWord = saidCodes.some((c) => /^already[\s_-]*claimed$/i.test(c))
-        const signed = signStateOf(data) === false && claimWord && !refusedWord ? true : signStateOf(data)
+        // The day stated open in words beside a true boolean is the same
+        // contradiction as a claim word beside a false one, read the other way, and
+        // it is answered the same way: the sentence decides. The row used to draw
+        // 「今天已领」 from `{isSigned:true, message:"今天还没有签到"}` while the check-in,
+        // asking the same sentence through the same list, answered `failed`
+        // (2026-12-24 re-review; the card read no words at all before this).
+        const state = signStateOf(data)
+        const claimedSaid = claimWord || dayClaimSaid(status)
+        const dayOpen = dayOpenSaid(status) && !claimedSaid
+        const signed = state === false && claimedSaid && !refusedWord ? true : state === true && dayOpen ? false : state
         if (signed !== null) {
           // Seconds must first be statable, and within what check-in can
           // state: when not (absent, 0, or too large for the calendar to

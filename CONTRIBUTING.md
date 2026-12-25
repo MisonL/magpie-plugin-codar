@@ -40,7 +40,9 @@ reason written down so the next review does not have to rediscover it:
 it loads three modules from here, one line each: `lib/internal.mjs` (the
 reader and the `testables` object), `lib/catalog.mjs` (the fallback catalog)
 and `lib/guarded.mjs` (the ordinary fetch the plugin falls back on, held to the
-proxy's redirect rule). Everything else the plugin runs lives in `lib/`: the
+proxy's redirect rule and kept off any proxy the environment names — Bun's `fetch`
+follows `HTTP(S)_PROXY` where Node's does not, and the sidecar ignores it for every
+official host). Everything else the plugin runs lives in `lib/`: the
 sign-in page (`lib/signinpage.mjs`) and the native transport
 (`lib/native.mjs`).
 `scripts/` holds the tools a developer or a release runs, and each one is
@@ -258,8 +260,8 @@ since nothing is ever going to appear in it.
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.8–6.7 MB build (2.4–2.8 MB of tarball — the win32 build
 sits at the top of the unpacked range, so re-measure these numbers whenever the
-proxy grows — plus the main package's 325 kB, measured 2026-12-24) instead of all five: 31.1 MB unpacked
-(31,064,190 B) became 5.8–6.7 MB on disk and a 13.1 MB download (13,085,210 B) became 2.4–2.8 MB. The `cpu` field is
+proxy grows — plus the main package's 330 kB, measured 2026-12-25) instead of all five: 31.1 MB unpacked
+(31,064,190 B) became 5.8–6.7 MB on disk and a 13.1 MB download (13,084,672 B) became 2.4–2.8 MB. The `cpu` field is
 npm's spelling — `x64`, never Go's `amd64`, which npm refuses outright with
 `EBADPLATFORM` — while the binary inside keeps the Go-flavoured file name
 (`codar-proxy-darwin-amd64`), which is the name the plugin looks for.
@@ -294,7 +296,9 @@ What the proxy does, briefly: it listens on a private socket in the temp directo
 The proxy is a rebuild of the Codar desktop sidecar's provider client (the
 0.3.13 binaries, re-read through 0.3.27): the sidecar's `http.DefaultTransport.Clone()` shape, with the
 TLS floor at 1.2, its last-known-address `DialContext`, and a direct connection
-to the gateway with `HTTP(S)_PROXY` ignored. It is built with Go 1.24.3 where
+to the gateway with `HTTP(S)_PROXY` ignored — reached by the desktop through
+internal/cloudnet's scoped transport (`(*Manager).newTransport` clones a transport
+and zeroes its `Proxy`), and by this program in one step at `applyProxyPolicy`. It is built with Go 1.24.3 where
 the macOS and Linux sidecars are, and Go 1.26.7 over a `go 1.24` module where
 the Windows one is, reproducing that sidecar's `DefaultGODEBUG`
 (`tlssecpmlkem=0` among them). Both toolchains were re-read from the current
@@ -358,7 +362,9 @@ fingerprint problem. The whole procedure is four commands:
 curl -sL https://img.kuaipaper.com/codar/desktop/stable/latest-mac.yml | head -2
 curl -sL https://img.kuaipaper.com/codar/desktop/stable/latest.yml | head -2
 
-# 2. the macOS sidecar (the "universal" package still ships an amd64 sidecar)
+# 2. the macOS sidecar (the universal package ships both slices, and
+#    `go version -m` on the fat file reports only the first one: thin it with
+#    `lipo -thin arm64` before reading an architecture out of it)
 curl -sL -o /tmp/c.zip "https://img.kuaipaper.com/codar/desktop/stable/Codar科搭-<version>-universal-mac.zip"
 python3 -c 'import zipfile,shutil;z=zipfile.ZipFile("/tmp/c.zip")
 [shutil.copyfileobj(z.open(i),open("/tmp/sidecar","wb")) for i in z.infolist()
@@ -382,11 +388,14 @@ What has to match, and why:
   different set and `--buildinfo` refuses the build.
 - **The provider client's shape.** Read from the binary (Clone, the `DialContext`
   write, the Windows `DesktopTransport` wrap), not from a version string. The
-  0.3.27 read found a fourth write — `retryCloudGatewayDial` on the same
-  `DialContext` slot, behind a `CODAR_MODE` test only the vendor's web and cloud
-  builds pass — so the desktop's own route is unchanged and the proxy mirrors
-  none of it; a read that found the retry on the desktop route would be a change
-  to reproduce, not to note.
+  0.3.27 read corrected two things about it: there is a second write to the same
+  `DialContext` slot (`retryCloudGatewayDial`, behind a `CODAR_MODE` test only the
+  vendor's web and cloud builds pass), and the branch that zeroes `Proxy` is
+  `mode != "desktop" && requiresDirect(base)`, not the `||` the comment had carried
+  since 0.3.13 — so a desktop-mode sidecar leaves that block alone and reaches a
+  direct connection through the cloudnet wrap instead. Either reading lands on the
+  same wire for the four forwarded hosts, which is why no build changed shape over
+  it; a read that moved the *outcome* is the one that would need the proxy changed.
 
 `GOEXPERIMENT=none` does **not** have to match: it is this project's pin for
 reproducibility, and the experiments it disables are not on the TLS path —
@@ -543,8 +552,8 @@ its generator, the tarball gate, the build script and the platform-package
 stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
-the test suite (`test/` and `main_test.go`): those are 56.5% of the unpacked
-package (1,288,418 B of its 2,279,881 B, measured 2026-12-24) and no user imports them.
+the test suite (`test/` and `main_test.go`): those are 56.4% of the unpacked
+package (1,299,391 B of its 2,302,543 B, measured 2026-12-25) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are

@@ -18,7 +18,7 @@ a small Go proxy that reproduces the desktop sidecar's HTTP transport.
 | `index.mjs` | The host's hooks: provider, auth (login, refresh, check-in, usage, loader), config |
 | `lib/internal.mjs` | Every reader of every vendor answer, the scrubbers, the request helper |
 | `lib/native.mjs` | The proxy transport, its start/stop, and the fetch fallback |
-| `lib/guarded.mjs` | The fallback's redirect rule, mirroring the proxy's |
+| `lib/guarded.mjs` | The fallback's redirect and proxy-environment rules, mirroring the proxy's |
 | `lib/signinpage.mjs` | The browser page on 127.0.0.1 that drives QR and SMS sign-in |
 | `lib/catalog.mjs` | Generated. Never hand-edit it. |
 | `native/cmd/codar-proxy` | The Go proxy; `native/bin` is gitignored |
@@ -100,6 +100,16 @@ Measured gaps, not open bugs. Do not "fix" them by guessing:
   invalidate the first, and the status poll answers `waiting` for both. The
   page drops a replaced scene's answer anyway — that guard is about showing
   the right code.
+- **Which reading of the sidecar's proxy branch is historic.** The 2026-12-24
+  re-read against 0.3.27 corrected `native/cmd/codar-proxy/main.go`: the branch that
+  zeroes `Proxy` is `CODAR_MODE != "desktop" && requiresDirect(base)`, and the
+  function ends by wrapping the transport in cloudnet's scoped transport on both
+  platforms. The 0.3.13 and 0.3.21 packages were not kept, so whether the vendor
+  changed it or the first read mis-said it is unknown. Settled either way, and by
+  the 2026-12-25 read: a desktop-mode request reaches every one of the four forwarded
+  hosts directly (the scoped transport routes the official set to a manager transport
+  whose `Proxy` is nil), so `applyProxyPolicy` decides off `officialHosts` rather than
+  off the mode and the gateway host alone.
 - **The write paths**, measured 2026-12-07 with a real credential: the
   check-in's "already claimed" road is real (settled `done` with the
   vendor's own retry time); chat answers `403 account_restricted` and login
@@ -186,6 +196,18 @@ Each one has already cost an afternoon; the rule is what to do next time.
   time than the child's own numeric limit (Bun's default is 5 s, so the smaller
   budget decides, and the failure names the child's SIGTERM rather than the
   thing tested). `test/style.test.mjs` enforces both.
+- Bun's global `fetch` follows `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`; Node's
+  ignores them. Only the **second** fetch argument opts out — `{ proxy: false }`
+  inside a `Request` is ignored (measured 2026-12-25 on Bun 1.4.4 against a loopback
+  decoy: the request reached the listener the environment named). That is why
+  `lib/guarded.mjs` hands the instruction to every transport it calls: otherwise the
+  same credential left by a different road depending on the runtime.
+- A test that waits for a timing **window** must not express the window as a fixed
+  `setTimeout`. The retry-pause test slept 120 ms against a 50 ms pause, so on a
+  loaded box the step meant to land *inside* the pause had already passed it and the
+  test failed for the machine (2026-12-25). Ask until the observable changes, with a
+  bound; and when a test pins a pair of changes, say which revert turns it red
+  (reverting either half of f1bac65 alone kept that test green).
 - Bun's `server.close()` does end an in-flight request (measured 2026-12-16:
   `page.close()` returned and the pending fetch failed with `ECONNRESET`).
 

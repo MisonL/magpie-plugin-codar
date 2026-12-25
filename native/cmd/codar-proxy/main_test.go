@@ -21,9 +21,14 @@ import (
 	"time"
 )
 
-// TestProviderTransportProxyIsDroppedForTheGateway checks the sidecar's
-// proxy decision: the default transport keeps ProxyFromEnvironment, and for
-// the gateway host (or outside the desktop) Proxy is nil.
+// TestProviderTransportProxyIsDroppedForTheGateway checks the proxy decision this
+// program mirrors: every host in the desktop's official set is reached directly, so
+// Proxy is nil for each of them. Measured 2026-12-25 against both 0.3.27 sidecars:
+// a desktop-mode newProviderHTTPClient leaves the clone's Proxy alone, but it hands
+// the transport to cloudnet's scoped wrap, whose manager transport zeroes Proxy —
+// and the set that routes there is the four names in officialHosts. An earlier
+// version of this test asserted the opposite for the account hosts, read from the
+// branch before the wrap was followed.
 func TestProviderTransportProxyIsDroppedForTheGateway(t *testing.T) {
 	t.Setenv("CODAR_MODE", "desktop")
 	t.Setenv("HTTP_PROXY", "")
@@ -46,12 +51,14 @@ func TestProviderTransportProxyIsDroppedForTheGateway(t *testing.T) {
 		t.Fatal("the proxy set a TLS dial hook; the sidecar leaves DialTLSContext nil")
 	}
 
-	other := newProviderTransport("https://api.kuaipaper.com")
-	if other.Proxy == nil {
-		t.Fatal("a non-gateway host in desktop mode lost its proxy function")
-	}
-	if other.DialTLSContext != nil {
-		t.Fatal("TLS must be net/http's: the sidecar leaves DialTLSContext nil")
+	for _, base := range []string{"https://api.kuaipaper.com", "https://test.api.kuaipaper.com", "https://codar-web.speedai.com"} {
+		other := newProviderTransport(base)
+		if other.Proxy != nil {
+			t.Fatalf("%s is official, so its transport must not keep a proxy function", base)
+		}
+		if other.DialTLSContext != nil {
+			t.Fatal("TLS must be net/http's: the sidecar leaves DialTLSContext nil")
+		}
 	}
 
 	t.Setenv("CODAR_MODE", "")
@@ -638,10 +645,11 @@ func TestRequestHost(t *testing.T) {
 	}
 }
 
-// TestForwarderBuildsOneClientPerHost checks the proxy decision is each
-// host's own: the gateway goes direct, everything else keeps the
-// environment's proxy in desktop mode. A single client built for the gateway
-// answered every host with the gateway's decision.
+// TestForwarderBuildsOneClientPerHost checks the forwarder keeps one client per
+// host, as the sidecar builds one client per base URL: the decision is computed
+// from the base it was asked for, and the log names that host. Every official
+// host is direct; a single client shared across hosts would answer each base with
+// another's decision (and one host's cached connections with another's).
 func TestForwarderBuildsOneClientPerHost(t *testing.T) {
 	t.Setenv("CODAR_MODE", "desktop")
 	t.Setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
@@ -656,8 +664,8 @@ func TestForwarderBuildsOneClientPerHost(t *testing.T) {
 	if gw.Transport.(*http.Transport).Proxy != nil {
 		t.Fatal("the gateway client kept a proxy function")
 	}
-	if other.Transport.(*http.Transport).Proxy == nil {
-		t.Fatal("a non-gateway client lost the environment's proxy")
+	if other.Transport.(*http.Transport).Proxy != nil {
+		t.Fatal("the account host is official too, so its client must not keep a proxy function")
 	}
 	if again := f.clientFor("api.kuaipaper.com"); again != other {
 		t.Fatal("a second request for the same host built another client")
@@ -674,15 +682,17 @@ var _ = os.Getenv
 var _ = time.Second
 var _ = url.Parse
 
-// TestProviderTransportKeepsTheEnvironmentProxyOutsideTheGateway checks the
-// other half of the sidecar's decision: off the gateway in desktop mode the
-// clone keeps ProxyFromEnvironment (the desktop's cloud-network routes are
-// not a plugin's to supply).
-func TestProviderTransportKeepsTheEnvironmentProxyOutsideTheGateway(t *testing.T) {
+// TestProviderTransportKeepsTheEnvironmentProxyOutsideTheSet checks the guard half
+// of applyProxyPolicy: a base outside officialHosts keeps ProxyFromEnvironment,
+// which is what the sidecar's own client would do off that set. The forwarder
+// refuses such a base before it can be dialled (see the host-allow tests), so this
+// is the shape of the decision, not a route a request takes.
+func TestProviderTransportKeepsTheEnvironmentProxyOutsideTheSet(t *testing.T) {
 	t.Setenv("CODAR_MODE", "desktop")
-	tr := newProviderTransport("https://api.kuaipaper.com")
+	t.Setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
+	tr := newProviderTransport("https://example.com")
 	if tr.Proxy == nil {
-		t.Fatal("a non-gateway host in desktop mode lost ProxyFromEnvironment")
+		t.Fatal("a host outside the official set lost ProxyFromEnvironment")
 	}
 	if tr.DialContext == nil || tr.DialTLSContext != nil {
 		t.Fatal("the clone lost the sidecar's transport settings")

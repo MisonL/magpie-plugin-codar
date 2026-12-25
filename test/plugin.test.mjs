@@ -1521,6 +1521,12 @@ test("the send's one reader answers both roads the same way", async () => {
     [{ code: 0, message: "手机号不存在" }, 200, "手机号不存在"],
     [{ code: 0, message: "Invalid phone number" }, 200, "Invalid"],
     [{ code: 0, message: "若手机号欠费，验证码发送失败" }, 200, "验证码发送失败"],
+    // the refusal words name their object, so an aside about some other thing
+    // inside a claim is not a refusal of this send (2026-12-24 re-review: bare
+    // 不存在 and `invalid` made the first two answer 429)
+    [{ code: 0, message: "验证码已发送（本通道不存在延迟）" }, 200, "SENT"],
+    [{ code: 0, message: "Code sent (invalid numbers are skipped)" }, 200, "SENT"],
+    [{ code: 0, message: "验证码已发送，如手机号不存在请核对后重试" }, 200, "SENT"],
     [{ message: "如手机号格式不正确，请核对后重试" }, 500, "手机号格式不正确"],
   ]) {
     const p = await CodarPlugin()
@@ -5919,6 +5925,36 @@ test("a claim state the vendor refused is not drawn as claimable", async () => {
   assert.ok(u.windows.find((w) => w.name === "点数余额"), "the points still show")
 })
 
+test("the day stated open in words is not drawn as claimed", async () => {
+  // The row used to be drawn from the four boolean spellings alone, so
+  // `{isSigned:true, message:"今天还没有签到"}` said 今天已领 on the card while the
+  // check-in, asked the same sentence through the shared list, answered `failed`
+  // (2026-12-24 re-review: two readers, one question). The claim sentence still
+  // outranks the denial, and an aside about another day does not open this one.
+  const p = await CodarPlugin()
+  const row = async (body) => {
+    const u = await withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 500, agent_token: 0 } },
+        "/v1/daily-sign/status": { body },
+        "/api/codar/activities/mine": { body: { code: 200, data: [] } },
+      },
+      async () => p.auth.usage(auth),
+    )
+    return u.windows.find((w) => w.name === "每日签到")?.display ?? null
+  }
+  assert.match(await row({ code: 200, data: { isSigned: true }, message: "今天还没有签到" }), /还没领/, "the words open the day")
+  assert.match(await row({ code: 200, data: { isSigned: true, has_signed: true }, msg: "尚未领取" }), /还没领/, "under another spelling and field")
+  assert.match(await row({ code: 200, data: { isSigned: true }, message: "签到未开始" }), /还没领/, "a window that has not opened is not a claimed day")
+  assert.equal(await row({ code: 200, data: { isSigned: true }, message: "今天已签到" }), "今天已领", "a claimed day states itself")
+  assert.equal(await row({ code: 200, data: { isSigned: true }, message: "今天已签到，昨天还没签到" }), "今天已领", "the day's claim outranks a clause about another day")
+  assert.equal(await row({ code: 200, data: { isSigned: false }, message: "今天已领取" }), "今天已领", "the day's own claim outranks the boolean")
+  assert.equal(await row({ code: 200, data: { isSigned: false }, message: "昨天已签到" }), "今天还没领，现在可以领", "a claim about another day is not this day's")
+  assert.equal(await row({ code: 200, data: { isSigned: false }, message: "活动奖励已领取" }), "今天还没领，现在可以领", "a reward claimed is not the day claimed")
+  assert.equal(await row({ code: 200, data: { isSigned: false } }), "今天还没领，现在可以领", "a stated false is still no words needed")
+  assert.equal(await row({ code: 200, message: "今天还没有签到" }), null, "a body that names no state still draws no row")
+})
+
 test("a wait the vendor spelled as a boolean or an array is not a wait", async () => {
   // Number(true) is 1 and Number([3600]) is 3600, so a boolean retry_after
 // was said as the vendor's words and an array as an hour. The vendor's own
@@ -6862,8 +6898,9 @@ test("a 200 that says the day is still open is not a claim", async () => {
   // claimDenied knew the negated already-claimed wording but not the plain
   // statement of the open day, so a body carrying code:200 (or success:true)
   // beside 「今天还没有签到」 settled the day, magpie stopped asking and the
-  // person lost the claim, while the card reading the same words said the day
-  // was open (2026-12-24 review).
+  // person lost the claim, while the card's row for that same sentence drew
+  // 今天已领 off the boolean alone (2026-12-24 review; the row asks the shared
+  // list now, pinned by the card test below).
   const p = await CodarPlugin()
   const read = (body) =>
     withFetch(
@@ -7209,6 +7246,36 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     const r = await read(body)
     assert.equal(r.outcome, "done", `${label}: this day is claimed, not a failure`)
     assert.ok(r.until > Date.now(), `${label}: and it says when the window opens again`)
+  }
+  // the other side of the same rule: a day that stated itself claimed keeps that
+  // statement against a denial about something else in the body. The first version
+  // of the open-day list had no subject, so 「今天已签到，昨天还没签到」 and "Checked in
+  // successfully. The bonus is not claimed yet." read as an open day, and magpie
+  // retried a claim that had landed (2026-12-24 re-review; both clause orders
+  // measured beside a 400 with a wait).
+  for (const [label, body] of [
+    ["claim first", { code: 400, message: "今天已签到，昨天还没签到", data: { retry_after: 86000 } }],
+    ["claim last", { code: 400, message: "昨天还没签到，今天已签到", data: { retry_after: 86000 } }],
+    ["a reward still open", { code: 200, message: "签到成功，活动奖励还未领取" }],
+    ["English, bonus aside", { code: 200, message: "Checked in successfully. The bonus is not claimed yet." }],
+    // and the anchored refusal words leave a claim that mentions another thing's
+    // absence alone (2026-12-24 re-review: bare 不存在 and `invalid` refused these)
+    ["an aside with 不存在", { code: 200, message: "今日已签到，不存在重复领取" }],
+    ["an aside with invalid", { code: 200, message: "Check-in successful. Invalid streaks are not counted." }],
+  ]) {
+    const r = await read(body)
+    assert.notEqual(r.outcome, "failed", `${label}: the day's own claim stands (${JSON.stringify(r)})`)
+  }
+  // the window not being open yet is the day stated open, in the vendor's other
+  // spelling of it (2026-12-24 re-review: these settled the day before)
+  for (const [label, body] of [
+    ["活动尚未开始", { code: 200, message: "活动尚未开始" }],
+    ["签到未开始", { code: 200, data: { message: "签到未开始" } }],
+    ["今日签到未开放", { code: 200, message: "今日签到未开放" }],
+    ["English, not open", { code: 200, message: "The check-in is not open yet" }],
+  ]) {
+    const r = await read(body)
+    assert.equal(r.outcome, "failed", `${label}: a window that has not opened is not a settled day`)
   }
   // the other side: a 200 that says the day is already claimed is not a new
   // claim. It was read as one — a claimed outcome over a day that had already

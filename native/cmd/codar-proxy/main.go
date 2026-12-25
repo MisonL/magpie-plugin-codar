@@ -10,18 +10,36 @@
 //
 //	t := http.DefaultTransport.(*http.Transport).Clone()
 //	t.DialContext = dialWithLastKnownAddress(t.DialContext)
-//	if os.Getenv("CODAR_MODE") != "desktop" || providerAPIRequiresDirectConnection(base) {
+//	if os.Getenv("CODAR_MODE") != "desktop" && providerAPIRequiresDirectConnection(base) {
 //		t.Proxy = nil
 //		if mode == "web" || mode == "cloud" { t.DialContext = retryCloudGatewayDial(t.DialContext) }
 //		if explicitProxyEnvironmentConfigured() { slog.Info("provider API direct connection enabled", "msg", "proxy_env_detected", ...) }
 //	}
+//	return cloudnet.DesktopTransport(t)	// the same wrap on macOS, inlined
 //
-// retryCloudGatewayDial arrived with 0.3.27 and is not on the desktop's own
-// route: the CODAR_MODE test that reaches it passes only for the vendor's web
-// and cloud builds, and it rewrites the same DialContext slot (0xb8) with a
-// retry wrapper. Measured on both 0.3.27 sidecars: no transport field other than
-// 0xb8 and 0xa8 is written, so this program keeps the desktop shape and mirrors
-// none of the retry.
+// Both readings were corrected by the 2026-12-24 re-read against the
+// disassembly, and neither changes this program's wire: the branch is `&&`, not
+// the `||` this comment used to say (the Windows build keeps the arguments
+// un-inlined under `-N -l`: the `mode != "desktop"` flag is stored, tested, and
+// only then does the call to providerAPIRequiresDirectConnection happen, and the
+// false path leaves the stored flag 0), so a desktop-mode sidecar does not enter
+// the block at all. And retryCloudGatewayDial — which arrived with 0.3.27 and
+// rewrites the same DialContext slot (0xb8) with a retry wrapper — sits behind a
+// CODAR_MODE test that only the vendor's web and cloud builds pass.
+//
+// What a desktop-mode request does instead: the cloned transport keeps
+// ProxyFromEnvironment for one statement, because the function ends by wrapping it
+// in internal/cloudnet's scoped transport, and (*Manager).newTransport clones a
+// transport and writes 0x0 to its Proxy slot. So the vendor's official hosts are
+// still reached directly, with HTTP(S)_PROXY ignored — the outcome this program
+// reproduces in one step at applyProxyPolicy instead of two. The wrap is on both
+// platforms (Windows shows the explicit CALL; macOS inlines it, which is why `go
+// tool nm` names the function only in the Windows binary while the macOS one
+// carries the go:itab for cloudnet.scopedTransport at the end of the function).
+// What this program does not reproduce is the manager's own bookkeeping —
+// candidate selection and connection reuse behind that transport — and nothing of
+// it reaches the bytes the vendor sees: the measured writes inside
+// newProviderHTTPClient are 0xb8 twice and 0xa8 once, and no other field.
 //
 // dialWithLastKnownAddress substitutes (&net.Dialer{Timeout: 30s, KeepAlive:
 // 30s}).DialContext when the one it is given is nil. Read off the macOS
@@ -36,14 +54,15 @@
 // non-nil DialContext (its own net.Dialer with the same 30s values), so the
 // substitution is unreachable in practice; it is kept for the shape.
 //
-// On macOS that is the whole function (0.3.13, 0.3.21 and 0.3.27 alike: Go 1.24.3, no
-// DefaultGODEBUG, CGO_ENABLED=0, and — worth knowing — GOARCH=amd64 even in the
-// universal package, so Apple Silicon runs it under Rosetta; this program ships
-// a native arm64 build instead, which changes no byte on the wire because Go's
-// TLS is pure Go). On Windows 0.3.13 (Go 1.26.7, `-gcflags=all=-N -l`) and
-// 0.3.27 alike the function is the same — Clone, 0xb8, 0xa8 — except that it ends by wrapping
-// the transport in internal/cloudnet.DesktopTransport, so this program follows
-// the macOS route, whose surface a plugin can replicate exactly.
+// The macOS binary of 0.3.27 is the same function as the Windows one — Clone,
+// 0xb8, 0xa8, the scoped wrap — built by Go 1.24.3 with no DefaultGODEBUG and
+// CGO_ENABLED=0. Worth knowing when reading a fat Mach-O: `go version -m` on the
+// universal sidecar reports only its first slice (GOARCH=amd64, which is what an
+// earlier note here mistook for "Apple Silicon runs it under Rosetta"); thinning
+// the same file with `lipo -thin arm64` reports GOARCH=arm64 GOARM64=v8.0, so the
+// package ships a native arm64 sidecar. This program also ships one build per
+// architecture, and which one runs changes no byte on the wire because Go's TLS
+// is pure Go.
 //
 // The go.mod next to this file keeps the module at Go 1.24 for every target:
 // on macOS and Linux that matches the sidecars (no DefaultGODEBUG), and on
@@ -110,12 +129,6 @@ import (
 	"syscall"
 	"time"
 )
-
-// sidecarMode is the value the desktop gives CODAR_MODE.
-const sidecarMode = "desktop"
-
-// gatewayHost is the host providerAPIRequiresDirectConnection names.
-const gatewayHost = "api.claw.speedai.com"
 
 // officialHosts are the hosts the desktop's own code accepts (OFFICIAL_HOSTS
 // in electron/cloud-network.cjs), the only ones this proxy forwards to.
@@ -524,25 +537,39 @@ func wrapLastKnownAddress(original func(context.Context, string, string) (net.Co
 	}
 }
 
-// applyProxyPolicy is the sidecar's proxy decision for base.
+// applyProxyPolicy is the sidecar's proxy decision for base: a host in the
+// desktop's official set is reached directly, with the proxy environment ignored.
+//
+// Measured 2026-12-25 against both 0.3.27 sidecars. Inside newProviderHTTPClient
+// the branch is `mode != "desktop" && providerAPIRequiresDirectConnection(base)`,
+// so a desktop-mode client does not clear Proxy at all — the wrap it returns does:
+// cloudnet's scoped transport sends an official URL to (*Manager).RoundTrip, and
+// (*Manager).newTransport clones a transport and writes 0 to its Proxy slot
+// (transport.go:165). What routes a request there is cloudnet.officialHosts, and
+// the four strings its init assigns (transport.go:24-27, resolved from the
+// binary's string blob) are exactly the four names in the map above. So the
+// desktop ignores HTTP(S)_PROXY for every host this proxy is allowed to forward,
+// and this program now does the same, decided off the same set.
+//
+// The rule this replaces — nil for the gateway host only, and the environment's
+// proxy for the three account hosts while CODAR_MODE said desktop — came from
+// reading that branch as `||` and from not following the wrap. It also split this
+// plugin's two roads over one request: the fetch fallback in lib/native.mjs never
+// consults the proxy environment (and magpie's host starts with none), so a
+// check-in went out through a proxy on the Go road and direct on the fallback
+// road, and the person could not tell which carried their credential.
 func applyProxyPolicy(t *http.Transport, base string) {
-	if os.Getenv("CODAR_MODE") != sidecarMode || providerAPIRequiresDirectConnection(base) {
-		t.Proxy = nil
-		if explicitProxyEnvironmentConfigured() {
-			log.Printf("provider API direct connection enabled: msg=proxy_env_detected host=%s", providerAPIHostname(base))
-		}
-	} else {
-		// Off the gateway in desktop mode the sidecar hands its clone to
-		// cloudnet.DesktopTransport, whose routes the desktop's cloud-network
-		// settings supply and a plugin has none of. The clone is otherwise
-		// what would have been used, so it goes as it is.
-		log.Printf("provider API via the environment's proxy: host=%s", providerAPIHostname(base))
+	if !officialHosts[providerAPIHostname(base)] {
+		// Unreachable through the forwarder, which refuses any base outside
+		// officialHosts. Kept as the shape: off that set the sidecar's own client
+		// goes on using ProxyFromEnvironment, so the clone would go as it is.
+		log.Printf("host outside the desktop's official set: host=%s", providerAPIHostname(base))
+		return
 	}
-}
-
-// providerAPIRequiresDirectConnection reports whether base is the gateway.
-func providerAPIRequiresDirectConnection(base string) bool {
-	return providerAPIHostname(base) == gatewayHost
+	t.Proxy = nil
+	if explicitProxyEnvironmentConfigured() {
+		log.Printf("provider API direct connection enabled: msg=proxy_env_detected host=%s", providerAPIHostname(base))
+	}
 }
 
 // providerAPIHostname reads base's host the way the sidecar does: trimmed,

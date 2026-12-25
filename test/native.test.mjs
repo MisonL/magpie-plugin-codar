@@ -1647,7 +1647,7 @@ if (mode === "deaf") {
 
 // withProxyEnv runs body with this test's fake proxy named, and puts every
 // environment variable back whatever happens.
-async function withProxyEnv(files, body) {
+async function withProxyEnv(files, body, options = {}) {
   const dir = mkdtempSync(join(tmpdir(), "codar-native-fake-"))
   const saved = { bin: process.env.CODAR_PROXY_BIN, log: process.env.FAKE_PROXY_LOG, retry: process.env.CODAR_PROXY_RETRY_MS }
   const bin = join(dir, "fake-proxy.mjs")
@@ -1656,8 +1656,10 @@ async function withProxyEnv(files, body) {
   chmodSync(bin, 0o755)
   process.env.CODAR_PROXY_BIN = bin
   process.env.FAKE_PROXY_LOG = log
-  // the pause after a failed start, short enough for a test
-  process.env.CODAR_PROXY_RETRY_MS = "50"
+  // the pause after a failed start, short enough for a test; a test that has to
+  // *land inside* it asks for a wide one, because a 50 ms window is smaller than
+  // the scheduling gap between two awaits on a loaded machine (2026-12-25 review)
+  process.env.CODAR_PROXY_RETRY_MS = String(options.retryMs ?? 50)
   const starts = () =>
     existsSync(log)
       ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => Number(line.split(" ")[0]))
@@ -1886,6 +1888,13 @@ test("a successful start re-arms the retry pause for a later outage", { skip: pr
   // process, so a later dead proxy with a deaf replacement spawned a fresh
   // start on every request (2026-12-19 review, reproduced with the scripted
   // fixture: starts 1 -> 3 -> 4 where the pause should have held at 3).
+  //
+  // What is pinned is the pair f1bac65 changed. Either half alone is invisible
+  // here: a clear at a healthy start makes the old `||=` record the new outage,
+  // and `if (!retrying())` refreshes a timestamp the clear left behind; only
+  // both together (the pre-fix state) let the outage run unpause (measured
+  // 2026-12-25: each half reverted on its own kept this test green, reverting
+  // both turned it red).
   const saved = process.env.FAKE_PROXY_STEPS
   process.env.FAKE_PROXY_STEPS = "fail,ok,deaf,deaf,ok"
   try {
@@ -1893,9 +1902,35 @@ test("a successful start re-arms the retry pause for a later outage", { skip: pr
       const first = await proxyFetch("https://api.claw.speedai.com/v1/codar/models").catch((e) => e)
       assert.equal(first?.name, "NativeUnavailable", `a failed start must be NativeUnavailable, not ${first}`)
       assert.equal(starts().length, 1, "the failing start ran")
-      await later(120)
-      const ok = await proxyFetch("https://api.claw.speedai.com/v1/codar/models")
-      assert.equal(ok.status, 200, "the start after the pause did not serve")
+      // past the pause, asked until a start runs: waiting a fixed span is what made
+      // this test the machine's. A 50 ms pause is narrower than the scheduling gap
+      // between two awaits on a loaded box, so the step that meant "inside the pause"
+      // was already past it and answered 200 (2026-12-25 review, from one failure in
+      // a full-suite run; the pause is four seconds now and every wait here is
+      // bounded polling, not a sleep).
+      // ask until a start has run (the pause holds the transport off starting
+      // one, so a request inside it returns the same error without spending a
+      // process), and ask until an answer arrives: after the outage the scripted
+      // fixture has one more deaf start to spend before the healthy one, so the
+      // first start past the pause is not yet the serving one.
+      const untilStart = async (was, tries = 80) => {
+        for (let left = tries; left > 0; left--) {
+          const r = await proxyFetch("https://api.claw.speedai.com/v1/codar/models").catch((e) => e)
+          if (starts().length > was) return r
+          await later(100)
+        }
+        return null
+      }
+      const untilServing = async (tries = 150) => {
+        for (let left = tries; left > 0; left--) {
+          const r = await proxyFetch("https://api.claw.speedai.com/v1/codar/models").catch((e) => e)
+          if (r?.status === 200) return r
+          await later(100)
+        }
+        return null
+      }
+      const ok = await untilStart(1)
+      assert.equal(ok?.status, 200, `the start after the pause did not serve: ${ok?.message}`)
       assert.equal(starts().length, 2, "the successful start ran")
       // Kill the healthy proxy; the next request finds it dead and its
       // replacement (start 3) publishes a ready without listening.
@@ -1912,11 +1947,16 @@ test("a successful start re-arms the retry pause for a later outage", { skip: pr
       const paused = await proxyFetch("https://api.claw.speedai.com/v1/codar/models").catch((e) => e)
       assert.equal(/not listening/.test(paused?.message ?? ""), true, `the pause said: ${paused?.message}`)
       assert.equal(starts().length, armed, "the pause did not hold after an earlier successful start: a new start ran")
-      await later(120)
-      const back = await proxyFetch("https://api.claw.speedai.com/v1/codar/models")
-      assert.equal(back.status, 200, "the transport did not recover after the pause")
+      // past the pause, asked until one of them starts a proxy again. Waiting a
+      // fixed span instead is what made this test the machine's: the step above had
+      // to fall inside the pause, and on a loaded box the two awaits between them
+      // took longer than a 50 ms pause, so the request meant as "inside the pause"
+      // was already past it and answered 200 (2026-12-25 review; the pause is now
+      // four seconds and the wait here is bounded, not fixed).
+      const back = await untilServing()
+      assert.equal(back?.status, 200, `the transport did not recover after the pause: ${back?.message}`)
       assert.ok(starts().length > armed, "no start ran after the pause")
-    })
+    }, { retryMs: 4000 })
   } finally {
     if (saved === undefined) delete process.env.FAKE_PROXY_STEPS
     else process.env.FAKE_PROXY_STEPS = saved
@@ -3671,12 +3711,14 @@ test(
   // difference between this and a plain timeout.
   // 250 ms apart against a 2000 ms deadline: the stream still outlives the
   // deadline (12 x 250 = 3000 ms), while every gap has 8x of margin. The
-  // previous numbers (60 ms against 400) failed in a full-suite run for the
-  // machine, not the code: the head itself had not reached the transport inside
-  // 400 ms while six suite files shared the CPU, and the same head-deadline
-  // starvation was already the reason its sibling test moved to 1000 ms
-  // (2026-12-23 review) and this one's timer margin to 120 ms against 300 before
-  // that (2026-12-05).
+  // previous numbers (60 ms against 400) failed once in a full-suite run on
+  // 2026-12-24, at 650 ms with `no_answer`: a bound fired, and this wrapper's
+  // head and idle bounds are the same timer, so the read does not say which of the
+  // two was late. That instance was not reproduced afterwards (three reruns of the
+  // old numbers on a loaded machine passed, 2026-12-24 re-review), so the margin
+  // here is for an observed failure, not for a proven mechanism — and it is the
+  // same margin its sibling test moved to for the same kind of observation
+  // (2026-12-23 review) after the one before that (2026-12-05).
   let sent = 0
   const server = createServer2(async (req, res) => {
     res.writeHead(200, { "content-type": "text/event-stream" })
@@ -3701,6 +3743,51 @@ test(
   }
   })
 
+
+test(
+  "the fetch road ignores the proxy environment, as the proxy's transport does",
+  { timeout: 30_000 },
+  async () => {
+  // The Go transport clears Proxy for every host in the desktop's official set
+  // (main.go's applyProxyPolicy, measured against the 0.3.27 sidecars on 2026-12-25),
+  // and this road — the runtime's own fetch, which guarded.mjs wraps with the
+  // redirect rule — never consults the proxy environment either. Until that read the
+  // two roads disagreed for the three account hosts: with HTTP(S)_PROXY set, the same
+  // check-in left through the proxy on one road and direct on the other, and nothing
+  // told the person which had carried the credential.
+  //
+  // The decoy is a listener that answers nothing. If either road ever starts honouring
+  // the environment — a proxy agent installed on the runtime, a change to this
+  // transport — the read goes to it and dies on its own deadline instead of quietly
+  // passing.
+  const origin = createServer2((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({ code: 200, message: "ok" }))
+  })
+  const decoy = createServer2(() => {})
+  await new Promise((r) => origin.listen(0, "127.0.0.1", r))
+  await new Promise((r) => decoy.listen(0, "127.0.0.1", r))
+  const close = async (srv) => {
+    srv.closeAllConnections?.()
+    await new Promise((r) => srv.close(r))
+  }
+  const named = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"]
+  const was = named.map((k) => [k, process.env[k]])
+  for (const k of named) process.env[k] = `http://127.0.0.1:${decoy.address().port}`
+  try {
+    const url = `http://127.0.0.1:${origin.address().port}/v1/chat/completions`
+    const ans = await chatFetch(url, { method: "POST", body: "{}", timeoutMs: 8000 })
+    const text = await ans.text()
+    assert.match(text, /"code":200/, "the read reached the origin, not the proxy in the environment")
+  } finally {
+    for (const [k, v] of was) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+    await close(origin)
+    await close(decoy)
+  }
+  })
 
 test("a caller's cancel after the head reaches the fallback transport", async () => {
   // The relay used to be detached with the head, so a cancel that arrived
