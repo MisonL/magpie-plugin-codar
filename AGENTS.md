@@ -75,7 +75,12 @@ request failed — unconditional) and `REFUSAL_STATE` (a condition was there —
 only where its own clause does not disclaim it and where the word is the clause's
 predicate, not the head of a noun — and the noun reading holds only while the clause
 stops there: 「错误率 0%」 is a measure, 「未触发任何限流」 is a denial, 「限流阈值已触发」
-is a refusal). A flat list refused 「签到成功，无效时段不计入」 while the card's row said
+is a refusal). Every window stops at the same edges — either comma, a full stop, a
+colon, a bracket, a quote or a newline — because a window that crossed them let some
+*other* clause lend the verb (2026-12-26 review). The day's claim is one list read by
+both readers: `DAY_CLAIMED` is derived from `ALREADY_CLAIMED` and the hook's wording
+roads read the derived one, so a sentence cannot be claimed for the card and open for
+the check-in. A flat list refused 「签到成功，无效时段不计入」 while the card's row said
 今天已领 (2026-12-25 reviews). When adding a word to the state tier, ask
 what a sentence saying that condition *did not apply* looks like, and what a
 sentence naming some other thing with the same noun looks like.
@@ -136,7 +141,11 @@ Measured gaps, not open bugs. Do not "fix" them by guessing:
   word wants a sentence that says the condition did not apply. The readers are not
   normalised before matching either: `&#38169;`, a zero-width space inside 错误, 系統繁忙
   or ｒａｔｅ ｌｉｍｉｔ all read as no refusal (measured 2026-12-25), and 「不是没有错误」 is
-  eaten by the "no errors" scrub — none of which has been seen from the vendor.
+  eaten by the "no errors" scrub — none of which has been seen from the vendor. One
+  asymmetry is kept on purpose: the send road exempts a *conditional* clause beside its
+  landing claim (「验证码已发送，如验证码错误请重新获取」 answers 200 there) while the check-in's reader
+  has no landing claim to protect and reads the same words as a refusal (measured
+  2026-12-26). Two questions, not one; a body of that shape has not been seen either.
 - **The check-in's success path** is claimed by the desktop at 09:32:3x
   Beijing every morning, about three seconds after the window opens, so a
   run from here never sees it. Two consecutive `until` values were exactly

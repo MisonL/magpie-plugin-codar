@@ -36,7 +36,6 @@ import {
   ACCOUNT,
   ACCOUNT_RESTRICTED,
   ACTIVITIES_PATH,
-  ALREADY_CLAIMED,
   NOT_CLAIMED,
   API,
   CATALOG_PATH,
@@ -83,6 +82,7 @@ import {
   isDayWord,
   refusalSaid,
   refusalSaidWithin,
+  dayClaimMatch,
   dayClaimNode,
   dayClaimSaid,
   dayOpenSaid,
@@ -690,7 +690,13 @@ export async function CodarPlugin(input) {
             // validity qualifier (「10分钟内有效，过期无效」 is a 无效), and that is not the
             // vendor taking the send back (2026-12-25 review: the first cut of the tail
             // veto below painted 429 over a code that had gone out).
-            const SEND_SCOPED = /发送|短信|验证码|下行|频率|限流|风控|维护|繁忙|超时|不可用|拒绝|错误|异常|系统|服务|send|sms|code|delivery|rate/i
+            const SEND_SCOPED =
+              /发送|短信|验证码|号码|手机号|频率|限流|风控|维护|繁忙|超时|不可用|拒绝|错误|异常|系统|服务|网关|通道|上限|额度|用完|冻结|封禁|拥堵|限频|不存在|未注册|无效|失效|send|sms|delivery|rate|too many|gateway|daily limit|maintenance|busy|unavailable|system error|invalid|not registered|frozen|blocked|quota|limit|throttl/i
+            // …and not a clause about how long the code stays valid: 「验证码已发送，10分钟内
+            // 有效，过期无效」 and 「旧的 code 无效」 state a shelf life, not a refusal to
+            // send, and vetoing on them painted 429 over a code that went out
+            // (2026-12-26 review: the family's own validity words, not new ones).
+            const VALIDITY_NOTE = /\d+\s*(?:分钟|秒|小时|天)[^。；;，,]{0,4}有效|有效期|过期|失效|旧的|原来的|上(?:一次|次)/
             const claimsSent = (x) => {
               const parts = String(x).split(/[，,。.；;！!？?：:\n]/)
               const head = parts[0].trim()
@@ -717,7 +723,7 @@ export async function CodarPlugin(input) {
               if (
                 parts
                   .slice(1)
-                  .some((part) => !conditionalSaid(part) && refusalSaid(part) && SEND_SCOPED.test(part)) ||
+                  .some((part) => !conditionalSaid(part) && !VALIDITY_NOTE.test(part) && refusalSaid(part) && SEND_SCOPED.test(part)) ||
                 parts
                   .slice(1)
                   .some(
@@ -1513,10 +1519,10 @@ export async function CodarPlugin(input) {
         }
         // how long until the next attempt.
         const claimedWord = (words) => {
-          // the same card-sized prefix the failure scan reads: ALREADY_CLAIMED
+          // the same card-sized prefix the failure scan reads: DAY_CLAIMED
           // is alternation-heavy, and a vendor message of megabytes would cost
           // a second per exec inside the host's shared hook
-          const m = ALREADY_CLAIMED.exec(head(words))
+          const m = dayClaimMatch(head(words))
           return Boolean(m) && !negatedAt(words, m.index, true) && !failedWords(words)
         }
         // The day's statement when the answer names both: whichever comes
@@ -1526,7 +1532,7 @@ export async function CodarPlugin(input) {
         // rule appended (claimed, and the credit is real).
         const alreadyFirst = (words) => {
           const flat = head(words)
-          const a = ALREADY_CLAIMED.exec(flat)
+          const a = dayClaimMatch(flat)
           if (!a) return false
           const s = SUCCESS_WORD.exec(flat)
           return !s || a.index < s.index
@@ -1629,7 +1635,7 @@ export async function CodarPlugin(input) {
         // because the pair alone settles a day the vendor said was not
         // claimed, and the card then reports a claim that never happened.
         const claimDenied = (words, codeClaimed = false) => {
-          const m = ALREADY_CLAIMED.exec(head(words))
+          const m = dayClaimMatch(head(words))
           // The day stated as open is the day not claimed: a plain 「今天还没有
           // 签到」 beside code:200 settled the day through this gate's absence
           // (2026-12-24 review). Every road that settles a day on a body's words
@@ -1645,7 +1651,7 @@ export async function CodarPlugin(input) {
           // What pins that order: the `both` / `bothEnglish` lines in test/plugin.test.mjs's
           // "a 200 that says the day is still open is not a claim" and the card row for
           // 「今天已签到，今天还没有领取」. Reverting either half — this return, or
-          // dayOpenSaid's !ALREADY_CLAIMED — leaves every other row green and flips exactly
+          // dayOpenSaid's claim guard — leaves every other row green and flips exactly
           // those (2026-12-25 review: measured by reverting each half on its own).
           if (m) return negatedAt(words, m.index, true)
           // A claim the answer states by *code* ranks the same way its wording
@@ -2039,7 +2045,7 @@ export async function CodarPlugin(input) {
         // per-attempt flag below (see the success:false section).
         //
         // Either test counts as the day already claimed: the wording is
-        // recognized (Chinese and English, see ALREADY_CLAIMED), or the "400
+        // recognized (Chinese and English, see DAY_CLAIMED), or the "400
         // plus a readable retry_after" pair — in a rolling 24-hour window,
         // a 400 that also gives seconds until the next claim is almost
         // certainly the day already claimed. When the wording is not
@@ -2172,7 +2178,7 @@ export async function CodarPlugin(input) {
         // claim and appending the rule, and reading the pair
         // over the words turned a real claim into `done`, dropped the credit,
         // and replaced the vendor's own sentence. The ordering check cannot see
-        // it — ALREADY_CLAIMED does not match the 24-hour phrasing — so the
+        // it — a denial sentence does not match the 24-hour phrasing — so the
         // success word (with the failure veto, the same one the code gate
         // below exempts) has to veto the pair here too.
         const claimFirst = successSaid && !alreadyFirst(words)
