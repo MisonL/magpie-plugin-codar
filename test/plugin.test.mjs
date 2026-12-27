@@ -7195,7 +7195,21 @@ test("a 200 that says the day is still open is not a claim", async () => {
     ["the free model, not the day", "你还没有领取免费模型"],
   ]) {
     const r = await read({ code: 200, data: { isSigned: true }, message })
-    assert.notEqual(r.outcome, "failed", `${label}: the denial belongs to another noun`)
+    assert.equal(r.outcome, "claimed", `${label}: the denial belongs to another noun`)
+  }
+  // and the subject itself, however the sentence carries it (2026-12-27 re-review: the first
+  // anchoring lost a mid-clause subject, a possessive and anything inside brackets)
+  for (const message of [
+    "你今天还没有签到",
+    "今日您还没有签到",
+    "您的账号还没有签到",
+    "所以账号还没有签到",
+    "您还没有签到哈",
+    "（您还没有签到）",
+    "今日：还没有签到",
+  ]) {
+    const r = await read({ code: 200, data: { isSigned: true }, message })
+    assert.equal(r.outcome, "failed", `${message}: this account's day is stated open`)
   }
   // the negated form the gate already knew still reads the same way
   const negated = await read({ code: 200, message: "You have not already claimed today" })
@@ -7666,6 +7680,18 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a limit said irrelevant", { code: 200, message: "签到成功，限流不相干" }, "claimed"],
     // a figure after the lift word is still the end of that clause
     ["a normal state with a figure", { code: 200, message: "签到成功，限流正常50%" }, "claimed"],
+    // the bracket's denial may be worded with adverbs or more than one verb (2026-12-27
+    // re-review: the first cut allowed one optional 已/尚 before the negator only)
+    ["a denial with an adverb", { code: 200, message: "签到成功，限流（暂未触发）" }, "claimed"],
+    ["two denials in one bracket", { code: 200, message: "签到成功，限流（未触发、未命中）" }, "claimed"],
+    ["a denial with an object", { code: 200, message: "签到成功，限流（未触发任何限制）" }, "claimed"],
+    ["a denial, then a reassurance", { code: 200, message: "签到成功，限流（没有触发，也没有命中）" }, "claimed"],
+    // a verb about another subject, a possibility or the past does not put this condition
+    // back (2026-12-27 re-review: the whole tail was scanned)
+    ["another request might fire", { code: 200, message: "签到成功，限流已解除，其他请求可能触发" }, "claimed"],
+    ["another rule turns on", { code: 200, message: "签到成功，限流已解除，拦截规则已开启" }, "claimed"],
+    ["it fired in the past", { code: 200, message: "签到成功，限流已解除。之前触发过" }, "claimed"],
+    ["a half-width stop ends the lift", { code: 200, message: "签到成功，限流正常.服务良好" }, "claimed"],
     ["an adjusted timeout", { code: 200, message: "签到成功，超时时间已调整，不可忽略" }, "claimed"],
     ["a threshold raised, parts ignored", { code: 200, message: "签到成功，限流阈值已提升，超出部分忽略" }, "claimed"],
     ["a lifted list", { code: 200, message: "风控名单已更新，本次命中，签到成功" }, "claimed"],
@@ -7832,6 +7858,14 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // a double negation affirms, and 才怪 takes the denial back
     ["no limit that does not fire", { code: 200, message: "签到成功，限流无不触发" }],
     ["a denial said ironically", { code: 200, message: "签到成功，限流不触发才怪" }],
+    // a decimal is not a clause stop: the threshold's own clause still says it fired
+    // (2026-12-27 re-review: the acted rule split 10.0 at the period)
+    ["a decimal threshold that fired", { code: 200, message: "限流阈值 10.0 已触发" }],
+    ["an address, then the trigger", { code: 200, message: "限流阈值 ip 10.0.0.1 已触发" }],
+    // a bracket whose denial turns around inside itself still says the condition hit
+    ["a denial that takes itself back", { code: 200, message: "签到成功，限流（未触发但已命中）" }],
+    // a second segment that is not a denial turns the bracket into a clause of its own
+    ["a denial, then a hedge", { code: 200, message: "签到成功，限流（未触发、请稍候）" }],
     ["a timeout with its reason bracketed", { code: 200, message: "无权限（超时）" }],
     // a wrapping pair and a label colon are not clause boundaries: the predicate they
     // carry belongs to the noun in front of them. Reading them as edges settled a refused
@@ -10208,7 +10242,16 @@ test("a said-claimed day that is then negated is not read as claimed", async () 
       { "/v1/gettoken": { body: { code: 200, token: 100, agent_token: 0 } }, "/v1/daily-sign": { body: { code: 200, message } } },
       async () => p.auth.checkin(auth),
     )
-  for (const message of ["You have not already claimed today", "Already signed today? No, not yet", "签到成功？否", "今日已签到？否"]) {
+  for (const message of [
+    "You have not already claimed today",
+    "Already signed today? No, not yet",
+    "签到成功？否",
+    "今日已签到？否",
+    "成功：否",
+    "签到成功，否",
+    "签到成功了。不，还没有",
+    "check-in successful? No.",
+  ]) {
     const r = await read(message)
     // failed, not merely "not done": the sentence denies the day and carries
     // no positive signal of its own.
