@@ -1707,6 +1707,11 @@ test("the send reads the vendor's sentence, and refuses alike whatever carried i
     ["a sent claim under an operator cap", { code: 0, message: "验证码已发送，operator 限频" }, "限频"],
     ["a sent claim from an unavailable service", { code: 0, message: "验证码已发送，service unavailable" }, "unavailable"],
     ["a sent claim with the count capped", { code: 0, message: "验证码已发送，今日发送次数已达上限" }, "上限"],
+    // a dead channel or a dead number is a refusal: 失效 is shelf life only when it names
+    // an old code, and a note exempts only its own span (2026-12-26 re-review)
+    ["a sent claim on a dead channel", { code: 0, message: "验证码已发送，通道已失效" }, "失效"],
+    ["a sent claim on a dead number", { code: 0, message: "验证码已发送，号码已失效" }, "失效"],
+    ["a sent claim with a note beside a frozen number", { code: 0, message: "验证码已发送，10分钟内有效且号码已被冻结" }, "冻结"],
   ]) {
     const got = await send(body)
     assert.equal(got.status, 429, `${label} is a refusal, not a sent code (${got.status})`)
@@ -1743,7 +1748,8 @@ test("the send reads the vendor's sentence, and refuses alike whatever carried i
     // a shelf life written with 过时 is the same note written with 过期: it says when the
     // code stops working, not that this send failed (2026-12-26 re-review)
     { code: 0, message: "验证码已发送，10分钟内有效，过时无效" },
-    { code: 0, message: "验证码已发送，通道已失效" },
+    // an old code's death is shelf life, not a refusal to send this one
+    { code: 0, message: "验证码已发送，旧的验证码已失效" },
   ]) {
     const got = await send(body)
     assert.equal(got.status, 200, `a sent code answers 200: ${JSON.stringify(body)} (${got.status})`)
@@ -6071,16 +6077,22 @@ test("the check-in and the card read the day's claim off one list", async () => 
     "今天还没有领取",
     "尚未,今日已领",
     "未确认,今日已领",
-    "I haven't checked in today",
-    "You have not already claimed today",
     "签到成功，未开启《限流》，本次已被拦截",
     "今日未签到",
     "尚未领取",
     "Not claimed today.",
-    "I haven't checked in today",
-    "You have not already claimed today",
     "Today wasn't claimed",
     "今天未领完",
+    // a negated cap in front of a stated day: the row's scan reads the day, and the
+    // hook has to as well (2026-12-26 re-review — it took the bare first match, so the
+    // negated 「不能重复领取」 answered the whole body and magpie re-asked a claimed day)
+    "不能重复领取，今日已领",
+    "不可重复签到，今天已领了",
+    // a bare cap beside the day's own open clause: the vendor's first clause wins, on
+    // both readers (2026-12-26 re-review)
+    "今日未签到，每日仅可领取一次",
+    // the day's question answered in the next sentence, beside isSigned:true
+    "Signed in today? Not yet.",
   ]) {
     const body = { code: 200, data: { isSigned: false }, message }
     const r = await withFetch(
@@ -6111,7 +6123,7 @@ test("the check-in and the card read the day's claim off one list", async () => 
       async () => p.auth.checkin(auth),
     )
     const drawn = await row(body)
-    assert.ok(settled(r.outcome), `${JSON.stringify(message)}: the day's own clause claims it (${r.outcome})`)
+    assert.equal(r.outcome, "done", `${JSON.stringify(message)}: the day's own clause claims it (${r.outcome})`)
     assert.match(String(drawn ?? ""), /今天已领/, `${JSON.stringify(message)}: and the row says so`)
   }
 })
@@ -6147,7 +6159,7 @@ test("a cap stated as a rule settles the attempt, not the card", async () => {
       async () => p.auth.usage(auth),
     )
     const drawn = u.windows.find((w) => w.name === "每日签到")?.display ?? ""
-    assert.notEqual(r.outcome, "failed", `${message}: the attempt is capped, asking again changes nothing`)
+    assert.equal(r.outcome, "done", `${message}: the attempt is capped, asking again changes nothing`)
     assert.match(drawn, /还没领|现在可以领/, `${message}: the row answers the state field, not the rule`)
   }
 })
@@ -7460,99 +7472,111 @@ test("a wording the plugin has never seen is still the day already claimed", asy
   // successfully. The bonus is not claimed yet." read as an open day, and magpie
   // retried a claim that had landed (2026-12-24 re-review; both clause orders
   // measured beside a 400 with a wait).
-  for (const [label, body] of [
-    ["claim first", { code: 400, message: "今天已签到，昨天还没签到", data: { retry_after: 86000 } }],
-    ["claim last", { code: 400, message: "昨天还没签到，今天已签到", data: { retry_after: 86000 } }],
-    ["a reward still open", { code: 200, message: "签到成功，活动奖励还未领取" }],
-    ["English, bonus aside", { code: 200, message: "Checked in successfully. The bonus is not claimed yet." }],
+  for (const [label, body, want] of [
+    ["claim first", { code: 400, message: "今天已签到，昨天还没签到", data: { retry_after: 86000 } }, "done"],
+    ["claim last", { code: 400, message: "昨天还没签到，今天已签到", data: { retry_after: 86000 } }, "done"],
+    ["a reward still open", { code: 200, message: "签到成功，活动奖励还未领取" }, "claimed"],
+    ["English, bonus aside", { code: 200, message: "Checked in successfully. The bonus is not claimed yet." }, "claimed"],
     // and the anchored refusal words leave a claim that mentions another thing's
     // absence alone (2026-12-24 re-review: bare 不存在 and `invalid` refused these)
-    ["an aside with 不存在", { code: 200, message: "今日已签到，不存在重复领取" }],
-    ["an aside with invalid", { code: 200, message: "Check-in successful. Invalid streaks are not counted." }],
+    ["an aside with 不存在", { code: 200, message: "今日已签到，不存在重复领取" }, "done"],
+    ["an aside with invalid", { code: 200, message: "Check-in successful. Invalid streaks are not counted." }, "claimed"],
     // The state tier names a *condition*, not this request's result, so a clause that
     // disclaims the condition is not a refusal of the day: 「签到成功，超时不算」 says the
     // timeout did not apply. The bare words over-reached until the 2026-12-25 review,
     // which measured each of these beside the card's row for the same body: the
     // check-in said failed and the row said 今天已领 — two readers, one question.
-    ["a disclaimed 无效", { code: 200, message: "签到成功，无效时段不计入" }],
-    ["a disclaimed 风控", { code: 200, message: "签到成功，未触发风控" }],
-    ["a disclaimed 超时", { code: 200, message: "签到成功，超时不算" }],
-    ["a disclaimed 频率", { code: 200, message: "今日已签到，频率限制未命中" }],
-    ["a disclaimed 维护", { code: 200, message: "今天已签到，维护已完成" }],
-    ["maintenance ended", { code: 200, message: "Checked in done, maintenance ended." }],
-    ["an announcement, not a refusal", { code: 200, message: "维护公告已发布，今日签到成功" }],
-    ["a window that does not bite", { code: 200, message: "维护窗口不影响今日，签到成功" }],
+    ["a disclaimed 无效", { code: 200, message: "签到成功，无效时段不计入" }, "claimed"],
+    ["a disclaimed 风控", { code: 200, message: "签到成功，未触发风控" }, "claimed"],
+    ["a disclaimed 超时", { code: 200, message: "签到成功，超时不算" }, "claimed"],
+    ["a disclaimed 频率", { code: 200, message: "今日已签到，频率限制未命中" }, "done"],
+    ["a disclaimed 维护", { code: 200, message: "今天已签到，维护已完成" }, "done"],
+    ["maintenance ended", { code: 200, message: "Checked in done, maintenance ended." }, "claimed"],
+    ["an announcement, not a refusal", { code: 200, message: "维护公告已发布，今日签到成功" }, "claimed"],
+    ["a window that does not bite", { code: 200, message: "维护窗口不影响今日，签到成功" }, "claimed"],
     // the negator and the condition separated by a quantified noun (「未触发任何限流」):
     // the before window was three characters wide, so this one clause was read as a
     // refusal while 「未触发风控」 two characters wide was not (2026-12-25 review).
-    ["a negated 限流 with a 任何", { code: 200, message: "签到成功,未触发任何限流" }],
+    ["a negated 限流 with a 任何", { code: 200, message: "签到成功,未触发任何限流" }, "claimed"],
     // the condition noun heading some other thing: a rate, a measure, a removed
     // outlier, a raised threshold, a path in a link. The first cut read the word
     // wherever it sat, so every one of these refused a day that had landed
     // (2026-12-25 review, seven bodies).
-    ["an error *rate*, not an error", { code: 200, message: "今日签到成功，错误率 0%" }],
-    ["a busyness *measure*", { code: 200, message: "系统繁忙度较低，签到成功" }],
-    ["removed outliers", { code: 200, message: "异常值已剔除，本次签到成功" }],
-    ["a raised threshold", { code: 200, message: "限流阈值已提升，本次签到成功" }],
-    ["an updated list", { code: 200, message: "风控名单已更新，今日签到成功" }],
-    ["a path in a link", { code: 200, message: "详见 speedai.com/maintenance 页面，签到成功" }],
-    ["an error *code* of 0", { code: 200, message: "错误码为 0，今日签到成功" }],
-    ["a failure *rate*", { code: 200, message: "签到成功，失败率 0.1%" }],
-    ["an English bonus aside", { code: 200, message: "Checked in successfully. The bonus is not claimed today." }],
-    ["maintenance that ended before the word", { code: 200, message: "签到成功，系统已结束维护" }],
-    ["a limit lifted before the word", { code: 200, message: "签到成功，已解除限流" }],
+    ["an error *rate*, not an error", { code: 200, message: "今日签到成功，错误率 0%" }, "claimed"],
+    ["a busyness *measure*", { code: 200, message: "系统繁忙度较低，签到成功" }, "claimed"],
+    ["removed outliers", { code: 200, message: "异常值已剔除，本次签到成功" }, "claimed"],
+    ["a raised threshold", { code: 200, message: "限流阈值已提升，本次签到成功" }, "claimed"],
+    ["an updated list", { code: 200, message: "风控名单已更新，今日签到成功" }, "claimed"],
+    ["a path in a link", { code: 200, message: "详见 speedai.com/maintenance 页面，签到成功" }, "claimed"],
+    ["an error *code* of 0", { code: 200, message: "错误码为 0，今日签到成功" }, "claimed"],
+    ["a failure *rate*", { code: 200, message: "签到成功，失败率 0.1%" }, "claimed"],
+    ["an English bonus aside", { code: 200, message: "Checked in successfully. The bonus is not claimed today." }, "claimed"],
+    ["maintenance that ended before the word", { code: 200, message: "签到成功，系统已结束维护" }, "claimed"],
+    ["a limit lifted before the word", { code: 200, message: "签到成功，已解除限流" }, "claimed"],
     // A sentence about something else's absence is not the day's own denial either:
     // the day-open list carried a bare 领 for one release, which read 「今天没有领券入口」
     // as "today is unclaimed" and retried a landed day (2026-12-25 review).
-    ["a marketing aside", { code: 200, message: "今天没有领券入口" }],
-    ["a 领导 aside", { code: 200, message: "今日没有领导签字" }],
+    ["a marketing aside", { code: 200, message: "今天没有领券入口" }, "claimed"],
+    ["a 领导 aside", { code: 200, message: "今日没有领导签字" }, "claimed"],
     // the seven-character blacklist this list first used named 券/导/衔/卡/花/奖/先 and let
     // through 领略, 领队, 领号, 领工资; the rule is now "any following Han character makes it
     // a noun", which costs only the genuinely ambiguous 「今天没领完」 (2026-12-25 review)
-    ["a 领略 aside", { code: 200, message: "今天没有领略过这种" }],
-    ["a 领队 aside", { code: 200, message: "今天没有领队带队" }],
-    ["a 领号 aside", { code: 200, message: "今天没领号" }],
+    ["a 领略 aside", { code: 200, message: "今天没有领略过这种" }, "claimed"],
+    ["a 领队 aside", { code: 200, message: "今天没有领队带队" }, "claimed"],
+    ["a 领号 aside", { code: 200, message: "今天没领号" }, "claimed"],
     // the acted-clause window used to read ten characters straight across punctuation, so
     // a *second* clause lent the first one its verb: 拦截已停止, 无法核实, 不可忽略 and
     // （未停止重试） all refused an aside (2026-12-26 review, nine bodies). A verb that is
     // itself denied (未被命中, 不会命中) or nominalised (触发器) says nothing either.
-    ["a stopped interceptor next clause", { code: 200, message: "签到成功，风控名单已更新，拦截已停止" }],
+    ["a stopped interceptor next clause", { code: 200, message: "签到成功，风控名单已更新，拦截已停止" }, "claimed"],
     // a negation anywhere in the clause, not two characters away: the passive forms
     // 「不会被触发」/「没有被触发」 are how a vendor says a condition did not apply
-    ["a passive denial at distance", { code: 200, message: "签到成功，限流阈值不会被触发" }],
-    ["a perfect passive denial", { code: 200, message: "签到成功，限流阈值并没有被触发" }],
-    ["a switch that is not on", { code: 200, message: "签到成功，限流未开启" }],
-    ["a bracketed noun with its own negation", { code: 200, message: "签到成功，未开启《限流》" }],
+    ["a passive denial at distance", { code: 200, message: "签到成功，限流阈值不会被触发" }, "claimed"],
+    ["a perfect passive denial", { code: 200, message: "签到成功，限流阈值并没有被触发" }, "claimed"],
+    ["a switch that is not on", { code: 200, message: "签到成功，限流未开启" }, "claimed"],
+    ["a bracketed noun with its own negation", { code: 200, message: "签到成功，未开启《限流》" }, "claimed"],
     // a number that only modifies something else is a measure: 「错误率 100% 的样本已剔除」
     // and 「失败率百分之百可控」 say what was done to the rate, not that it refused
-    ["a percentage used as a modifier", { code: 200, message: "今日签到成功，错误率 100% 的样本已剔除" }],
-    ["a rate that is under control", { code: 200, message: "今日签到成功，失败率百分之百可控" }],
+    ["a percentage used as a modifier", { code: 200, message: "今日签到成功，错误率 100% 的样本已剔除" }, "claimed"],
+    ["a rate that is under control", { code: 200, message: "今日签到成功，失败率百分之百可控" }, "claimed"],
     // a decimal point is not a full stop: 「已处理 3.5 个限流」 is one clause about a count
-    ["a lifted count with a decimal", { code: 200, message: "签到成功，已处理 3.5 个限流" }],
+    ["a lifted count with a decimal", { code: 200, message: "签到成功，已处理 3.5 个限流" }, "claimed"],
     // a disclaimer written after a closing bracket, the same clause: the pair wraps the
     // noun, it does not end it (2026-12-26 re-review; the edge class is shared now)
-    ["a disclaimer past a closing bracket", { code: 200, message: "签到成功，「限流」已解除" }],
+    ["a disclaimer past a closing bracket", { code: 200, message: "签到成功，「限流」已解除" }, "claimed"],
+    // the label colon is crossed only right behind the noun: 「风控名单已更新:拦截已停止」
+    // has already been predicated before the colon, so what follows belongs to something
+    // else — the same sentence written with a comma (2026-12-26 re-review)
+    ["a predicate, then a colon", { code: 200, message: "签到成功，风控名单已更新:拦截已停止" }, "claimed"],
+    ["a raised threshold, then a colon", { code: 200, message: "签到成功，限流阈值已提升：已触发" }, "claimed"],
     // an English denial standing after the noun: 「the quota is not exhausted」 says the
     // condition was not there, and only the before-window knew how to hear it
-    ["an English condition denied after the noun", { code: 200, message: "the quota is not exhausted today" }],
-    ["a hit that did not happen", { code: 200, message: "签到成功，风控名单未被命中" }],
-    ["a hit that will not", { code: 200, message: "签到成功，限流阈值不会命中" }],
-    ["a trigger that is a noun", { code: 200, message: "签到成功，限流阈值触发器状态正常" }],
-    ["a bracketed aside", { code: 200, message: "签到成功，限流阈值已提升（未停止重试）" }],
-    ["a confirmed rate", { code: 200, message: "签到成功，错误率已确认，无法核实" }],
-    ["an adjusted timeout", { code: 200, message: "签到成功，超时时间已调整，不可忽略" }],
-    ["a threshold raised, parts ignored", { code: 200, message: "签到成功，限流阈值已提升，超出部分忽略" }],
-    ["a lifted list", { code: 200, message: "风控名单已更新，本次命中，签到成功" }],
+    ["an English condition denied after the noun", { code: 200, message: "the quota is not exhausted today" }, "claimed"],
+    ["a hit that did not happen", { code: 200, message: "签到成功，风控名单未被命中" }, "claimed"],
+    ["a hit that will not", { code: 200, message: "签到成功，限流阈值不会命中" }, "claimed"],
+    ["a trigger that is a noun", { code: 200, message: "签到成功，限流阈值触发器状态正常" }, "claimed"],
+    ["a bracketed aside", { code: 200, message: "签到成功，限流阈值已提升（未停止重试）" }, "claimed"],
+    ["a confirmed rate", { code: 200, message: "签到成功，错误率已确认，无法核实" }, "claimed"],
+    // the same sentence with the label colon, which is the form that reaches the skip:
+    // across a comma the second clause is never read at all, so only the colon body asks
+    // whether 无法核实 demotes the verb (2026-12-26 re-review)
+    ["a confirmed rate across a label colon", { code: 200, message: "签到成功，错误率已确认：无法核实" }, "claimed"],
+    // the tier says the condition is normal in either width: 「限流正常」 used to refuse
+    // while 「限流阈值正常」 did not (2026-12-26 re-review)
+    ["a condition reported normal", { code: 200, message: "签到成功，限流正常" }, "claimed"],
+    ["an adjusted timeout", { code: 200, message: "签到成功，超时时间已调整，不可忽略" }, "claimed"],
+    ["a threshold raised, parts ignored", { code: 200, message: "签到成功，限流阈值已提升，超出部分忽略" }, "claimed"],
+    ["a lifted list", { code: 200, message: "风控名单已更新，本次命中，签到成功" }, "claimed"],
     // the same disclaimer with no 已, and with a count between the verb and the word:
     // 「限流解除了」, 「维护结束」, 「已解除 100 条限流」 read as refusals while 「已解除限流」 and
     // 「已处理 3 个错误」 were understood (2026-12-26 review)
-    ["lifted, with 了 only", { code: 200, message: "签到成功，限流解除了" }],
-    ["cancelled, no 已", { code: 200, message: "签到成功，限流取消" }],
-    ["maintenance that ended", { code: 200, message: "签到成功，维护结束" }],
-    ["a lifted count", { code: 200, message: "签到成功，已解除 100 条限流" }],
-    ["no longer counted", { code: 200, message: "签到成功，超时不再计入" }],
-    ["an unrelated error", { code: 200, message: "签到成功，其他系统错误与此无关" }],
-    ["a cleaned record", { code: 200, message: "签到成功，发送记录中的异常已清理" }],
+    ["lifted, with 了 only", { code: 200, message: "签到成功，限流解除了" }, "claimed"],
+    ["cancelled, no 已", { code: 200, message: "签到成功，限流取消" }, "claimed"],
+    ["maintenance that ended", { code: 200, message: "签到成功，维护结束" }, "claimed"],
+    ["a lifted count", { code: 200, message: "签到成功，已解除 100 条限流" }, "claimed"],
+    ["no longer counted", { code: 200, message: "签到成功，超时不再计入" }, "claimed"],
+    ["an unrelated error", { code: 200, message: "签到成功，其他系统错误与此无关" }, "claimed"],
+    ["a cleaned record", { code: 200, message: "签到成功，发送记录中的异常已清理" }, "claimed"],
   ]) {
     const r = await read(body)
     // the outcome, not merely "not failed": these bodies all state the success of this
@@ -7562,7 +7586,9 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // the outcome, not merely "not failed": a body that says *this attempt* succeeded
     // settles as claimed, one that says the day was claimed before settles as done, and a
     // "not failed" assertion let either regression through (2026-12-26 re-review)
-    const want = /今天已领|已经领取|已领取|已签到/.test(String(body.message)) ? "done" : "claimed"
+    // the expected outcome is each row's own third element: a text heuristic labelled
+    // any message carrying 已签到 as done, and 「昨日已签到，今日签到成功」 is a claimed day
+    // (2026-12-26 re-review)
     assert.equal(r.outcome, want, `${label}: the day's own claim stands (${JSON.stringify(r)})`)
   }
   // the window not being open yet is the day stated open, in the vendor's other
@@ -7593,6 +7619,9 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // round: 「Not claimed today.」 states the day open, while the same words after a
     // success sentence name some other thing
     ["English, open with a tail", { code: 200, message: "Not claimed today." }],
+    // the bare statement may carry a short concession after the day and still say the
+    // day is open (2026-12-26 re-review: the anchored branch demanded the sentence end)
+    ["English, open with a concession", { code: 200, message: "Not claimed today, but yesterday" }],
   ]) {
     const r = await read(body)
     assert.equal(r.outcome, "failed", `${label}: a window that has not opened is not a settled day`)
@@ -7660,6 +7689,18 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a window that opened", { code: 200, message: "签到成功，系统维护窗口已开启" }],
     ["a threshold breached", { code: 200, message: "签到成功，限流阈值被击穿" }],
     ["a duration too long", { code: 200, message: "签到成功，服务不可用时长过久" }],
+    // a negator that belongs to another predicate must not silence this one: 「不低」 is
+    // not 「未触发」, and the widest cut of the negator rule read six refusals as asides
+    // (2026-12-26 re-review)
+    ["a negator on another predicate", { code: 200, message: "限流阈值不低但已触发" }],
+    ["an un-updated list that hit", { code: 200, message: "风控名单未更新但已命中" }],
+    // an opening bracket begins a parenthetical of its own: 「（未影响其他用户）」 is the
+    // reassurance beside a refusal, not the noun's own lifting
+    ["a reassurance in brackets", { code: 200, message: "系统繁忙（未影响其他用户）" }],
+    // the passive without 被: 「本次请求已拦截」 says the same thing, and only the
+    // 已拦截 spelling of the word carried it (2026-12-26 re-review)
+    ["a request already intercepted", { code: 200, message: "签到成功，本次请求已拦截" }],
+    ["a timeout with its reason bracketed", { code: 200, message: "无权限（超时）" }],
     // a wrapping pair and a label colon are not clause boundaries: the predicate they
     // carry belongs to the noun in front of them. Reading them as edges settled a refused
     // day as claimed — and the square-bracket twin of the same sentence still refused,
@@ -10040,6 +10081,24 @@ test("a said-claimed day that is then negated is not read as claimed", async () 
     // failed, not merely "not done": the sentence denies the day and carries
     // no positive signal of its own.
     assert.equal(r.outcome, "failed", `${message} does not say the day is claimed`)
+  }
+  // and the card must not draw 今天已领 off `isSigned:true` for the same body: the claim's
+  // own clause is clean and the sentence after it answers the question in the negative —
+  // the row used to fall back on the boolean and the two readers split (2026-12-26 re-review)
+  for (const isSigned of [true, false]) {
+    const shown = await withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 100, agent_token: 0 } },
+        "/v1/daily-sign/status": { body: { code: 200, data: { isSigned, message: "Signed in today? Not yet." } } },
+        "/api/codar/activities/mine": { body: { code: 200, data: [] } },
+      },
+      async () => p.auth.usage(auth),
+    )
+    assert.match(
+      shown.windows.find((w) => w.name === "每日签到")?.display ?? "",
+      /还没领/,
+      `a day answered in the negative does not draw 今天已领 (isSigned ${isSigned})`,
+    )
   }
 })
 
