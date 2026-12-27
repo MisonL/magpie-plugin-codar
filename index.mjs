@@ -88,6 +88,7 @@ import {
   dayClaimMatch,
   dayClaimNode,
   firstClaimAt,
+  successDeniedIn,
   negatedDayClaim,
   negatedAt,
   dayClaimSaid,
@@ -747,14 +748,29 @@ export async function CodarPlugin(input) {
                     // frozen number), while 「10分钟内有效且号码已被冻结」 already read that way
                     // (2026-12-27 re-review: the first cut of the note rule did not split, and
                     // the marker short-circuited every refusal after it)
+                    // every refusal in the part is asked on its own: a marker note
+                    // (旧的/原来的/上一次) covers the one refusal it introduces and no other,
+                    // so a second predicate joined by 且 or by nothing is still a refusal
+                    // (2026-12-27 re-review: splitting on the conjunction alone left
+                    // 「旧的 code 无效 号码已被冻结」 answering 200 with a countdown)
                     const noteExempts = (bit) => {
-                      const at = refusalAt(bit)
-                      if (at < 0) return true
                       const note = VALIDITY_NOTE.exec(bit)
-                      const marks = /^(?:旧的|原来的|上(?:一次|次))/.test(note?.[0] ?? "")
-                      return !!(note && at >= note.index && (marks || at < note.index + note[0].length + 4))
+                      let rest = bit
+                      let off = 0
+                      let first = true
+                      for (let i = 0; i < 6; i++) {
+                        const at = refusalAt(rest)
+                        if (at < 0) return true
+                        const where = off + at
+                        const marks = first && /^(?:旧的|原来的|上(?:一次|次))/.test(note?.[0] ?? "")
+                        if (!(note && where >= note.index && (marks || where < note.index + note[0].length + 4))) return false
+                        first = false
+                        rest = rest.slice(at + 1)
+                        off += at + 1
+                      }
+                      return false
                     }
-                    return part.split(/[并且而]|而且|以及/).some((bit) => !noteExempts(bit))
+                    return !noteExempts(part)
                   }) ||
                 parts
                   .slice(1)
@@ -1651,11 +1667,8 @@ export async function CodarPlugin(input) {
         // a copy without the rate lookahead matched "成功" inside "成功率"
         // and let that earlier match's negation veto this sentence's own
         // success (2026-12-21 review).
-        const successDenied = (words) => {
-          if (!successWord(words) || failedWords(words)) return false
-          const at = SUCCESS_WORD.exec(head(words))?.index ?? -1
-          return negatedAt(words, at, true)
-        }
+        const successDenied = (words) =>
+          successWord(words) && !failedWords(words) && successDeniedIn({ message: String(words) }, SUCCESS_WORD)
 
         // claimDenied is the day's statement said and then denied: the
         // "already claimed" wording appears, but a negation turns it into
@@ -2572,7 +2585,7 @@ export async function CodarPlugin(input) {
         // (ADVICE_WORDS belongs to failureSaid alone).
         const saidRefusal = refusedWord || refusalSaidWithin(status)
         const claimedSaid = claimWord || dayClaimSaid(status)
-        const dayOpen = dayOpenSaid(status) && !claimedSaid
+        const dayOpen = (dayOpenSaid(status) || successDeniedIn(status, SUCCESS_WORD)) && !claimedSaid
         const signed = state === false && claimedSaid && !saidRefusal ? true : state === true && dayOpen && !saidRefusal ? false : state
         if (signed !== null) {
           // Seconds must first be statable, and within what check-in can

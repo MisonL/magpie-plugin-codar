@@ -81,18 +81,20 @@ request failed — unconditional) and `REFUSAL_STATE` (a condition was there —
 only where its own clause does not disclaim it and where the word is the clause's
 predicate, not the head of a noun — and the noun reading holds only while the clause
 stops there: 「错误率 0%」 is a measure, 「未触发任何限流」 is a denial, 「限流阈值已触发」
-is a refusal). The state-tier windows and the negation walk stop at the same edges — a comma either width, a
-full stop either width, a colon, a semicolon, an exclamation, a question mark, an ideographic
-comma, a newline and an opening bracket — because a window that crossed them let some *other*
+is a refusal). State-tier windows and the negation walk stop at the same edges — a comma either width, a
+full stop either width (a period with a digit behind it is a decimal, not a stop), a colon, a
+semicolon, an exclamation, a question mark, an ideographic comma, a newline and an opening bracket — because a window that crossed them let some *other*
 clause lend the verb (2026-12-26 and 2026-12-27 reviews). The claim readers have boundaries of
 their own on purpose: `CLAIM_DAY` and `NOT_CLAIMED` cross a colon and a bracket, because the
 day's own clause is the sentence, and `CLAIM_RULE`'s cap reads across a comma. A bracket or a quote is
 **not** one of those edges when it wraps the noun — 「限流阈值（已触发）」 refuses exactly as
 「限流阈值已触发」 does, and 「限流未开启」, 「未开启《限流》」 and 「错误率已确认：无法核实」 stay asides — but a
-bracket that *opens* a new parenthetical is: 「系统繁忙（未影响其他用户）」 and 「无权限（超时）」 refuse,
-because there the bracket holds another clause rather than the noun's own lifting. A negator
+bracket that *opens* another clause is: 「系统繁忙（未影响其他用户）」, 「无权限（超时）」,
+「限流（其他系统未开启）」 and 「限流（未触发）但已触发」 refuse, because the bracket either names a
+subject of its own or the sentence goes on to assert the verb. A negator
 silences the verb it governs (a contiguous 「不会被触发」), not any negator standing earlier in the
-same clause, or 「限流阈值不低但已触发」 reads as a landed day. The day's claim is one core read by both readers: `CLAIM_DAY` is the wording that says
+same clause, or 「限流阈值不低但已触发」 reads as a landed day — and a lift (正常/可控/已解除) only
+silences while no later clause in the sentence puts the condition back. The day's claim is one core read by both readers: `CLAIM_DAY` is the wording that says
 *this day* landed; the card's row reads it through `negatedAt` — the negation walk that used to
 live in the hook alone — and the hook additionally reads `CLAIM_RULE`, because a cap stated as a
 rule settles an attempt yet says nothing about whether today landed, which the row must not read.
