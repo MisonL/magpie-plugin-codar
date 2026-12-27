@@ -7819,6 +7819,12 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a maintenance window passed, in the clause", { code: 200, message: "签到成功，维护窗口已过" }, "claimed"],
     ["a degree whose count is named", { code: 200, message: "签到成功，频繁调用次数已解除" }, "claimed"],
     ["a window with a space, in the clause", { code: 200, message: "签到成功，限流 冷却 已过" }, "claimed"],
+    // the window noun and the verb list are one list per family, read by both roads
+    // (2026-12-28 re-review)
+    ["a busy system's validity window", { code: 200, message: "签到成功，系统繁忙有效时间已过" }, "claimed"],
+    ["a busy system's validity window, bracketed", { code: 200, message: "签到成功，系统繁忙（有效时间已过）" }, "claimed"],
+    ["the verb 移除 in the clause", { code: 200, message: "签到成功，限流已移除" }, "claimed"],
+    ["the verb 修复 in the bracket", { code: 200, message: "签到成功，限流（已修复）" }, "claimed"],
     // a list cleaned says nothing about a busy system: 「超时缓存已清理」 cleans a cache, so
     // the timeout still stands — and the clause head is scoped so it reads that way
     // (2026-12-28 re-review). 「系统繁忙名单」 is a compound noun, so it claims nothing either way
@@ -7830,6 +7836,10 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a rest word naming another subject, busy", { code: 200, message: "签到成功，系统繁忙业务已恢复正常" }, "failed"],
     ["a degree with no count, in the clause", { code: 200, message: "签到成功，频繁均已解除" }, "failed"],
     ["a head longer than the window", { code: 200, message: "签到成功，限流 xxxxxxxxxxxxx 已解除" }, "failed"],
+    ["a verb that is not a lift verb", { code: 200, message: "签到成功，限流已发布" }, "failed"],
+    ["a degree with no count, bracketed", { code: 200, message: "签到成功，频繁（已解除）" }, "failed"],
+    // a space is not an edge in the lift head; a newline still is (2026-12-28 re-review)
+    ["a window across a newline", { code: 200, message: "签到成功，限流冷却\n已过" }, "failed"],
     // a lifting bracket cancels the condition it is attached to, not every word in the
     // sentence, and a bare 到/过 says nothing without the window it names
     // (2026-12-28 re-review)

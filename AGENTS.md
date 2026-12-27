@@ -39,10 +39,10 @@ a small Go proxy that reproduces the desktop sidecar's HTTP transport.
   reads from the vendor's schema.
 - A fresh clone has no `native/bin` or `native/packages`. Re-measured 2026-12-28 on a real clone, unchanged
   since 2026-12-27:
-  under Node 747 tests, 738 pass, 9 skipped; under `bun test` 747 tests, 725 pass, 22 skipped —
+  under Node 748 tests, 739 pass, 9 skipped; under `bun test` 748 tests, 726 pass, 22 skipped —
   the ten Chrome page tests (Bun reports no `CHROME`), three Bun-only gate tests, and the nine
   build-dependent ones (four skip inside the test body, five by the top-level option). A tree
-  *with* the builds reports 747 / 734 pass / 13 skipped under bun, which is where the 13 in this
+  *with* the builds reports 748 / 735 pass / 13 skipped under bun, which is where the 13 in this
   file's earlier wording came from. A copy without `.git` (rsync, not a clone) skips one more,
   the CHANGELOG-heading check, so read a count together with the kind of tree. Expected either way.
 
@@ -129,8 +129,8 @@ sentence, that holds the current words (e.g. 限流/风控/限制/阈值/规则/
 系统/服务/维护/错误/超时/拥堵/网关 for a busy one) — mixed with adverbs (e.g. 已/均/都/还/尚/仍/完全/基本/彻底/
 自动/暂时) in any order,
 followed by a lift verb or adjective (正常/良好/无误/可控/稳定/尚可/恢复正常/解除/结束/完成/恢复/关闭/取消/
-跳过/处理/解决/剔除/清理/排除/到期/到/过 — the verbs are `LIFT_VERBS`, read by the clause arm and both
-bracket arms alike), and not merely a noun short enough to fit: a deny-list
+跳过/处理/解决/剔除/清理/排除/到期/到/过 — the verbs are `LIFT_VERBS`, read by the clause arm and this
+arm), and not merely a noun short enough to fit: a deny-list
 cannot cover the subjects, so 「限流（缓存服务正常）」, 「（支付通道正常）」, 「（告警已解除）」,
 「（风控模型正常）」, 「（白名单正常）」 refuse while 「（黑名单已清理）」, 「（冷却时间已结束）」,
 「（已恢复正常）」, 「（均已解除）」, 「（限制已解除）」, 「（冷却已过）」 lift (2026-12-28 re-review). A bare expiry verb needs the window it names, and its clause has
@@ -140,7 +140,9 @@ as 「系统繁忙（冷却已过）」 does, and 「限流窗口已过」 lifts
 of a word list is how the two roads drifted apart twice (2026-12-28 re-review). 频率 and 限频 are the
 limit's own words; only 频繁 names a degree and asks its bracket to name what was frequent. When adding
 a head noun, add it to `LIMIT_NOUNS`/`FREQ_NOUNS`/`BUSY_NOUNS` once; a lift verb goes into
-`LIFT_VERBS`, which the clause arm and both bracket arms read. A bare
+`LIFT_VERBS`, which the clause arm and the lift arm of `bracketDenies` read. A window noun has
+to be in the same family's noun list as it is in `WINDOW_WORDS`, or the bracket road cannot reach
+the clause's answer; a space inside a lift head is not an edge, a newline is. A bare
 「（拦截正常）」, 「（拦截已解除）」 — any lift verb after a bare 拦截 — is vetoed by the later-assertion walk,
 which reads 拦截 as the asserted verb unless a noun of the machinery follows it
 (「（拦截规则已关闭）」); when editing this arm read the regex, not this paragraph. What puts it back is the verb of a

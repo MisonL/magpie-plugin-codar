@@ -1236,3 +1236,27 @@ test("the catalog drift gate runs on a weekly schedule", { timeout: 30000 }, asy
     assert.ok(keepsSchedule(stepGate), `the catalog check is gated away from the schedule: ${stepGate.trim()}`)
   }
 })
+
+test("no regex literal is written with string-concatenation syntax", () => {
+  // A `/…/` literal does not interpolate: `/(?:" + LIFT_VERBS + ")/` is the text
+  // `" + LIFT_VERBS + "`, an arm that can never match and never fails a test. One
+  // stood in stateDeniedAfter for a whole round with the documentation written
+  // around it (2026-12-28 re-review).
+  const hits = []
+  for (const rel of JS) {
+    const src = read(rel)
+    let inLineComment = false
+    for (const [n, line] of src.split("\n").entries()) {
+      inLineComment = false
+      const stripped = line.replace(/\/\/.*$/, () => ((inLineComment = true), ""))
+      if (inLineComment) continue
+      for (const m of stripped.matchAll(/(^|[^A-Za-z0-9_.)\]}\\])\/((?:[^/\\\n]|\\.)+)\/[gimsuy]*/g)) {
+        const body = m[2]
+        // a real regex body carries syntax; a division between two strings does not
+        const regexish = /\(?:[?!]|\[|\\|\^|\$|\*/.test(body)
+        if (regexish && /"\s*\+|\+\s*"/.test(body)) hits.push(`${rel}:${n + 1}: ${line.trim().slice(0, 90)}`)
+      }
+    }
+  }
+  assert.deepEqual(hits, [], `regex literals holding concatenation syntax:\n${hits.join("\n")}`)
+})

@@ -168,7 +168,7 @@ export const requireNativeBin = (unpacked) => {
 
 // requireNoTests refuses a main package that carries test code: the suite
 // (test/ and *_test.go) is a checkout's tool, not a user's, and shipping it
-// was 55.6% of the unpacked size then, measured 55.6% on 2026-12-28. A tree that re-adds either path to `files`
+// was 55.7% of the unpacked size then, measured 55.7% on 2026-12-28. A tree that re-adds either path to `files`
 // fails here rather than silently growing the package again.
 export const requireNoTests = (unpacked) => {
   // A test file is not always under test/ and not always a Go file: a stray
@@ -376,8 +376,9 @@ console.log(JSON.stringify(out))
 // the suite as "node --test failed". Exported so the suite can keep it the
 // same size as `files` (LICENSE aside: nothing installs it).
 //
-// The test suite itself is not in `files`: it was 1 MB of a 1.9 MB unpacked
-// package (2026-12-17 review) and no user imports it. The gate copies the
+// The test suite itself is not in `files`: it is over half of what it would add
+// to the unpacked package (the share of record is CHANGELOG.md's size bullet,
+// measured 2026-12-28) and no user imports it. The gate copies the
 // checkout's `test/` directory into the unpacked package before it runs the
 // suite (see suiteFiles), so the suite still runs against the packed runtime
 // files — which is the thing the gate proves — and `files` stays the list of
