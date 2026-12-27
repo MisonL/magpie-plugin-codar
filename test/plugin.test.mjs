@@ -7819,6 +7819,10 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a maintenance window passed, in the clause", { code: 200, message: "签到成功，维护窗口已过" }, "claimed"],
     ["a degree whose count is named", { code: 200, message: "签到成功，频繁调用次数已解除" }, "claimed"],
     ["a window with a space, in the clause", { code: 200, message: "签到成功，限流 冷却 已过" }, "claimed"],
+    // a space is not an edge in either road, of any width; a line break is (2026-12-28 re-review)
+    ["a window with a full-width space", { code: 200, message: "签到成功，限流冷却　已过" }, "claimed"],
+    ["a window with a tab", { code: 200, message: "签到成功，限流冷却	已过" }, "claimed"],
+    ["a window with a full-width space, bracketed", { code: 200, message: "签到成功，限流（冷却　已过）" }, "claimed"],
     // the window noun and the verb list are one list per family, read by both roads
     // (2026-12-28 re-review)
     ["a busy system's validity window", { code: 200, message: "签到成功，系统繁忙有效时间已过" }, "claimed"],
@@ -7840,6 +7844,7 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a degree with no count, bracketed", { code: 200, message: "签到成功，频繁（已解除）" }, "failed"],
     // a space is not an edge in the lift head; a newline still is (2026-12-28 re-review)
     ["a window across a newline", { code: 200, message: "签到成功，限流冷却\n已过" }, "failed"],
+    ["a window across a newline, bracketed", { code: 200, message: "签到成功，限流（冷却\n已过）" }, "failed"],
     // a lifting bracket cancels the condition it is attached to, not every word in the
     // sentence, and a bare 到/过 says nothing without the window it names
     // (2026-12-28 re-review)

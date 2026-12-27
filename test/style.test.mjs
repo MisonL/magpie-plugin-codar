@@ -1237,26 +1237,118 @@ test("the catalog drift gate runs on a weekly schedule", { timeout: 30000 }, asy
   }
 })
 
-test("no regex literal is written with string-concatenation syntax", () => {
-  // A `/…/` literal does not interpolate: `/(?:" + LIFT_VERBS + ")/` is the text
-  // `" + LIFT_VERBS + "`, an arm that can never match and never fails a test. One
-  // stood in stateDeniedAfter for a whole round with the documentation written
-  // around it (2026-12-28 re-review).
+test("no regex literal holds concatenation or interpolation syntax", () => {
+  // A `/…/` literal does not interpolate: `/(?:" + LIFT_VERBS + ")/` is the text `" + LIFT_VERBS + "`,
+  // and `/^(?:a${WORDS})/` is the text `${WORDS}`. Both are arms that can never match, and neither
+  // fails a behaviour test — one stood in stateDeniedAfter for a whole round with the documentation
+  // written around it (2026-12-28 re-review). The scan keeps its own state over strings, templates
+  // and comments, so a URL inside a string or a trailing comment cannot hide a literal on the same
+  // line, and a comment quoting a pattern is not a defect (2026-12-28 re-review: the first cut read
+  // lines with a regex, and missed the shape it named).
+  const SLASH = "/"
+  const STAR = "*"
+  const BACKTICK = "`"
+  const DOLLAR = "$"
   const hits = []
-  for (const rel of JS) {
-    const src = read(rel)
-    let inLineComment = false
-    for (const [n, line] of src.split("\n").entries()) {
-      inLineComment = false
-      const stripped = line.replace(/\/\/.*$/, () => ((inLineComment = true), ""))
-      if (inLineComment) continue
-      for (const m of stripped.matchAll(/(^|[^A-Za-z0-9_.)\]}\\])\/((?:[^/\\\n]|\\.)+)\/[gimsuy]*/g)) {
-        const body = m[2]
-        // a real regex body carries syntax; a division between two strings does not
-        const regexish = /\(?:[?!]|\[|\\|\^|\$|\*/.test(body)
-        if (regexish && /"\s*\+|\+\s*"/.test(body)) hits.push(`${rel}:${n + 1}: ${line.trim().slice(0, 90)}`)
+  // `${` interpolates only outside a character class, and only a template would act on it;
+  // `" + ` is concatenation syntax reaching the pattern as text. A class is tracked because
+  // /[.*+?^${}()|[\]\\]/ is a legitimate escape of the metacharacters
+  const heldSyntax = (raw) => {
+    let inClass = false
+    for (let n = 0; n < raw.length; n++) {
+      const c = raw[n]
+      if (c === "\\") {
+        n++
+        continue
+      }
+      if (c === "[") inClass = true
+      else if (c === "]" && inClass) inClass = false
+      else if (!inClass) {
+        if (c === DOLLAR && raw[n + 1] === "{") return true
+        if (c === '"' && /"\s*\+|\+\s*"/.test(raw.slice(n))) {
+          const rest = raw.slice(n)
+          if (/^"\s*\+|^\+\s*"/.test(rest)) return true
+        }
       }
     }
+    return /(?:"\s*\+|\+\s*")/.test(raw.replace(/\[[^\]]*\]/g, ""))
   }
-  assert.deepEqual(hits, [], `regex literals holding concatenation syntax:\n${hits.join("\n")}`)
+  for (const rel of JS) {
+    const src = read(rel)
+    let state = "code" // code | "'" | '"' | template | line | block
+    let prev = "" // last significant code character
+    let line = 1
+    let body = ""
+    let inLiteral = false
+    for (let k = 0; k < src.length; k++) {
+      const ch = src[k]
+      const next = src[k + 1]
+      if (ch === "\n") {
+        line++
+        if (state === "line") state = "code"
+        if (inLiteral) inLiteral = false // an unterminated literal is not this defect
+        continue
+      }
+      if (state === "line") continue
+      if (state === "block") {
+        if (ch === STAR && next === SLASH) {
+          state = "code"
+          k++
+        }
+        continue
+      }
+      if (state === "'" || state === '"') {
+        if (ch === "\\") k++
+        else if (ch === state) state = "code"
+        continue
+      }
+      if (state === "template") {
+        if (ch === "\\") k++
+        else if (ch === BACKTICK) state = "code"
+        continue
+      }
+      if (ch === SLASH && next === SLASH) {
+        state = "line"
+        k++
+        continue
+      }
+      if (ch === SLASH && next === STAR) {
+        state = "block"
+        k++
+        continue
+      }
+      if (ch === "'" || ch === '"' || ch === BACKTICK) {
+        state = ch === BACKTICK ? "template" : ch
+        prev = ch
+        continue
+      }
+      if (ch === SLASH) {
+        // a slash after a value is a division; after an operator, a bracket or the start of a
+        // statement it opens a literal
+        const division = /(?:[A-Za-z0-9_$)\]}])/.test(prev)
+        if (!division) {
+          const end = src.indexOf(SLASH, k + 1)
+          const raw = end < 0 ? "" : src.slice(k + 1, end)
+          if (end > 0 && !raw.includes("\n")) {
+            if (heldSyntax(raw)) {
+              const text = src.slice(0, k).split("\n").pop() + raw
+              hits.push(`${rel}:${line}: ${text.trim().slice(0, 90)}`)
+            }
+            k = end
+            prev = SLASH
+            body = raw
+            inLiteral = true
+            continue
+          }
+        }
+        prev = ch
+        continue
+      }
+      if (!/\s/.test(ch)) prev = ch
+    }
+    void body
+    void inLiteral
+    void BACKTICK
+  }
+  assert.deepEqual(hits, [], `regex literals holding concatenation or interpolation syntax:\n${hits.join("\n")}`)
 })
