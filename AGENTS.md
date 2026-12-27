@@ -99,9 +99,11 @@ subject may sit mid-clause and carry an adverb (「你今天还没有签到」, 
 「今日依旧未签到」), but a modifier in front of it makes it a class rather than this account:
 「新用户」, 「每位用户」, 「每用户」, 「各种用户」, 「任何用户」, 「别人账号」, 「某些账号」, 「所有用户」, 「注册账号」, 「已领取用户」
 do not state today open, while 「这个账号」, 「本账号」, 「该账号」, 「会员账号」 do (2026-12-27 reviews) — and the class word is
-still a class when the day's own word stands between it and the subject: 「别人账号今天还没有签到」,
-「新用户今天还没有签到」, 「注册账号今天还没有签到」 say nothing about this account, while 「这个账号今天还没有签到」 and
-「该账号今天还没有签到」 do (2026-12-28 re-review). A bracket or a quote is
+still a class when an account noun (or the person addressed) stands between it and the day word —
+through a 的/位/个/名/类/来 filler as well: 「别人账号今天还没有签到」, 「新用户今天还没有签到」, 「注册账号今天还没有签到」,
+「别人的账号还没有签到」, 「各位用户还没有签到」 say nothing about this account, while 「这个账号今天还没有签到」 and
+「该账号今天还没有签到」 do. An *adjunct* in front of the day word is not a class: 「登录后今天还没有签到」,
+「签到活动今天还没有签到」, 「本次领取今天还没有签到」 state this day open (2026-12-28 reviews). A bracket or a quote is
 **not** one of those edges when it wraps the noun — 「限流阈值（已触发）」 refuses exactly as
 「限流阈值已触发」 does, and 「限流未开启」, 「未开启《限流》」 and 「错误率已确认：无法核实」 stay asides — but a
 bracket that *opens* another clause is: 「系统繁忙（未影响其他用户）」, 「无权限（超时）」,
@@ -120,16 +122,20 @@ silences while a later clause says this condition fired — and a *negated* lift
 all, in the clause or out of it: 「限流未解除」, 「维护未完成」, 「限流未关闭」, 「限流不正常」 refuse, and
 the bracket takes the same lifts as the clause (「限流（通道已关闭）」, 「（基本正常）」)
 (2026-12-27 re-review). The bracket's lift head (`lib/internal.mjs`, the lift arm of `bracketDenies`) is
-*this condition's* nouns and adverbs — 限流/风控/限制/拦截/防护/阈值/规则/策略/冷却/时间/名单/黑名单/状态/
-情况/通道/服务/系统/流程/平台/功能/今日/本次 and 已/已经/均/都/还/尚/仍/完全/基本/大致/彻底/自动/自行/陆续 — in any order,
+*this condition's* nouns — the list is per family in that arm, and it is the arm, not this
+sentence, that holds the current words (e.g. 限流/风控/限制/阈值/规则/策略/冷却/时间/名单/黑名单 for a limit;
+系统/服务/维护/错误/超时/拥堵/网关 for a busy one) — mixed with adverbs (e.g. 已/均/都/还/尚/仍/完全/基本/彻底/
+自动/暂时) in any order,
 followed by a lift verb or adjective (正常/良好/无误/可控/稳定/尚可/恢复正常/解除/结束/完成/恢复/关闭/取消/
 跳过/处理/解决/剔除/清理/排除/到期/到/过), and not merely a noun short enough to fit: a deny-list
 cannot cover the subjects, so 「限流（缓存服务正常）」, 「（支付通道正常）」, 「（告警已解除）」,
 「（风控模型正常）」, 「（白名单正常）」 refuse while 「（黑名单已清理）」, 「（冷却时间已结束）」,
-「（已恢复正常）」, 「（均已解除）」, 「（限制已解除）」, 「（冷却已过）」 lift (2026-12-28 re-review). A bare
-「（拦截正常）」 is vetoed by the later-assertion walk, which reads 拦截 as the asserted verb unless a
-noun of the machinery follows it (「（拦截规则已关闭）」) — the same word list a second time; when editing
-this arm read the regex, not this paragraph. What puts it back is the verb of a
+「（已恢复正常）」, 「（均已解除）」, 「（限制已解除）」, 「（冷却已过）」 lift (2026-12-28 re-review). A bare expiry verb needs the window it names
+(「限流（冷却已过）」 lifts, 「限流（已到）」 and 「限流（已过期）」 do not), and the same forms are one list in
+the clause road, so 「限流冷却时间已过」 lifts as 「限流（冷却时间已过）」 does. A bare
+「（拦截正常）」, 「（拦截已解除）」 — any lift verb after a bare 拦截 — is vetoed by the later-assertion walk,
+which reads 拦截 as the asserted verb unless a noun of the machinery follows it
+(「（拦截规则已关闭）」); when editing this arm read the regex, not this paragraph. What puts it back is the verb of a
 clause that speaks of *this* condition: 「限流已解除，阈值已触发」, 「…黑名单生效」, 「…拦截规则已开启」
 refuse, because the threshold, the list and the rule are the machinery that fired — while a
 marker of another subject, a possibility or the past (「其他请求可能触发」, 「明天触发」, 「之前触发过」)

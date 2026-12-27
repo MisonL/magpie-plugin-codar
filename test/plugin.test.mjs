@@ -7797,6 +7797,15 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a state back to normal", { code: 200, message: "签到成功，限流（状态恢复正常）" }, "claimed"],
     ["the cooldown passed", { code: 200, message: "签到成功，限流（冷却已过）" }, "claimed"],
     ["the time is up", { code: 200, message: "签到成功，限流（时间已到）" }, "claimed"],
+    ["the window passed, in the clause too", { code: 200, message: "签到成功，限流冷却时间已过" }, "claimed"],
+    // a lifting bracket cancels the condition it is attached to, not every word in the
+    // sentence, and a bare 到/过 says nothing without the window it names
+    // (2026-12-28 re-review)
+    ["another condition's window", { code: 200, message: "签到成功，系统繁忙（冷却时间已过）" }, "failed"],
+    ["another condition's list", { code: 200, message: "签到成功，错误（名单已全部清理）" }, "failed"],
+    ["an expiry with nothing to expiry", { code: 200, message: "签到成功，超时（已到）" }, "failed"],
+    ["a degree with nothing behind it", { code: 200, message: "签到成功，频繁（均已解除）" }, "failed"],
+    ["expired, unnamed", { code: 200, message: "签到成功，限流（已过期）" }, "failed"],
     // the passive belongs to the lift verb, not to the noun: a prefix long enough to have
     // swallowed 被 (the old rule) is no longer available here (2026-12-28 re-review)
     ["a passive past the head", { code: 200, message: "签到成功，限流（风控黑名单策略状态被解除）" }, "claimed"],
@@ -7804,6 +7813,13 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a lift five characters from the inner noun", { code: 200, message: "签到成功，限流（风控黑名单策略正常）" }, "claimed"],
     // a class modifier stays a class when the day's own word stands between it and the noun
     ["a class word before the day", { code: 200, message: "别人账号今天还没有签到" }, "claimed"],
+    // the verb half of that guard, and the filler a sentence puts between the class and its
+    // noun (2026-12-28 re-review: the window was dropped, so these read as this account)
+    ["a registered account before the day", { code: 200, message: "注册账号今天还没有签到" }, "claimed"],
+    ["a class word with a filler", { code: 200, message: "别人的账号还没有签到" }, "claimed"],
+    ["a claimed account with a filler", { code: 200, message: "已领取的账号还没有签到" }, "claimed"],
+    ["every user, with a counter", { code: 200, message: "各位用户还没有签到" }, "claimed"],
+    ["a newcomer's own day", { code: 200, message: "新来的你今天还没有签到" }, "claimed"],
     // an adjunct before the day word is not a class modifier: 登录后今天… states this day open
     ["an adjunct before today", { code: 200, message: "登录后今天还没有签到" }, "failed"],
     ["an event before today", { code: 200, message: "签到活动今天还没有签到" }, "failed"],
