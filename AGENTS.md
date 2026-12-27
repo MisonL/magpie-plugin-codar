@@ -41,7 +41,7 @@ a small Go proxy that reproduces the desktop sidecar's HTTP transport.
   since 2026-12-27:
   under Node 747 tests, 738 pass, 9 skipped; under `bun test` 747 tests, 725 pass, 22 skipped —
   the ten Chrome page tests (Bun reports no `CHROME`), three Bun-only gate tests, and the nine
-  build-dependent ones (three skip inside the test body, six by the top-level option). A tree
+  build-dependent ones (four skip inside the test body, five by the top-level option). A tree
   *with* the builds reports 747 / 734 pass / 13 skipped under bun, which is where the 13 in this
   file's earlier wording came from. A copy without `.git` (rsync, not a clone) skips one more,
   the CHANGELOG-heading check, so read a count together with the kind of tree. Expected either way.
@@ -119,7 +119,8 @@ beside the denial. What it may not do is deny something else, or reassure about 
 condition standing (「限流（故障未解除）」, 「（并不正常）」) (2026-12-27 reviews). A negator
 silences the verb it governs (a contiguous 「不会被触发」), not any negator standing earlier in the
 same clause, or 「限流阈值不低但已触发」 reads as a landed day — and a lift (正常/可控/已解除) only
-silences while a later clause says this condition fired — and a *negated* lift is not a lift at
+silences while it names this condition's own nouns and a later clause does not say it fired
+(「限流原因已恢复正常」 and 「限流（原因已恢复正常）」 both refuse, 2026-12-28 re-review) — and a *negated* lift is not a lift at
 all, in the clause or out of it: 「限流未解除」, 「维护未完成」, 「限流未关闭」, 「限流不正常」 refuse, and
 the bracket takes the same lifts as the clause (「限流（通道已关闭）」, 「（基本正常）」)
 (2026-12-27 re-review). The bracket's lift head (`lib/internal.mjs`, the lift arm of `bracketDenies`) is
@@ -128,17 +129,18 @@ sentence, that holds the current words (e.g. 限流/风控/限制/阈值/规则/
 系统/服务/维护/错误/超时/拥堵/网关 for a busy one) — mixed with adverbs (e.g. 已/均/都/还/尚/仍/完全/基本/彻底/
 自动/暂时) in any order,
 followed by a lift verb or adjective (正常/良好/无误/可控/稳定/尚可/恢复正常/解除/结束/完成/恢复/关闭/取消/
-跳过/处理/解决/剔除/清理/排除/到期/到/过), and not merely a noun short enough to fit: a deny-list
+跳过/处理/解决/剔除/清理/排除/到期/到/过 — the verbs are `LIFT_VERBS`, read by the clause arm and both
+bracket arms alike), and not merely a noun short enough to fit: a deny-list
 cannot cover the subjects, so 「限流（缓存服务正常）」, 「（支付通道正常）」, 「（告警已解除）」,
 「（风控模型正常）」, 「（白名单正常）」 refuse while 「（黑名单已清理）」, 「（冷却时间已结束）」,
 「（已恢复正常）」, 「（均已解除）」, 「（限制已解除）」, 「（冷却已过）」 lift (2026-12-28 re-review). A bare expiry verb needs the window it names, and its clause has
 to end there: 「限流（冷却已过）」 lifts while 「限流（已到）」, 「限流（已过期）」 and 「限流冷却已过未解除」 do
-not. The head is scoped in *both* roads and from *one* pair of lists — 「系统繁忙冷却已过」 refuses exactly
+not. The head is scoped in *both* roads and from one set of three noun lists — 「系统繁忙冷却已过」 refuses exactly
 as 「系统繁忙（冷却已过）」 does, and 「限流窗口已过」 lifts as 「限流（窗口已过）」 does — because a second spelling
 of a word list is how the two roads drifted apart twice (2026-12-28 re-review). 频率 and 限频 are the
 limit's own words; only 频繁 names a degree and asks its bracket to name what was frequent. When adding
-a head noun or a lift verb, add it to `LIMIT_NOUNS`/`FREQ_NOUNS`/`BUSY_NOUNS` or `LIFTS` once, not to a
-road. A bare
+a head noun, add it to `LIMIT_NOUNS`/`FREQ_NOUNS`/`BUSY_NOUNS` once; a lift verb goes into
+`LIFT_VERBS`, which the clause arm and both bracket arms read. A bare
 「（拦截正常）」, 「（拦截已解除）」 — any lift verb after a bare 拦截 — is vetoed by the later-assertion walk,
 which reads 拦截 as the asserted verb unless a noun of the machinery follows it
 (「（拦截规则已关闭）」); when editing this arm read the regex, not this paragraph. What puts it back is the verb of a
@@ -226,7 +228,10 @@ Measured gaps, not open bugs. Do not "fix" them by guessing:
   word wants a sentence that says the condition did not apply. The readers are not
   normalised before matching either: `&#38169;`, a zero-width space inside 错误, 系統繁忙
   or ｒａｔｅ ｌｉｍｉｔ all read as no refusal (measured 2026-12-25), and 「不是没有错误」 is
-  eaten by the "no errors" scrub — none of which has been seen from the vendor. Two more shapes the readers do not cover yet (measured 2026-12-27, both
+  eaten by the "no errors" scrub — none of which has been seen from the vendor. The class guard
+  in `NOT_CLAIMED` lets a 的/位/个/名/类/来 filler stand between a class word and its noun only
+  when the characters are written together: 「别人的账号还没有签到」 reads as a class while
+  「别人 的 账号还没有签到」 (with a space) reads as this account (measured 2026-12-28). Two more shapes the readers do not cover yet (measured 2026-12-27, both
   trees): a doubled 「无效无效」 self-cancels (the 无 of the first lifts the 无效, and the
   second 无 then silences the state walk), and an ASCII bracket — 「限流 (not triggered)」,
   「限流 (rate limit lifted)」 — has no arm at all and refuses. One
@@ -236,6 +241,12 @@ Measured gaps, not open bugs. Do not "fix" them by guessing:
   2026-12-26). The send road's tail veto is read from the vetoed clause *onward*, not one comma
   segment at a time: 「验证码已发送，限流已解除，阈值已触发」 lifts the state in one clause and asserts
   it in the next, which is the sentence the check-in calls a refusal (2026-12-27 re-review).
+A lift that a *later* bracket or clause takes back is not seen as taken back: 「限流冷却已过（未解除）」,
+「限流已解除，未解除」 and 「限流（冷却已过）（未解除）」 read as landed on every tree measured (the later-assertion
+walk knows the firing verbs, not a negated lift). Likewise a verb that is not a lift verb, or a noun head
+the clause road reads as a compound, still disagrees with its bracket: 「限流解除中」 and 「限流名单已发布」
+claim while 「限流（解除中）」 and 「限流（名单已发布）」 refuse (measured 2026-12-28; a live sentence of that
+shape has not been seen).
 The send road splits a sentence on a period only when no digit stands on either side of it, like
 every window there: 「验证码已发送，限流阈值1.已触发」 is one clause about a numbered limit and answers
 429, where the split on a bare `.` cut the compound noun from its verb and answered 200

@@ -1725,6 +1725,7 @@ test("the send reads the vendor's sentence, and refuses alike whatever carried i
     ["a lifted state asserted by the next clause", { code: 0, message: "验证码已发送，限流已解除，阈值已触发" }, "阈值"],
     // a numbered clause keeps its own verb on the send road too (2026-12-28 re-review)
     ["a numbered clause after a sent claim", { code: 0, message: "验证码已发送，限流阈值1.已触发" }, "阈值"],
+    ["a sent claim with a frequency refusal behind it", { code: 0, message: "验证码已发送，请求过于频繁" }, "频繁"],
     ["a lifted state and a live list", { code: 0, message: "验证码已发送，限流已解除，黑名单生效" }, "黑名单"],
   ]) {
     const got = await send(body)
@@ -7805,10 +7806,19 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a validity window, named", { code: 200, message: "签到成功，限流（有效时间已过）" }, "claimed"],
     ["frequency, normal", { code: 200, message: "签到成功，频率（正常）" }, "claimed"],
     ["rate cap, normal", { code: 200, message: "签到成功，限频（正常）" }, "claimed"],
+    ["rate cap, all lifted", { code: 200, message: "签到成功，限频（均已解除）" }, "claimed"],
+    ["a window passed, in the clause", { code: 200, message: "签到成功，限流窗口已过" }, "claimed"],
     ["a degree with its count", { code: 200, message: "签到成功，频繁（调用次数均已解除）" }, "claimed"],
     ["a list removed", { code: 200, message: "签到成功，限流（名单已移除）" }, "claimed"],
     // 「错误名单」 is a compound noun (the error list), so the error is not claimed to be here
     ["an error list cleaned", { code: 200, message: "签到成功，错误名单已全部清理" }, "claimed"],
+    // a rest word is scoped like a lift verb, a quota is the limit's own noun, and a space is
+    // not an edge in either road (2026-12-28 re-review)
+    ["a quota back", { code: 200, message: "签到成功，限流配额已恢复" }, "claimed"],
+    ["a maintenance window passed, in the bracket", { code: 200, message: "签到成功，维护（窗口已过）" }, "claimed"],
+    ["a maintenance window passed, in the clause", { code: 200, message: "签到成功，维护窗口已过" }, "claimed"],
+    ["a degree whose count is named", { code: 200, message: "签到成功，频繁调用次数已解除" }, "claimed"],
+    ["a window with a space, in the clause", { code: 200, message: "签到成功，限流 冷却 已过" }, "claimed"],
     // a list cleaned says nothing about a busy system: 「超时缓存已清理」 cleans a cache, so
     // the timeout still stands — and the clause head is scoped so it reads that way
     // (2026-12-28 re-review). 「系统繁忙名单」 is a compound noun, so it claims nothing either way
@@ -7816,6 +7826,10 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a list cleaned beside a limit", { code: 200, message: "签到成功，限流名单已清理" }, "claimed"],
     ["a busy system's list", { code: 200, message: "签到成功，系统繁忙名单已清理" }, "claimed"],
     ["another condition's own window", { code: 200, message: "签到成功，超时窗口已过" }, "claimed"],
+    ["a rest word naming another subject", { code: 200, message: "签到成功，限流原因已恢复正常" }, "failed"],
+    ["a rest word naming another subject, busy", { code: 200, message: "签到成功，系统繁忙业务已恢复正常" }, "failed"],
+    ["a degree with no count, in the clause", { code: 200, message: "签到成功，频繁均已解除" }, "failed"],
+    ["a head longer than the window", { code: 200, message: "签到成功，限流 xxxxxxxxxxxxx 已解除" }, "failed"],
     // a lifting bracket cancels the condition it is attached to, not every word in the
     // sentence, and a bare 到/过 says nothing without the window it names
     // (2026-12-28 re-review)
