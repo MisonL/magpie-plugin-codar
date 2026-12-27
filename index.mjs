@@ -84,9 +84,11 @@ import {
   refusalSaid,
   refusalSaidWithin,
   ALREADY_CLAIMED,
+  CLAIM_RULE,
   dayClaimMatch,
   dayClaimNode,
   firstClaimAt,
+  negatedDayClaim,
   negatedAt,
   dayClaimSaid,
   dayOpenSaid,
@@ -701,7 +703,7 @@ export async function CodarPlugin(input) {
             // send, and vetoing on them painted 429 over a code that went out
             // (2026-12-26 review: the family's own validity words, not new ones).
             const VALIDITY_NOTE =
-              /(?:旧的|原来的|上(?:一次|次))(?:[^。；;，,]{0,10}失效)?|\d+\s*(?:分钟|秒|小时|天)[^。；;，,]{0,4}[有无]效|有效期|过期|过时|到期|逾期|超时(?:之?后|内)/
+              /(?:旧的|原来的|上(?:一次|次))|\d+\s*(?:分钟|秒|小时|天)[^。；;，,]{0,4}[有无]效|有效期|过期|过时|到期|逾期|超时(?:之?后|内)/
             const claimsSent = (x) => {
               const parts = String(x).split(/[，,。.；;！!？?：:\n]/)
               const head = parts[0].trim()
@@ -738,13 +740,21 @@ export async function CodarPlugin(input) {
                     // a note exempts the refusal it states and nothing beyond it: 「10分钟内
                     // 有效且号码已被冻结」 is a frozen number, 「今日次数已达上限（过期不补）」 is a
                     // refusal spoken before the note, and 「旧的 code 无效」 is another code
-                    // (2026-12-26 re-review; splitting the part on 且/并 measured identical
+                    // (2026-12-27 re-review; splitting the part on 且/并 measured identical
                     // to the position test alone and came out)
-                    const at = refusalAt(part)
-                    if (at < 0) return false
-                    const note = VALIDITY_NOTE.exec(part)
-                    const marks = /^(?:旧的|原来的|上(?:一次|次))/.test(note?.[0] ?? "")
-                    return !(note && at >= note.index && (marks || at < note.index + note[0].length + 4))
+                    // a note exempts the refusal it states and nothing joined to it: a second
+                    // predicate after 且/并 is the send's own (「旧的 code 无效且号码已被冻结」 is a
+                    // frozen number), while 「10分钟内有效且号码已被冻结」 already read that way
+                    // (2026-12-27 re-review: the first cut of the note rule did not split, and
+                    // the marker short-circuited every refusal after it)
+                    const noteExempts = (bit) => {
+                      const at = refusalAt(bit)
+                      if (at < 0) return true
+                      const note = VALIDITY_NOTE.exec(bit)
+                      const marks = /^(?:旧的|原来的|上(?:一次|次))/.test(note?.[0] ?? "")
+                      return !!(note && at >= note.index && (marks || at < note.index + note[0].length + 4))
+                    }
+                    return part.split(/[并且而]|而且|以及/).some((bit) => !noteExempts(bit))
                   }) ||
                 parts
                   .slice(1)
@@ -1534,17 +1544,26 @@ export async function CodarPlugin(input) {
           // is alternation-heavy, and a vendor message of megabytes would cost
           // a second per exec inside the host's shared hook
           // firstClaimAt, not the bare first match: a cap the sentence negates in front
-          // of a stated day must not hide that day (2026-12-26 re-review)
-          return Boolean(firstClaimAt(head(words))) && !failedWords(words)
+          // of a stated day must not hide that day (2026-12-27 re-review). A rule stated
+          // in the negative is still the rule — 「不能重复领取」 is a cap, not a denial of
+          // the day — while the day's own claim negated is the denial (claimDenied asks
+          // negatedDayClaim for that, and the two must not read the 不 of a rule as one)
+          return Boolean(statedClaim(head(words))) && !failedWords(words)
         }
         // The day's statement when the answer names both: whichever comes
         // first speaks for the day — "Already signed successfully today" is
         // the window's statement with the outcome appended (already claimed),
         // while the vendor's words is this attempt's claim with the
         // rule appended (claimed, and the credit is real).
+        const statedClaim = (flat) => {
+          const a = firstClaimAt(flat)
+          if (a) return a
+          const r = ALREADY_CLAIMED.exec(flat)
+          return r && CLAIM_RULE.test(r[0]) ? r : null
+        }
         const alreadyFirst = (words) => {
           const flat = head(words)
-          const a = firstClaimAt(flat)
+          const a = statedClaim(flat)
           if (!a) return false
           const s = SUCCESS_WORD.exec(flat)
           return !s || a.index < s.index
@@ -1664,7 +1683,7 @@ export async function CodarPlugin(input) {
           // dayOpenSaid's claim guard — leaves every other row green and flips exactly
           // those (2026-12-25 review: measured by reverting each half on its own).
           //
-          // One scan with the row's, one answer of its own (2026-12-26 re-review): an
+          // One scan with the row's, one answer of its own (2026-12-27 re-review): an
           // unnegated claim anywhere in the body means the day is not denied; a body whose
           // every claim match is negated states the denial in that same clause
           // (「Already signed today? No, not yet」); only when no claim word appears at all
@@ -1672,21 +1691,19 @@ export async function CodarPlugin(input) {
           // ahead of 「今日已领」 answer the day open while the card drew 今天已领.
           // and a *bare* cap does not settle over the day's own clause: 「今日未签到，每日仅可
           // 领取一次」 states the day open, so the hook answers open like the card's row
-          // instead of reporting a claimed day (2026-12-26 re-review)
+          // instead of reporting a claimed day (2026-12-27 re-review)
           const head2 = head(words)
           if (dayClaimMatch(head2)) return false
           // a claim word the sentence itself negates is the denial written with the claim
           // as its subject (「You have not already claimed today」) — it outranks the word
           // code the way the unnegated claim does
-          const cap = ALREADY_CLAIMED.exec(head2)
-          if (cap && negatedAt(words, cap.index, true)) return true
+          if (negatedDayClaim(head2)) return true
           // A claim the answer states by *code* outranks a denial in words, exactly as it
           // does on the card (the 2026-11-26 rule, re-pinned 2026-12-25)
           if (codeClaimed) return false
           // the day stated open outranks a bare cap: 「今日未签到，每日仅可领取一次」 is an
-          // open day, not a claimed one (2026-12-26 re-review)
+          // open day, not a claimed one (2026-12-27 re-review)
           if (NOT_CLAIMED.test(head2)) return true
-          if (cap) return false
           // A claim the answer states by *code* ranks the same way its wording
           // does: `{code:200, data:{code:"already_claimed", message:"今天还没有领取"}}`
           // settled 「今天已领」 on the card and `failed` here, and magpie re-asked a day
@@ -1701,7 +1718,15 @@ export async function CodarPlugin(input) {
         // from the whole chain, a denial sitting in another node used to be
         // read by the chosen-words checks alone and the day settled over it
         // (2026-12-20 review).
-        const deniedAnywhere = (r, codeClaimed = false) => sentencesWithin(r).some((s) => claimDenied(s, codeClaimed) || successDenied(s))
+        const deniedAnywhere = (r, codeClaimed = false) => {
+          // a day the body states as claimed is claimed, whatever another node says: the
+          // per-sentence walk let 「{message:"今天还没有签到", data:{message:"今日已领"}}」 veto
+          // its own claim, while the same pair in one clause is settled by the order inside
+          // claimDenied (2026-12-27 re-review — the split was the readers, not the rule)
+          const sentences = sentencesWithin(r)
+          if (sentences.some((s) => dayClaimMatch(head(s)))) return false
+          return sentences.some((s) => claimDenied(s, codeClaimed) || successDenied(s))
+        }
         // waitIn says how long a refusal lasts, without saying it twice: request()
         // already wrote the header's Retry-After into the message it threw, and the
         // body's own retry_after would otherwise be appended beside it.

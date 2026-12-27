@@ -1685,7 +1685,9 @@ test("the send reads the vendor's sentence, and refuses alike whatever carried i
   }
   for (const [label, body, keep] of [
     ["a 0 that states a refusal", { code: 0, message: "发送过于频繁，请稍后再试" }, "频繁"],
-    ["a 0 one wrapper down that states a refusal", { code: 200, data: { code: 0, message: "发送失败" } }, "发送失败"],
+    // the keep token must be one only the vendor's sentence carries: "发送失败" is also
+    // the plugin's own fallback line, so the row read the same either way (2026-12-27 review)
+    ["a 0 one wrapper down that states a refusal", { code: 200, data: { code: 0, message: "发送失败：运营商通道异常" } }, "运营商"],
     ["the check-in's own word code", { code: 200, error: { code: "already_claimed", message: "已领取" } }, "已领取"],
     // a tail that takes the head's claim back: the check-in's readers call 「限流阈值已触发」
     // a refusal, and a send road that read the same sentence as a sent code was a third
@@ -1708,10 +1710,14 @@ test("the send reads the vendor's sentence, and refuses alike whatever carried i
     ["a sent claim from an unavailable service", { code: 0, message: "验证码已发送，service unavailable" }, "unavailable"],
     ["a sent claim with the count capped", { code: 0, message: "验证码已发送，今日发送次数已达上限" }, "上限"],
     // a dead channel or a dead number is a refusal: 失效 is shelf life only when it names
-    // an old code, and a note exempts only its own span (2026-12-26 re-review)
+    // an old code, and a note exempts only its own span (2026-12-27 re-review)
     ["a sent claim on a dead channel", { code: 0, message: "验证码已发送，通道已失效" }, "失效"],
     ["a sent claim on a dead number", { code: 0, message: "验证码已发送，号码已失效" }, "失效"],
     ["a sent claim with a note beside a frozen number", { code: 0, message: "验证码已发送，10分钟内有效且号码已被冻结" }, "冻结"],
+    // the marker words (旧的/原来的/上一次) mark their own fragment, not every refusal that
+    // follows them in the same clause (2026-12-27 re-review)
+    ["an old code beside a frozen number", { code: 0, message: "验证码已发送，旧的 code 无效且号码已被冻结" }, "冻结"],
+    ["an old code beside a capped day", { code: 0, message: "验证码已发送，旧的 code 无效且今日次数已达上限" }, "上限"],
   ]) {
     const got = await send(body)
     assert.equal(got.status, 429, `${label} is a refusal, not a sent code (${got.status})`)
@@ -1748,6 +1754,7 @@ test("the send reads the vendor's sentence, and refuses alike whatever carried i
     // a shelf life written with 过时 is the same note written with 过期: it says when the
     // code stops working, not that this send failed (2026-12-26 re-review)
     { code: 0, message: "验证码已发送，10分钟内有效，过时无效" },
+    { code: 0, message: "验证码已发送，10分钟内有效，逾期无效" },
     // an old code's death is shelf life, not a refusal to send this one
     { code: 0, message: "验证码已发送，旧的验证码已失效" },
   ]) {
@@ -6076,6 +6083,9 @@ test("the check-in and the card read the day's claim off one list", async () => 
     "Already checked in",
     "今天还没有领取",
     "尚未,今日已领",
+    // the negation walk's window stops at the ideographic comma and at an opening bracket,
+    // as the state windows do: the same sentence read two ways with two commas (2026-12-27 review)
+    "尚未、今日已领",
     "未确认,今日已领",
     "签到成功，未开启《限流》，本次已被拦截",
     "今日未签到",
@@ -6084,15 +6094,17 @@ test("the check-in and the card read the day's claim off one list", async () => 
     "Today wasn't claimed",
     "今天未领完",
     // a negated cap in front of a stated day: the row's scan reads the day, and the
-    // hook has to as well (2026-12-26 re-review — it took the bare first match, so the
+    // hook has to as well (2026-12-27 re-review — it took the bare first match, so the
     // negated 「不能重复领取」 answered the whole body and magpie re-asked a claimed day)
     "不能重复领取，今日已领",
     "不可重复签到，今天已领了",
     // a bare cap beside the day's own open clause: the vendor's first clause wins, on
-    // both readers (2026-12-26 re-review)
+    // both readers (2026-12-27 re-review)
     "今日未签到，每日仅可领取一次",
     // the day's question answered in the next sentence, beside isSigned:true
     "Signed in today? Not yet.",
+    // a day stated open with the account as its subject
+    "你还没有签到",
   ]) {
     const body = { code: 200, data: { isSigned: false }, message }
     const r = await withFetch(
@@ -6108,6 +6120,16 @@ test("the check-in and the card read the day's claim off one list", async () => 
       /今天已领/.test(String(drawn ?? "")),
       `one list, one answer for ${JSON.stringify(message)}: check-in ${r.outcome}, row ${JSON.stringify(drawn)}`,
     )
+    // agreement is not direction: a body that says nothing to either reader passes the
+    // test above, so what these four sentences mean is pinned by name (2026-12-27 review)
+    const want = {
+      "不能重复领取，今日已领": "done",
+      "今日未签到，每日仅可领取一次": "failed",
+      "Signed in today? Not yet.": "failed",
+      "你还没有签到": "failed",
+      "尚未、今日已领": "done",
+    }[message]
+    if (want) assert.equal(r.outcome, want, `${message} settles the day ${want}`)
   }
   // Agreement is not the whole claim: the direction has to be right too. A negation in the
   // clause *before* a half-width comma must not reach the claim written after it, which is
@@ -6140,6 +6162,11 @@ test("a cap stated as a rule settles the attempt, not the card", async () => {
     "24小时内仅可领取一次",
     "每日仅可领取一次",
     "重复签到不加分",
+    // the same rule with 不能 rather than 请勿: the 不 denies the *rule*, not the day, and
+    // reading it as 「今天还没领」 made magpie re-ask a capped attempt forever
+    // (2026-12-27 re-review)
+    "不能重复领取",
+    "不能重复签到",
     "You can only claim once every 24 hours",
   ]) {
     const body = { code: 200, data: { isSigned: false }, message }
@@ -6162,6 +6189,15 @@ test("a cap stated as a rule settles the attempt, not the card", async () => {
     assert.equal(r.outcome, "done", `${message}: the attempt is capped, asking again changes nothing`)
     assert.match(drawn, /还没领|现在可以领/, `${message}: the row answers the state field, not the rule`)
   }
+  // and the rule written beside a success word is that attempt landing, not a cap alone
+  const landed = await withFetch(
+    {
+      "/v1/gettoken": { body: { code: 200, token: 500, agent_token: 0 } },
+      "/v1/daily-sign": { body: { code: 200, data: { isSigned: false }, message: "签到成功，每日仅可领取一次" } },
+    },
+    async () => p.auth.checkin(auth),
+  )
+  assert.equal(landed.outcome, "claimed", "a success beside the rule is the day landing")
 })
 
 test("a wait the vendor spelled as a boolean or an array is not a wait", async () => {
@@ -7125,6 +7161,11 @@ test("a 200 that says the day is still open is not a claim", async () => {
     ["English", { code: 200, message: "You have not checked in today" }],
     ["the success flag", { success: true, message: "还没有签到" }],
     ["a 400 saying the same", { code: 400, message: "今天还没有签到", data: { retry_after: 3600 } }],
+    // the subject the vendor actually uses is the account or the person, not the day
+    ["a person as subject", { code: 200, message: "你还没有签到" }],
+    ["the formal you", { code: 200, message: "您还没有签到" }],
+    ["an account as subject", { code: 200, data: { message: "账号还没有签到" } }],
+    ["a demonstrative account", { code: 200, message: "该账号未签到" }],
   ]) {
     const r = await read(body)
     assert.equal(r.outcome, "failed", `${label}: the day stated open is not a settled day`)
@@ -7136,6 +7177,16 @@ test("a 200 that says the day is still open is not a claim", async () => {
   // and a day that really landed is unaffected
   const landed = await read({ code: 200, message: "签到成功", data: { points: 50 } })
   assert.equal(landed.outcome, "claimed", "a success that is not denied is still a claim")
+  // the day stated in one node outranks a denial in another, in either order: the
+  // per-sentence walk vetoed its own claim, and the card's row already read the body whole
+  // (2026-12-27 re-review)
+  for (const body of [
+    { code: 200, message: "今天还没有签到", data: { isSigned: false, message: "今日已领" } },
+    { code: 200, message: "今日已领", data: { isSigned: false, message: "今天还没有签到" } },
+  ]) {
+    const r = await read(body)
+    assert.equal(r.outcome, "done", `a stated claim wins over another node's denial: ${JSON.stringify(body)}`)
+  }
 })
 
 test("the generator writes what it would serve, and says so", async () => {
@@ -7546,7 +7597,7 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a disclaimer past a closing bracket", { code: 200, message: "签到成功，「限流」已解除" }, "claimed"],
     // the label colon is crossed only right behind the noun: 「风控名单已更新:拦截已停止」
     // has already been predicated before the colon, so what follows belongs to something
-    // else — the same sentence written with a comma (2026-12-26 re-review)
+    // else — the same sentence written with a comma (2026-12-27 re-review)
     ["a predicate, then a colon", { code: 200, message: "签到成功，风控名单已更新:拦截已停止" }, "claimed"],
     ["a raised threshold, then a colon", { code: 200, message: "签到成功，限流阈值已提升：已触发" }, "claimed"],
     // an English denial standing after the noun: 「the quota is not exhausted」 says the
@@ -7562,8 +7613,22 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // whether 无法核实 demotes the verb (2026-12-26 re-review)
     ["a confirmed rate across a label colon", { code: 200, message: "签到成功，错误率已确认：无法核实" }, "claimed"],
     // the tier says the condition is normal in either width: 「限流正常」 used to refuse
-    // while 「限流阈值正常」 did not (2026-12-26 re-review)
+    // while 「限流阈值正常」 did not (2026-12-27 re-review)
     ["a condition reported normal", { code: 200, message: "签到成功，限流正常" }, "claimed"],
+    // a bracket holding the noun's own denial is the denial said with brackets:
+    // 「限流（未触发）」 is 「限流未触发」, and the compound twin already read it that way
+    // (2026-12-27 re-review: the two differed by whether the noun carried 阈值)
+    ["a denial inside brackets", { code: 200, message: "签到成功，限流（未触发）" }, "claimed"],
+    ["a lifting inside brackets", { code: 200, message: "签到成功，限流（已解除）" }, "claimed"],
+    ["a condition never counted", { code: 200, message: "签到成功，风控未统计" }, "claimed"],
+    // the bare noun reaches the same walk the compound noun does: the particles between a
+    // negator and its verb are not a new predicate (2026-12-27 re-review)
+    ["a bare noun that will not fire", { code: 200, message: "签到成功，限流不会被触发" }, "claimed"],
+    ["a bare noun never hit", { code: 200, message: "签到成功，风控未被拦截" }, "claimed"],
+    ["a bare noun unable to fire", { code: 200, message: "签到成功，限流未能触发" }, "claimed"],
+    // a rule stated in the negative says nothing about the day: the attempt is capped, and
+    // the hook's scan must not call that 「今天还没领」 (2026-12-27 re-review)
+    ["a negated rule before the day's own claim", { code: 200, message: "不能重复领取，今日已领" }, "done"],
     ["an adjusted timeout", { code: 200, message: "签到成功，超时时间已调整，不可忽略" }, "claimed"],
     ["a threshold raised, parts ignored", { code: 200, message: "签到成功，限流阈值已提升，超出部分忽略" }, "claimed"],
     ["a lifted list", { code: 200, message: "风控名单已更新，本次命中，签到成功" }, "claimed"],
@@ -7588,7 +7653,7 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // "not failed" assertion let either regression through (2026-12-26 re-review)
     // the expected outcome is each row's own third element: a text heuristic labelled
     // any message carrying 已签到 as done, and 「昨日已签到，今日签到成功」 is a claimed day
-    // (2026-12-26 re-review)
+    // (2026-12-27 re-review)
     assert.equal(r.outcome, want, `${label}: the day's own claim stands (${JSON.stringify(r)})`)
   }
   // the window not being open yet is the day stated open, in the vendor's other
@@ -7620,7 +7685,7 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // success sentence name some other thing
     ["English, open with a tail", { code: 200, message: "Not claimed today." }],
     // the bare statement may carry a short concession after the day and still say the
-    // day is open (2026-12-26 re-review: the anchored branch demanded the sentence end)
+    // day is open (2026-12-27 re-review: the anchored branch demanded the sentence end)
     ["English, open with a concession", { code: 200, message: "Not claimed today, but yesterday" }],
   ]) {
     const r = await read(body)
@@ -7691,15 +7756,30 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a duration too long", { code: 200, message: "签到成功，服务不可用时长过久" }],
     // a negator that belongs to another predicate must not silence this one: 「不低」 is
     // not 「未触发」, and the widest cut of the negator rule read six refusals as asides
-    // (2026-12-26 re-review)
+    // (2026-12-27 re-review)
     ["a negator on another predicate", { code: 200, message: "限流阈值不低但已触发" }],
     ["an un-updated list that hit", { code: 200, message: "风控名单未更新但已命中" }],
     // an opening bracket begins a parenthetical of its own: 「（未影响其他用户）」 is the
     // reassurance beside a refusal, not the noun's own lifting
     ["a reassurance in brackets", { code: 200, message: "系统繁忙（未影响其他用户）" }],
     // the passive without 被: 「本次请求已拦截」 says the same thing, and only the
-    // 已拦截 spelling of the word carried it (2026-12-26 re-review)
+    // 已拦截 spelling of the word carried it (2026-12-27 re-review)
     ["a request already intercepted", { code: 200, message: "签到成功，本次请求已拦截" }],
+    // the lift is a clause about something else, and the clause then says the condition
+    // fired: 「限流状态正常但已触发」 is a limit that triggered (2026-12-27 re-review, and
+    // the same reason 「系统维护正常进行」 is a window that is running)
+    ["a normal state, then a trigger", { code: 200, message: "签到成功，限流状态正常但已触发" }],
+    ["maintenance proceeding normally", { code: 200, message: "服务维护正常进行中" }],
+    ["an irrelevant limit that fired", { code: 200, message: "限流不相干但已触发" }],
+    // a double negation affirms: 并非未触发 is 触发
+    ["a denial of a denial", { code: 200, message: "签到成功，限流并非未触发" }],
+    ["a rate the sentence names", { code: 200, message: "签到成功，操作频率超限" }],
+    // a bracket that names the condition being live is a clause of its own, even when the
+    // noun sits in another one first: 「无权限（限流已触发）」 is the limit firing, not the
+    // permission being fine; and a bracket that names *another* thing lifted is not this
+    // noun's lifting (2026-12-27 re-review — both read as asides before)
+    ["a live condition in the permission bracket", { code: 200, message: "无权限（限流已触发）" }],
+    ["a bracket about an old record", { code: 200, message: "限流（已被清理的旧记录）" }],
     ["a timeout with its reason bracketed", { code: 200, message: "无权限（超时）" }],
     // a wrapping pair and a label colon are not clause boundaries: the predicate they
     // carry belongs to the noun in front of them. Reading them as edges settled a refused
@@ -10076,7 +10156,7 @@ test("a said-claimed day that is then negated is not read as claimed", async () 
       { "/v1/gettoken": { body: { code: 200, token: 100, agent_token: 0 } }, "/v1/daily-sign": { body: { code: 200, message } } },
       async () => p.auth.checkin(auth),
     )
-  for (const message of ["You have not already claimed today", "Already signed today? No, not yet"]) {
+  for (const message of ["You have not already claimed today", "Already signed today? No, not yet", "签到成功？否", "今日已签到？否"]) {
     const r = await read(message)
     // failed, not merely "not done": the sentence denies the day and carries
     // no positive signal of its own.
@@ -10084,7 +10164,7 @@ test("a said-claimed day that is then negated is not read as claimed", async () 
   }
   // and the card must not draw 今天已领 off `isSigned:true` for the same body: the claim's
   // own clause is clean and the sentence after it answers the question in the negative —
-  // the row used to fall back on the boolean and the two readers split (2026-12-26 re-review)
+  // the row used to fall back on the boolean and the two readers split (2026-12-27 re-review)
   for (const isSigned of [true, false]) {
     const shown = await withFetch(
       {
