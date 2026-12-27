@@ -80,10 +80,12 @@ import {
   failureSaidWithin,
   deepCodes,
   isDayWord,
+  refusalAt,
   refusalSaid,
   refusalSaidWithin,
-  dayClaimMatch,
+  ALREADY_CLAIMED,
   dayClaimNode,
+  negatedAt,
   dayClaimSaid,
   dayOpenSaid,
   sentencesWithin,
@@ -696,7 +698,7 @@ export async function CodarPlugin(input) {
             // 有效，过期无效」 and 「旧的 code 无效」 state a shelf life, not a refusal to
             // send, and vetoing on them painted 429 over a code that went out
             // (2026-12-26 review: the family's own validity words, not new ones).
-            const VALIDITY_NOTE = /\d+\s*(?:分钟|秒|小时|天)[^。；;，,]{0,4}有效|有效期|过期|失效|旧的|原来的|上(?:一次|次)/
+            const VALIDITY_NOTE = /\d+\s*(?:分钟|秒|小时|天)[^。；;，,]{0,4}[有无]效|有效期|过期|过时|到期|失效|旧的|原来的|上(?:一次|次)/
             const claimsSent = (x) => {
               const parts = String(x).split(/[，,。.；;！!？?：:\n]/)
               const head = parts[0].trim()
@@ -723,7 +725,16 @@ export async function CodarPlugin(input) {
               if (
                 parts
                   .slice(1)
-                  .some((part) => !conditionalSaid(part) && !VALIDITY_NOTE.test(part) && refusalSaid(part) && SEND_SCOPED.test(part)) ||
+                  .some((part) => {
+                    if (conditionalSaid(part) || !refusalSaid(part) || !SEND_SCOPED.test(part)) return false
+                    // a shelf-life note exempts only itself: 「今日次数已达上限（过期不补）」 is
+                    // still a refusal, because the cap was spoken before the note — while
+                    // 「10分钟内有效，过期无效」 is the note saying the same thing twice
+                    // (2026-12-26 re-review: cutting the veto at the note's first match let a
+                    // bracketed cap answer 200 with a countdown the vendor never earned)
+                    const note = VALIDITY_NOTE.exec(part)
+                    return !(note && note.index <= refusalAt(part))
+                  }) ||
                 parts
                   .slice(1)
                   .some(
@@ -1445,10 +1456,8 @@ export async function CodarPlugin(input) {
         // The failure wording is read by one shared reader (failureSaid in
         // lib/internal.mjs), so the daily check-in and the SMS send read the
         // same sentence the same way; the local names keep the call sites
-        // below as they were. noErrors is the same denial list the negation
-        // reader cuts before it looks for a negator.
+        // below as they were.
         const failedWords = failureSaid
-        const noErrors = NO_ERRORS
 
 
         // Success words are the vendor's own landing verbs: the Chinese 成功
@@ -1481,15 +1490,6 @@ export async function CodarPlugin(input) {
         // negate the success word before it. The next sentence has to deny the
         // state itself: "Not yet credited" (signed, points pending) and
         // the vendor's words (no other problem) are not denials of it.
-        const negatedAt = (words, at, next = false) => {
-          const before = words.slice(Math.max(0, at - 64), at)
-          if (/(?:不|未|没|无|勿|别)[^。，；;！？!?]{0,3}$/.test(before)) return true
-          const sentence = (before.split(/[.!?;！？。]/).pop() ?? "").replace(noErrors, "").replace(/\bno\s+(?:need|needed)\b/gi, "")
-          if (/\b(?:\w+n['\u2019]t|not|never|no|without|unable|cannot)\b/i.test(sentence)) return true
-          if (!next) return false
-          const after = words.slice(at, at + 48).replace(noErrors, "")
-          return /[.!?;！？。]\s*(?:(?:no[,\u2019，]*\s+)?not\s+yet(?!\s+(?:credited|added|applied|reflected|received|arrived|processed|updated|counted|recorded|granted|到账|发放|计入))|nope|尚未(?!\s*(?:到账|发放|计入|入账|到帐|收到|入包))|还没有(?!\s*(?:到账|发放|计入|入账|到帐|收到|入包))|没有(?:领取|签到|领过|领到|签过)?(?=[，,。.!?！？]|$)|否\b)/i.test(after)
-        }
 
 
         // The sentences the answer carries, root first and the deepest wrapper
@@ -1522,7 +1522,7 @@ export async function CodarPlugin(input) {
           // the same card-sized prefix the failure scan reads: DAY_CLAIMED
           // is alternation-heavy, and a vendor message of megabytes would cost
           // a second per exec inside the host's shared hook
-          const m = dayClaimMatch(head(words))
+          const m = ALREADY_CLAIMED.exec(head(words))
           return Boolean(m) && !negatedAt(words, m.index, true) && !failedWords(words)
         }
         // The day's statement when the answer names both: whichever comes
@@ -1532,7 +1532,7 @@ export async function CodarPlugin(input) {
         // rule appended (claimed, and the credit is real).
         const alreadyFirst = (words) => {
           const flat = head(words)
-          const a = dayClaimMatch(flat)
+          const a = ALREADY_CLAIMED.exec(flat)
           if (!a) return false
           const s = SUCCESS_WORD.exec(flat)
           return !s || a.index < s.index
@@ -1635,7 +1635,7 @@ export async function CodarPlugin(input) {
         // because the pair alone settles a day the vendor said was not
         // claimed, and the card then reports a claim that never happened.
         const claimDenied = (words, codeClaimed = false) => {
-          const m = dayClaimMatch(head(words))
+          const m = ALREADY_CLAIMED.exec(head(words))
           // The day stated as open is the day not claimed: a plain 「今天还没有
           // 签到」 beside code:200 settled the day through this gate's absence
           // (2026-12-24 review). Every road that settles a day on a body's words
@@ -1653,7 +1653,16 @@ export async function CodarPlugin(input) {
           // 「今天已签到，今天还没有领取」. Reverting either half — this return, or
           // dayOpenSaid's claim guard — leaves every other row green and flips exactly
           // those (2026-12-25 review: measured by reverting each half on its own).
-          if (m) return negatedAt(words, m.index, true)
+          // which negation denies the day: the claim word itself denied (「You have not
+          // already claimed today」) or the answer to the day's own question (「Already
+          // signed today? No, not yet」). A claim the sentence negates *inside* its clause
+          // never reaches here — the list's lookbehind already refuses to match 「is not
+          // claimed today」 as the day's claim (2026-12-26 review: the fall-through that
+          // imagined it does, and measured identically on every row, came out)
+          if (m) {
+            if (!negatedAt(words, m.index, true)) return false
+            return true
+          }
           // A claim the answer states by *code* ranks the same way its wording
           // does: `{code:200, data:{code:"already_claimed", message:"今天还没有领取"}}`
           // settled 「今天已领」 on the card and `failed` here, and magpie re-asked a day
