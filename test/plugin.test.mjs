@@ -7823,6 +7823,16 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a window with a full-width space", { code: 200, message: "签到成功，限流冷却　已过" }, "claimed"],
     ["a window with a tab", { code: 200, message: "签到成功，限流冷却	已过" }, "claimed"],
     ["a window with a full-width space, bracketed", { code: 200, message: "签到成功，限流（冷却　已过）" }, "claimed"],
+    ["a window with a tab, bracketed", { code: 200, message: "签到成功，限流（冷却\t已过）" }, "claimed"],
+    // a run of spaces is one space, in either road; a line break only at the bracket's edge is
+    // not an edge inside it (2026-12-28 re-review)
+    ["a window after a run of spaces", { code: 200, message: "签到成功，限流冷却     已过" }, "claimed"],
+    ["a window after a run of spaces, bracketed", { code: 200, message: "签到成功，限流（冷却     已过）" }, "claimed"],
+    ["a spaced denial", { code: 200, message: "签到成功，限流（未 触发）" }, "claimed"],
+    ["a spaced denial, in the clause", { code: 200, message: "签到成功，限流未 触发" }, "claimed"],
+    ["a line break at the bracket's edge", { code: 200, message: "签到成功，限流（黑名单已清理\n）" }, "claimed"],
+    ["a line break between two denials", { code: 200, message: "签到成功，限流（未触发、\n未命中）" }, "claimed"],
+    ["a version before the denial", { code: 200, message: "签到成功，限流（ v2.1 未触发）" }, "claimed"],
     // the window noun and the verb list are one list per family, read by both roads
     // (2026-12-28 re-review)
     ["a busy system's validity window", { code: 200, message: "签到成功，系统繁忙有效时间已过" }, "claimed"],

@@ -39,10 +39,10 @@ a small Go proxy that reproduces the desktop sidecar's HTTP transport.
   reads from the vendor's schema.
 - A fresh clone has no `native/bin` or `native/packages`. Re-measured 2026-12-28 on a real clone, unchanged
   since 2026-12-27:
-  under Node 748 tests, 739 pass, 9 skipped; under `bun test` 748 tests, 726 pass, 22 skipped —
+  under Node 749 tests, 740 pass, 9 skipped; under `bun test` 749 tests, 727 pass, 22 skipped —
   the ten Chrome page tests (Bun reports no `CHROME`), three Bun-only gate tests, and the nine
   build-dependent ones (four skip inside the test body, five by the top-level option). A tree
-  *with* the builds reports 748 / 735 pass / 13 skipped under bun, which is where the 13 in this
+  *with* the builds reports 749 / 736 pass / 13 skipped under bun, which is where the 13 in this
   file's earlier wording came from. A copy without `.git` (rsync, not a clone) skips one more,
   the CHANGELOG-heading check, so read a count together with the kind of tree. Expected either way.
 

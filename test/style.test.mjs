@@ -1236,119 +1236,173 @@ test("the catalog drift gate runs on a weekly schedule", { timeout: 30000 }, asy
     assert.ok(keepsSchedule(stepGate), `the catalog check is gated away from the schedule: ${stepGate.trim()}`)
   }
 })
-
-test("no regex literal holds concatenation or interpolation syntax", () => {
-  // A `/…/` literal does not interpolate: `/(?:" + LIFT_VERBS + ")/` is the text `" + LIFT_VERBS + "`,
-  // and `/^(?:a${WORDS})/` is the text `${WORDS}`. Both are arms that can never match, and neither
-  // fails a behaviour test — one stood in stateDeniedAfter for a whole round with the documentation
-  // written around it (2026-12-28 re-review). The scan keeps its own state over strings, templates
-  // and comments, so a URL inside a string or a trailing comment cannot hide a literal on the same
-  // line, and a comment quoting a pattern is not a defect (2026-12-28 re-review: the first cut read
-  // lines with a regex, and missed the shape it named).
+// scanRegexLiterals walks a source file with its own state over strings, templates, comments and
+// character classes, and returns the literals whose body carries syntax a literal cannot
+// interpolate: `" + `, `+ "` or `${`. A `/…/` literal does not interpolate — `/(?:" + X + ")/`
+// is the text `" + X + "` — and such an arm can never match and never fails a behaviour test: one
+// stood in stateDeniedAfter for a whole round with the documentation written around it
+// (2026-12-28 re-review; the first cut of this scan read lines with a regex and missed the shape
+// it named, and a later cut classified every slash after an identifier as a division, which lost
+// `return /…/`, 2026-12-28 re-review).
+const scanRegexLiterals = (src) => {
   const SLASH = "/"
   const STAR = "*"
   const BACKTICK = "`"
   const DOLLAR = "$"
-  const hits = []
-  // `${` interpolates only outside a character class, and only a template would act on it;
-  // `" + ` is concatenation syntax reaching the pattern as text. A class is tracked because
-  // /[.*+?^${}()|[\]\\]/ is a legitimate escape of the metacharacters
-  const heldSyntax = (raw) => {
-    let inClass = false
-    for (let n = 0; n < raw.length; n++) {
-      const c = raw[n]
-      if (c === "\\") {
-        n++
-        continue
-      }
-      if (c === "[") inClass = true
-      else if (c === "]" && inClass) inClass = false
-      else if (!inClass) {
-        if (c === DOLLAR && raw[n + 1] === "{") return true
-        if (c === '"' && /"\s*\+|\+\s*"/.test(raw.slice(n))) {
-          const rest = raw.slice(n)
-          if (/^"\s*\+|^\+\s*"/.test(rest)) return true
-        }
-      }
+  const KEYWORDS =
+    /^(?:return|case|typeof|instanceof|in|of|else|do|yield|await|throw|void|delete|new|default|extends)$/
+  const found = []
+  let state = "code"
+  let prev = ""
+  let lastWord = ""
+  let line = 1
+  for (let k = 0; k < src.length; k++) {
+    const ch = src[k]
+    const next = src[k + 1]
+    if (ch === "\n") {
+      line++
+      if (state === "line") state = "code"
+      continue
     }
-    return /(?:"\s*\+|\+\s*")/.test(raw.replace(/\[[^\]]*\]/g, ""))
-  }
-  for (const rel of JS) {
-    const src = read(rel)
-    let state = "code" // code | "'" | '"' | template | line | block
-    let prev = "" // last significant code character
-    let line = 1
-    let body = ""
-    let inLiteral = false
-    for (let k = 0; k < src.length; k++) {
-      const ch = src[k]
-      const next = src[k + 1]
-      if (ch === "\n") {
-        line++
-        if (state === "line") state = "code"
-        if (inLiteral) inLiteral = false // an unterminated literal is not this defect
-        continue
-      }
-      if (state === "line") continue
-      if (state === "block") {
-        if (ch === STAR && next === SLASH) {
-          state = "code"
-          k++
-        }
-        continue
-      }
-      if (state === "'" || state === '"') {
-        if (ch === "\\") k++
-        else if (ch === state) state = "code"
-        continue
-      }
-      if (state === "template") {
-        if (ch === "\\") k++
-        else if (ch === BACKTICK) state = "code"
-        continue
-      }
-      if (ch === SLASH && next === SLASH) {
-        state = "line"
+    if (state === "line") continue
+    if (state === "block") {
+      if (ch === STAR && next === SLASH) {
+        state = "code"
         k++
-        continue
       }
-      if (ch === SLASH && next === STAR) {
-        state = "block"
-        k++
-        continue
-      }
-      if (ch === "'" || ch === '"' || ch === BACKTICK) {
-        state = ch === BACKTICK ? "template" : ch
-        prev = ch
-        continue
-      }
-      if (ch === SLASH) {
-        // a slash after a value is a division; after an operator, a bracket or the start of a
-        // statement it opens a literal
-        const division = /(?:[A-Za-z0-9_$)\]}])/.test(prev)
-        if (!division) {
-          const end = src.indexOf(SLASH, k + 1)
-          const raw = end < 0 ? "" : src.slice(k + 1, end)
-          if (end > 0 && !raw.includes("\n")) {
-            if (heldSyntax(raw)) {
-              const text = src.slice(0, k).split("\n").pop() + raw
-              hits.push(`${rel}:${line}: ${text.trim().slice(0, 90)}`)
-            }
-            k = end
-            prev = SLASH
-            body = raw
-            inLiteral = true
+      continue
+    }
+    if (state === "'" || state === '"') {
+      if (ch === "\\") k++
+      else if (ch === state) state = "code"
+      continue
+    }
+    if (state === "template") {
+      if (ch === "\\") k++
+      else if (ch === BACKTICK) state = "code"
+      continue
+    }
+    if (ch === SLASH && next === SLASH) {
+      state = "line"
+      k++
+      continue
+    }
+    if (ch === SLASH && next === STAR) {
+      state = "block"
+      k++
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === BACKTICK) {
+      state = ch === BACKTICK ? "template" : ch
+      prev = ch
+      lastWord = ""
+      continue
+    }
+    if (ch === SLASH) {
+      // a slash after a value divides; after an operator, a bracket, a keyword or the start of a
+      // statement it opens a literal. A slash after `)` divides unless what follows it is a
+      // method a regex answers to, which is how `if (a) /x/.test(b)` reads
+      const after = src.slice(k + 1)
+      const valuePosition =
+        KEYWORDS.test(lastWord) ||
+        (prev === ")" && /^(?:[gimsuy]*)\.(?:test|exec|match|replace|split|search)\b/.test(after)) ||
+        !/[A-Za-z0-9_$)\]}]/.test(prev)
+      if (valuePosition) {
+        let end = -1
+        let inClass = false
+        for (let n = k + 1; n < src.length; n++) {
+          const c = src[n]
+          if (c === "\n") break
+          if (c === "\\") {
+            n++
             continue
           }
+          if (c === "[") inClass = true
+          else if (c === "]") inClass = false
+          else if (c === SLASH && !inClass) {
+            end = n
+            break
+          }
         }
-        prev = ch
-        continue
+        if (end > 0) {
+          const raw = src.slice(k + 1, end)
+          if (heldSyntax(raw)) {
+            const text = src.slice(0, k).split("\n").pop() + raw
+            found.push(`${line}: ${text.trim().slice(0, 90)}`)
+          }
+          k = end + (/[gimsuy]/.test(src[end + 1]) ? 1 : 0)
+          prev = SLASH
+          lastWord = ""
+          continue
+        }
       }
-      if (!/\s/.test(ch)) prev = ch
+      prev = ch
+      continue
     }
-    void body
-    void inLiteral
-    void BACKTICK
+    if (/[A-Za-z0-9_$]/.test(ch)) {
+      lastWord = (lastWord + ch).slice(-12)
+      prev = ch
+      continue
+    }
+    if (!/\s/.test(ch)) {
+      prev = ch
+      lastWord = ""
+    }
+  }
+  return found
+}
+// a character class holds its metacharacters literally, so /[.*+?^${}()|[\]\\]/ is an escape of
+// the punctuation and not an interpolation; outside a class `${` interpolates in a template and
+// nothing in a regex, which is the bug
+const heldSyntax = (raw) => {
+  const CLASS_ON = "["
+  const CLASS_OFF = "]"
+  const DOLLAR = "$"
+  let inClass = false
+  for (let n = 0; n < raw.length; n++) {
+    const c = raw[n]
+    if (c === "\\") {
+      n++
+      continue
+    }
+    if (c === CLASS_ON) inClass = true
+    else if (c === CLASS_OFF) inClass = false
+    else if (!inClass && c === DOLLAR && raw[n + 1] === "{") return true
+    else if (!inClass && c === '"' && /^"\s*\+|^\+\s*"/.test(raw.slice(n))) return true
+  }
+  return /(?:"\s*\+|\+\s*")/.test(raw.replace(/\[[^\]]*\]/g, ""))
+}
+
+test("no regex literal holds concatenation or interpolation syntax", () => {
+  const hits = []
+  for (const rel of JS) {
+    for (const hit of scanRegexLiterals(read(rel))) hits.push(`${rel}:${hit}`)
   }
   assert.deepEqual(hits, [], `regex literals holding concatenation or interpolation syntax:\n${hits.join("\n")}`)
+})
+
+test("the regex-literal scan names the shapes it exists for and stays quiet on the rest", () => {
+  // the scan is the only thing standing between a dead arm and a green suite, so it is pinned
+  // against shapes rather than against the tree as it happens to stand (2026-12-28 re-review)
+  const bad = [
+    'const a = /(?:" + WORDS + ")/',
+    'const b = /^(?:（|${WORDS})/',
+    'const u = "https://example.com"; const c = /^(?:x(?:" + WORDS + ")/',
+    'const d = /(" + WORDS + ")/ // a note',
+    'function e() { return /^(?:" + WORDS + ")/.test(x) }',
+    'const f = /a\\/b" + WORDS/',
+  ]
+  const good = [
+    'const cls = /[.*+?^${}()|[\\]\\]/g',
+    'const fence = /^\\s*(```|~~~)/',
+    'const url = "https://example.com/a/b"',
+    '// a note about /(?:" + WORDS + ")/ in prose',
+    'const div = (a, b) => a / b + 1',
+    'const tpl = `see /(?:" + WORDS + ")/ in a template`',
+    'const re = new RegExp("(?:" + WORDS + ")")',
+  ]
+  const missed = bad.filter((src) => scanRegexLiterals(src).length === 0)
+  const falsely = good.filter((src) => scanRegexLiterals(src).length > 0)
+  assert.deepEqual(missed, [], `shapes the scan lets through:\n${missed.join("\n")}`)
+  assert.deepEqual(falsely, [], `shapes the scan reports as defects:\n${falsely.join("\n")}`)
 })

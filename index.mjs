@@ -710,6 +710,14 @@ export async function CodarPlugin(input) {
               // one clause, and splitting it let the comma-joined tail lose the compound noun's
               // own verb (2026-12-28 re-review)
               const parts = String(x).split(/[，,。；;！!？?：:\n]|(?<![0-9])\.(?![0-9])/)
+              const offsets = [0]
+              {
+                let at = 0
+                for (const part of parts) {
+                  at += part.length + 1
+                  offsets.push(at)
+                }
+              }
               const head = parts[0].trim()
               if (!head || refusalSaid(head)) return false
               // 「sent with no errors」 is not a negation: NO_ERRORS is the
@@ -739,7 +747,10 @@ export async function CodarPlugin(input) {
                     // 「验证码已发送，限流已解除，阈值已触发」 has the state word lifted in one
                     // clause and asserted in the next, which is the same sentence the check-in
                     // calls a refusal (2026-12-27 re-review: per-part vetoes answered 200)
-                    const onward = parts.slice(1 + i).join("，")
+                    // the tail keeps its own separators: rejoining with a comma turned a
+                    // bracket broken across a newline into a clean denial the veto could not
+                    // see (2026-12-28 re-review)
+                    const onward = String(x).slice(offsets[1 + i] ?? 0)
                     if (conditionalSaid(part) || !refusalSaid(onward) || !SEND_SCOPED.test(onward)) return false
                     // a shelf-life note exempts only itself: 「今日次数已达上限（过期不补）」 is
                     // still a refusal, because the cap was spoken before the note — while
