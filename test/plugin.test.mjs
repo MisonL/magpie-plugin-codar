@@ -7771,13 +7771,22 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // (2026-12-27 re-review: 「限流基本正常」 was an aside while 「限流（基本正常）」 refused)
     ["a channel closed", { code: 200, message: "签到成功，限流（通道已关闭）" }, "claimed"],
     ["a five-character noun prefix", { code: 200, message: "签到成功，限流（风控黑名单未命中）" }, "claimed"],
+    // the clause arm reads a passive lift (「限流已被解除」); the bracket takes it too, and a
+    // longer own noun does not stop being this noun's own (2026-12-27 re-review)
+    ["a passive lift in a bracket", { code: 200, message: "签到成功，限流（通道被关闭）" }, "claimed"],
+    ["a lift already done, in a bracket", { code: 200, message: "签到成功，限流（已被解除）" }, "claimed"],
+    ["two own nouns in a bracket", { code: 200, message: "签到成功，限流（风控名单已清理）" }, "claimed"],
+    ["a seven-character own noun", { code: 200, message: "签到成功，限流（风控黑名单策略未命中）" }, "claimed"],
+    ["a negator further than the old class", { code: 200, message: "签到成功，限流还没有完全解除" }, "failed"],
+    ["a lift negated with a qualifier", { code: 200, message: "签到成功，限流未完全恢复正常" }, "failed"],
+    // 「无需」 says the lift is not needed, not that it did not happen (2026-12-27 re-review)
+    ["no need to lift", { code: 200, message: "签到成功，无需解除限流" }, "claimed"],
     ["a modal with a particle", { code: 200, message: "签到成功，限流已解除，都会被触发" }, "claimed"],
     ["a modal, then a passive", { code: 200, message: "签到成功，限流已解除，会被触发" }, "claimed"],
     ["mostly normal", { code: 200, message: "签到成功，限流（基本正常）" }, "claimed"],
     ["roughly controllable", { code: 200, message: "签到成功，限流（大致可控）" }, "claimed"],
     ["largely lifted", { code: 200, message: "签到成功，限流（已大致解除）" }, "claimed"],
     ["a state said to be fair", { code: 200, message: "签到成功，限流状态尚可" }, "claimed"],
-    ["a period that is not a stop after the word", { code: 200, message: "签到成功1.否" }, "claimed"],
     // the class words the list still had to learn
     ["some users", { code: 200, message: "一些用户还没有签到" }, "claimed"],
     ["users who have", { code: 200, message: "有的用户还没有签到" }, "claimed"],
@@ -7787,6 +7796,8 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["the remaining users", { code: 200, message: "其余用户还没有签到" }, "claimed"],
     ["a number of users", { code: 200, message: "若干用户还没有签到" }, "claimed"],
     ["someone else's account", { code: 200, message: "他人账号还没有签到" }, "claimed"],
+    ["another person's account", { code: 200, message: "别人账号还没有签到" }, "claimed"],
+    ["certain accounts", { code: 200, message: "某些账号还没有签到" }, "claimed"],
     ["no error happened", { code: 200, message: "签到成功，频繁（未发生错误）" }, "claimed"],
     ["a numbered clause that denies", { code: 200, message: "限流1.未触发" }, "claimed"],
     ["the threshold in a numbered clause", { code: 200, message: "限流阈值1.未触发" }, "claimed"],
@@ -10425,6 +10436,12 @@ test("a said-claimed day that is then negated is not read as claimed", async () 
     "勿签到成功",
     "勿再签到成功",
     "not a single one of these many many words is successful",
+    // a numbered answer is still the answer: the stop before 否 is an edge unless a digit
+    // follows it (a decimal is the only spelling that is not a stop) (2026-12-27 re-review)
+    "签到成功1.否",
+    "签到成功 1. 否",
+    "签到成功。1. 否",
+    "签到成功？1. 否",
     // the denial is read wherever it sits, not inside a fixed window
     ["签到成功", "谢".repeat(60), "，否"].join(""),
   ]) {
@@ -10447,6 +10464,7 @@ test("a said-claimed day that is then negated is not read as claimed", async () 
     "You have not 1.5 checked in today",
     "没有今日已签到",
     "not 今日已签到",
+    "签到成功1.否",
   ]) {
     for (const isSigned of [true, false]) {
       const shown = await withFetch(

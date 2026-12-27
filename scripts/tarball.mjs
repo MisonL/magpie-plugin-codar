@@ -168,7 +168,7 @@ export const requireNativeBin = (unpacked) => {
 
 // requireNoTests refuses a main package that carries test code: the suite
 // (test/ and *_test.go) is a checkout's tool, not a user's, and shipping it
-// was 55.9% of the unpacked size then, measured 55.9% on 2026-12-27. A tree that re-adds either path to `files`
+// was 55.8% of the unpacked size then, measured 55.8% on 2026-12-27. A tree that re-adds either path to `files`
 // fails here rather than silently growing the package again.
 export const requireNoTests = (unpacked) => {
   // A test file is not always under test/ and not always a Go file: a stray

@@ -87,15 +87,17 @@ opening bracket, because a window that crossed them let some *other* clause lend
 (2026-12-26 and 2026-12-27 reviews). The negation walk stops at the same edges *and* at an
 opening bracket (the denial 「未（今日已签到）」 belongs to the bracket, not to the claim), while the
 acted rule's clause walk stops only between clauses — the bracket is what the state word sits
-inside, and 「限流阈值（已触发）」 must refuse — and in all of them a period is an edge only when no digit stands on either side of
-it, so 「10.0」 and 「v1.2」 are one number, 「限流阈值1.已触发」 is a numbered clause that still says it
-fired, 「限流1.未触发」 a numbered clause that denies, and 「限流已解除.黑名单生效」 two clauses
-(2026-12-27 reviews). The claim readers have boundaries of
+inside, and 「限流阈值（已触发）」 must refuse — a period is an edge only when no digit stands on either side of it in the windows and the
+acted walk, so 「10.0」 and 「v1.2」 are one number, 「限流阈值1.已触发」 is a numbered clause that still
+says it fired, 「限流1.未触发」 a numbered clause that denies, and 「限流已解除.黑名单生效」 two clauses —
+while the negation walk's *next-clause* look takes a period as an edge unless a digit follows
+it, so a numbered answer still answers the word: 「签到成功1.否」 and 「签到成功 1. 否」 are denials,
+and only a decimal (「签到成功 1.5 否」) is not a stop (2026-12-27 reviews). The claim readers have boundaries of
 their own on purpose: `CLAIM_DAY` and `NOT_CLAIMED` cross a colon and a bracket, because the
 day's own clause is the sentence, and `CLAIM_RULE`'s cap reads across a comma. `NOT_CLAIMED`'s
 subject may sit mid-clause and carry an adverb (「你今天还没有签到」, 「您的账号也还没有签到」,
 「今日依旧未签到」), but a modifier in front of it makes it a class rather than this account:
-「新用户」, 「每位用户」, 「每用户」, 「各种用户」, 「任何用户」, 「所有用户」, 「注册账号」, 「已领取用户」
+「新用户」, 「每位用户」, 「每用户」, 「各种用户」, 「任何用户」, 「别人账号」, 「某些账号」, 「所有用户」, 「注册账号」, 「已领取用户」
 do not state today open, while 「这个账号」, 「本账号」, 「该账号」, 「会员账号」 do (2026-12-27 reviews). A bracket or a quote is
 **not** one of those edges when it wraps the noun — 「限流阈值（已触发）」 refuses exactly as
 「限流阈值已触发」 does, and 「限流未开启」, 「未开启《限流》」 and 「错误率已确认：无法核实」 stay asides — but a
@@ -106,7 +108,7 @@ this condition did not apply — 「限流（未触发）」, 「限流（暂未
 「限流（限流未触发）」, 「限流（未触发,限流正常）」, 「限流（未影响数据）」 — is the aside, however its
 denial is worded: the bracket may name the thing it denies, hold spaces, a version or a lift
 beside the denial. What it may not do is deny something else, or reassure about another noun:
-「（其他系统未开启）」, 「（客户端未设置）」, 「（该账号未开启）」, 「（他人未触发）」,
+「（其他系统未开启）」, 「（客户端未设置）」, 「（网络状态良好）」, 「（该账号未开启）」, 「（他人未触发）」,
 「系统繁忙（未发生数据丢失）」, 「限流（未影响用户）」 all still refuse, and a *negated* lift is the
 condition standing (「限流（故障未解除）」, 「（并不正常）」) (2026-12-27 reviews). A negator
 silences the verb it governs (a contiguous 「不会被触发」), not any negator standing earlier in the
@@ -118,7 +120,8 @@ the bracket takes the same lifts as the clause (「限流（通道已关闭）�
 clause that speaks of *this* condition: 「限流已解除，阈值已触发」, 「…黑名单生效」, 「…拦截规则已开启」
 refuse, because the threshold, the list and the rule are the machinery that fired — while a
 marker of another subject, a possibility or the past (「其他请求可能触发」, 「明天触发」, 「之前触发过」)
-does not — and 会/能 excuse only as the modal standing right before the verb, not inside a noun
+does not — and 「无需」 says the lift is not needed rather than that it did not happen
+(「无需解除限流」 stays an aside) — and 会/能 excuse only as the modal standing right before the verb, not inside a noun
 (「限流已解除，会触发」 aside, 「…智能拦截已开启」 refusal) (2026-12-27 re-review). 「才怪」 is itself an
 assertion token: 「限流不触发才怪」, 「限流不触发，才怪」, 「限流正常，才怪」 refuse, while
 「限流正常，说它触发才怪」 is a clause about somebody else's claim and does not. The day's claim is one core read by both readers: `CLAIM_DAY` is the wording that says
