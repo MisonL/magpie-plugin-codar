@@ -111,7 +111,10 @@ beside the denial. What it may not do is deny something else, or reassure about 
 condition standing (「限流（故障未解除）」, 「（并不正常）」) (2026-12-27 reviews). A negator
 silences the verb it governs (a contiguous 「不会被触发」), not any negator standing earlier in the
 same clause, or 「限流阈值不低但已触发」 reads as a landed day — and a lift (正常/可控/已解除) only
-silences while a later clause says this condition fired. What puts it back is the verb of a
+silences while a later clause says this condition fired — and a *negated* lift is not a lift at
+all, in the clause or out of it: 「限流未解除」, 「维护未完成」, 「限流未关闭」, 「限流不正常」 refuse, and
+the bracket takes the same lifts as the clause (「限流（通道已关闭）」, 「（基本正常）」)
+(2026-12-27 re-review). What puts it back is the verb of a
 clause that speaks of *this* condition: 「限流已解除，阈值已触发」, 「…黑名单生效」, 「…拦截规则已开启」
 refuse, because the threshold, the list and the rule are the machinery that fired — while a
 marker of another subject, a possibility or the past (「其他请求可能触发」, 「明天触发」, 「之前触发过」)
@@ -126,7 +129,9 @@ Inside the hook the order is one's own too: a claim stated in words, then a clai
 then the day stated open, then a bare cap — 「今日未签到，每日仅可领取一次」 is an open day, a negated
 cap ahead of 「今日已领」 is a claimed one, and a rule stated in the negative alone (「不能重复领取」) is
 still a cap rather than a denial. A claim in one node outranks a denial in another: the body is
-read whole for that before the per-sentence walk (2026-12-27 re-review). A denial written *after*
+read whole for that before the per-sentence walk (2026-12-27 re-review). The card's open-day
+question is the hook's: it asks `negatedDayClaim` too, or 「没有今日已签到」 draws 今天已领 beside a
+check-in that answered failed (2026-12-27 re-review). A denial written *after*
 the success word answers it whoever spoke beside it — 「稍后再试：签到成功？否」 is not a claim — while a
 negator standing *before* the word is left to the failure list (「并没有领取成功」, "not successfully
 checked in" are failure sentences already), and an aside that is not a denial after a stop leaves
@@ -200,7 +205,9 @@ Measured gaps, not open bugs. Do not "fix" them by guessing:
   asymmetry is kept on purpose: the send road exempts a *conditional* clause beside its
   landing claim (「验证码已发送，如验证码错误请重新获取」 answers 200 there) while the check-in's reader
   has no landing claim to protect and reads the same words as a refusal (measured
-  2026-12-26). Two questions, not one; a body of that shape has not been seen either.
+  2026-12-26). The send road's tail veto is read from the vetoed clause *onward*, not one comma
+  segment at a time: 「验证码已发送，限流已解除，阈值已触发」 lifts the state in one clause and asserts
+  it in the next, which is the sentence the check-in calls a refusal (2026-12-27 re-review). Two questions, not one; a body of that shape has not been seen either.
 - **The check-in's success path** is claimed by the desktop at 09:32:3x
   Beijing every morning, about three seconds after the window opens, so a
   run from here never sees it. Two consecutive `until` values were exactly

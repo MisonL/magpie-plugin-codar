@@ -731,8 +731,13 @@ export async function CodarPlugin(input) {
               if (
                 parts
                   .slice(1)
-                  .some((part) => {
-                    if (conditionalSaid(part) || !refusalSaid(part) || !SEND_SCOPED.test(part)) return false
+                  .some((part, i) => {
+                    // the veto reads the tail *from this part onward*, not the part alone:
+                    // 「验证码已发送，限流已解除，阈值已触发」 has the state word lifted in one
+                    // clause and asserted in the next, which is the same sentence the check-in
+                    // calls a refusal (2026-12-27 re-review: per-part vetoes answered 200)
+                    const onward = parts.slice(1 + i).join("，")
+                    if (conditionalSaid(part) || !refusalSaid(onward) || !SEND_SCOPED.test(onward)) return false
                     // a shelf-life note exempts only itself: 「今日次数已达上限（过期不补）」 is
                     // still a refusal, because the cap was spoken before the note — while
                     // 「10分钟内有效，过期无效」 is the note saying the same thing twice
@@ -770,7 +775,7 @@ export async function CodarPlugin(input) {
                       }
                       return false
                     }
-                    return !noteExempts(part)
+                    return !noteExempts(onward)
                   }) ||
                 parts
                   .slice(1)

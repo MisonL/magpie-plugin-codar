@@ -1720,6 +1720,10 @@ test("the send reads the vendor's sentence, and refuses alike whatever carried i
     ["an old code beside a capped day", { code: 0, message: "验证码已发送，旧的 code 无效且今日次数已达上限" }, "上限"],
     // joined by nothing at all: the marker note covers one refusal, not the next predicate
     ["an old code beside a frozen number, space-joined", { code: 0, message: "验证码已发送，旧的 code 无效 号码已被冻结" }, "冻结"],
+    // the tail veto reads the tail from this clause onward: a lift in one comma segment and
+    // the assertion of it in the next is the sentence the check-in calls a refusal
+    ["a lifted state asserted by the next clause", { code: 0, message: "验证码已发送，限流已解除，阈值已触发" }, "阈值"],
+    ["a lifted state and a live list", { code: 0, message: "验证码已发送，限流已解除，黑名单生效" }, "黑名单"],
   ]) {
     const got = await send(body)
     assert.equal(got.status, 429, `${label} is a refusal, not a sent code (${got.status})`)
@@ -6090,6 +6094,12 @@ test("the check-in and the card read the day's claim off one list", async () => 
     "尚未、今日已领",
     "未领取.今日已领",
     "未确认,今日已领",
+    // a claim the sentence then takes back is an open day on *both* readers: the hook asked
+    // it of negatedDayClaim and the card did not, so isSigned:true drew 今天已领 beside a
+    // check-in that answered failed (2026-12-27 re-review)
+    "没有今日已签到",
+    "not 今日已签到",
+    "not 10.0 今日已签到",
     "签到成功，未开启《限流》，本次已被拦截",
     "今日未签到",
     "尚未领取",
@@ -7183,6 +7193,9 @@ test("a 200 that says the day is still open is not a claim", async () => {
     ["the formal you", { code: 200, message: "您还没有签到" }],
     ["an account as subject", { code: 200, data: { message: "账号还没有签到" } }],
     ["a demonstrative account", { code: 200, message: "该账号未签到" }],
+    // a day claimed and then taken back is an open day on this road too (2026-12-27 re-review)
+    ["a claim the sentence denies", { code: 200, data: { isSigned: true }, message: "没有今日已签到" }],
+    ["a claim denied in English", { code: 200, data: { isSigned: true }, message: "not 今日已签到" }],
     // the negation walk's sentence split does not break on a decimal either
     ["an English sentence with a decimal", { code: 200, message: "not 10.0 今日已签到" }],
   ]) {
@@ -7754,6 +7767,26 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a session", { code: 200, message: "签到成功，限流已解除，会话已开启" }, "claimed"],
     ["a reassurance about the data", { code: 200, message: "签到成功，限流（未影响数据）" }, "claimed"],
     ["advice that opens with 不", { code: 200, message: "签到成功，不 用重复领取" }, "claimed"],
+    // the bracket is not a narrower reading of the same clause: it takes the same lifts
+    // (2026-12-27 re-review: 「限流基本正常」 was an aside while 「限流（基本正常）」 refused)
+    ["a channel closed", { code: 200, message: "签到成功，限流（通道已关闭）" }, "claimed"],
+    ["a five-character noun prefix", { code: 200, message: "签到成功，限流（风控黑名单未命中）" }, "claimed"],
+    ["a modal with a particle", { code: 200, message: "签到成功，限流已解除，都会被触发" }, "claimed"],
+    ["a modal, then a passive", { code: 200, message: "签到成功，限流已解除，会被触发" }, "claimed"],
+    ["mostly normal", { code: 200, message: "签到成功，限流（基本正常）" }, "claimed"],
+    ["roughly controllable", { code: 200, message: "签到成功，限流（大致可控）" }, "claimed"],
+    ["largely lifted", { code: 200, message: "签到成功，限流（已大致解除）" }, "claimed"],
+    ["a state said to be fair", { code: 200, message: "签到成功，限流状态尚可" }, "claimed"],
+    ["a period that is not a stop after the word", { code: 200, message: "签到成功1.否" }, "claimed"],
+    // the class words the list still had to learn
+    ["some users", { code: 200, message: "一些用户还没有签到" }, "claimed"],
+    ["users who have", { code: 200, message: "有的用户还没有签到" }, "claimed"],
+    ["any single user", { code: 200, message: "任何一位用户还没有签到" }, "claimed"],
+    ["every single user", { code: 200, message: "每一位用户还没有签到" }, "claimed"],
+    ["a few users", { code: 200, message: "个别用户还没有签到" }, "claimed"],
+    ["the remaining users", { code: 200, message: "其余用户还没有签到" }, "claimed"],
+    ["a number of users", { code: 200, message: "若干用户还没有签到" }, "claimed"],
+    ["someone else's account", { code: 200, message: "他人账号还没有签到" }, "claimed"],
     ["no error happened", { code: 200, message: "签到成功，频繁（未发生错误）" }, "claimed"],
     ["a numbered clause that denies", { code: 200, message: "限流1.未触发" }, "claimed"],
     ["the threshold in a numbered clause", { code: 200, message: "限流阈值1.未触发" }, "claimed"],
@@ -7977,6 +8010,16 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a retort after a lift", { code: 200, message: "限流正常，才怪" }],
     ["a retort after a full stop", { code: 200, message: "限流未触发。才怪" }],
     ["a period between clauses", { code: 200, message: "限流已解除，会议已取消.黑名单生效" }],
+    // a lift that is itself negated says the condition is still there: the clause's own
+    // 已/未 distinction, not the bracket's (2026-12-27 re-review: 294 spellings read the
+    // other way while the bracketed twin was already pinned as a refusal)
+    ["the limit not lifted", { code: 200, message: "签到成功，限流未解除" }],
+    ["the limit not lifted yet", { code: 200, message: "签到成功，限流尚未解除" }],
+    ["maintenance not finished", { code: 200, message: "签到成功，维护未完成" }],
+    ["the gate not closed", { code: 200, message: "签到成功，限流未关闭" }],
+    ["a lift negated in front of the noun", { code: 200, message: "签到成功，未解除限流" }],
+    ["a state said not to be normal", { code: 200, message: "签到成功，限流不正常" }],
+    ["a negated lift, then a real one", { code: 200, message: "签到成功，限流（未解除）但已恢复" }],
     // a bracket whose denial turns around inside itself still says the condition hit
     ["a denial that takes itself back", { code: 200, message: "签到成功，限流（未触发但已命中）" }],
     // a second segment that is not a denial turns the bracket into a clause of its own
@@ -10378,6 +10421,10 @@ test("a said-claimed day that is then negated is not read as claimed", async () 
     "签到成功，不 是",
     "签到成功，不 行",
     "今日已签到" + "谢".repeat(42) + "。不，还没有",
+    "别想签到成功",
+    "勿签到成功",
+    "勿再签到成功",
+    "not a single one of these many many words is successful",
     // the denial is read wherever it sits, not inside a fixed window
     ["签到成功", "谢".repeat(60), "，否"].join(""),
   ]) {
@@ -10398,6 +10445,8 @@ test("a said-claimed day that is then negated is not read as claimed", async () 
     "签到成功了。不，还没有",
     "check-in successful? No.",
     "You have not 1.5 checked in today",
+    "没有今日已签到",
+    "not 今日已签到",
   ]) {
     for (const isSigned of [true, false]) {
       const shown = await withFetch(
