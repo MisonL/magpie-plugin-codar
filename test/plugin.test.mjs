@@ -7183,6 +7183,8 @@ test("a 200 that says the day is still open is not a claim", async () => {
     ["the formal you", { code: 200, message: "您还没有签到" }],
     ["an account as subject", { code: 200, data: { message: "账号还没有签到" } }],
     ["a demonstrative account", { code: 200, message: "该账号未签到" }],
+    // the negation walk's sentence split does not break on a decimal either
+    ["an English sentence with a decimal", { code: 200, message: "not 10.0 今日已签到" }],
   ]) {
     const r = await read(body)
     assert.equal(r.outcome, "failed", `${label}: the day stated open is not a settled day`)
@@ -7714,6 +7716,8 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a trigger that is yet to come", { code: 200, message: "签到成功，限流已解除，明天触发" }, "claimed"],
     ["a trigger that is yet to come, later", { code: 200, message: "签到成功，限流已解除，稍后触发" }, "claimed"],
     ["a quota that would fire", { code: 200, message: "签到成功，限流已解除，配额会触发" }, "claimed"],
+    ["a quota that can fire", { code: 200, message: "签到成功，限流已解除，配额能触发" }, "claimed"],
+
     // the bracket may name its own subject, hold spaces, or reassure with a lift
     ["a bracket naming its own noun", { code: 200, message: "签到成功，限流（限流未触发）" }, "claimed"],
     ["a bracket naming the block", { code: 200, message: "签到成功，限流（风控未命中）" }, "claimed"],
@@ -7749,6 +7753,7 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a meeting", { code: 200, message: "签到成功，限流已解除，会议已触发" }, "claimed"],
     ["a session", { code: 200, message: "签到成功，限流已解除，会话已开启" }, "claimed"],
     ["a reassurance about the data", { code: 200, message: "签到成功，限流（未影响数据）" }, "claimed"],
+    ["advice that opens with 不", { code: 200, message: "签到成功，不 用重复领取" }, "claimed"],
     ["no error happened", { code: 200, message: "签到成功，频繁（未发生错误）" }, "claimed"],
     ["a numbered clause that denies", { code: 200, message: "限流1.未触发" }, "claimed"],
     ["the threshold in a numbered clause", { code: 200, message: "限流阈值1.未触发" }, "claimed"],
@@ -10372,6 +10377,7 @@ test("a said-claimed day that is then negated is not read as claimed", async () 
     "签到成功，不是呀",
     "签到成功，不 是",
     "签到成功，不 行",
+    "今日已签到" + "谢".repeat(42) + "。不，还没有",
     // the denial is read wherever it sits, not inside a fixed window
     ["签到成功", "谢".repeat(60), "，否"].join(""),
   ]) {

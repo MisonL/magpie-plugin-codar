@@ -84,10 +84,10 @@ stops there: 「错误率 0%」 is a measure, 「未触发任何限流」 is a d
 is a refusal). The state-tier windows stop at a comma either width, a full stop either width,
 a colon, a semicolon, an exclamation, a question mark, an ideographic comma, a newline and an
 opening bracket, because a window that crossed them let some *other* clause lend the verb
-(2026-12-26 and 2026-12-27 reviews). The acted rule's clause walk and the negation walk share the
-stops *between* clauses (comma, newline, colon, semicolon, exclamation, question, ideographic
-comma) but not the bracket — the bracket is what the state word sits inside, and 「限流阈值（已触发）」
-must refuse — and in all of them a period is an edge only when no digit stands on either side of
+(2026-12-26 and 2026-12-27 reviews). The negation walk stops at the same edges *and* at an
+opening bracket (the denial 「未（今日已签到）」 belongs to the bracket, not to the claim), while the
+acted rule's clause walk stops only between clauses — the bracket is what the state word sits
+inside, and 「限流阈值（已触发）」 must refuse — and in all of them a period is an edge only when no digit stands on either side of
 it, so 「10.0」 and 「v1.2」 are one number, 「限流阈值1.已触发」 is a numbered clause that still says it
 fired, 「限流1.未触发」 a numbered clause that denies, and 「限流已解除.黑名单生效」 two clauses
 (2026-12-27 reviews). The claim readers have boundaries of
@@ -128,8 +128,9 @@ cap ahead of 「今日已领」 is a claimed one, and a rule stated in the negat
 still a cap rather than a denial. A claim in one node outranks a denial in another: the body is
 read whole for that before the per-sentence walk (2026-12-27 re-review). A denial written *after*
 the success word answers it whoever spoke beside it — 「稍后再试：签到成功？否」 is not a claim — while a
-negator inside the same sentence is read through the failure list, so 「Check-in successful - no
-points were added」 stays a claim (2026-12-27 re-review).
+negator standing *before* the word is left to the failure list (「并没有领取成功」, "not successfully
+checked in" are failure sentences already), and an aside that is not a denial after a stop leaves
+the claim alone: 「Check-in successful - no points were added」 stays a claim (2026-12-27 reviews).
 Deriving the row's list from the hook's turned 「今日未签到，每日仅可领取一次」 into 今天已领 beside the
 vendor's own `isSigned:false` (2026-12-26 review). A flat list refused 「签到成功，无效时段不计入」 while
 the card's row said 今天已领 (2026-12-25 reviews). When adding a word to the state tier, ask
