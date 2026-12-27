@@ -698,7 +698,7 @@ export async function CodarPlugin(input) {
             // vendor taking the send back (2026-12-25 review: the first cut of the tail
             // veto below painted 429 over a code that had gone out).
             const SEND_SCOPED =
-              /发送|短信|验证码|号码|手机号|频率|限流|风控|维护|繁忙|超时|不可用|拒绝|错误|异常|系统|服务|网关|通道|上限|额度|用完|冻结|封禁|拥堵|限频|不存在|未注册|无效|失效|send|sms|delivery|rate|too many|gateway|daily limit|maintenance|busy|unavailable|system error|invalid|not registered|frozen|blocked|quota|limit|throttl/i
+              /发送|短信|验证码|号码|手机号|频率|频繁|限流|风控|维护|繁忙|超时|不可用|拒绝|错误|异常|系统|服务|网关|通道|上限|额度|用完|冻结|封禁|拥堵|限频|不存在|未注册|无效|失效|send|sms|delivery|rate|too many|gateway|daily limit|maintenance|busy|unavailable|system error|invalid|not registered|frozen|blocked|quota|limit|throttl/i
             // …and not a clause about how long the code stays valid: 「验证码已发送，10分钟内
             // 有效，过期无效」 and 「旧的 code 无效」 state a shelf life, not a refusal to
             // send, and vetoing on them painted 429 over a code that went out

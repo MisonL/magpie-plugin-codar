@@ -7798,10 +7798,30 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["the cooldown passed", { code: 200, message: "签到成功，限流（冷却已过）" }, "claimed"],
     ["the time is up", { code: 200, message: "签到成功，限流（时间已到）" }, "claimed"],
     ["the window passed, in the clause too", { code: 200, message: "签到成功，限流冷却时间已过" }, "claimed"],
+    // the clause head names this condition too, and a word names the family it belongs to
+    // (2026-12-28 re-review)
+    ["a window in the bracket's own list", { code: 200, message: "签到成功，限流（窗口已过）" }, "claimed"],
+    ["a deadline in the bracket's own list", { code: 200, message: "签到成功，限流（期限已到）" }, "claimed"],
+    ["a validity window, named", { code: 200, message: "签到成功，限流（有效时间已过）" }, "claimed"],
+    ["frequency, normal", { code: 200, message: "签到成功，频率（正常）" }, "claimed"],
+    ["rate cap, normal", { code: 200, message: "签到成功，限频（正常）" }, "claimed"],
+    ["a degree with its count", { code: 200, message: "签到成功，频繁（调用次数均已解除）" }, "claimed"],
+    ["a list removed", { code: 200, message: "签到成功，限流（名单已移除）" }, "claimed"],
+    // 「错误名单」 is a compound noun (the error list), so the error is not claimed to be here
+    ["an error list cleaned", { code: 200, message: "签到成功，错误名单已全部清理" }, "claimed"],
+    // a list cleaned says nothing about a busy system: 「超时缓存已清理」 cleans a cache, so
+    // the timeout still stands — and the clause head is scoped so it reads that way
+    // (2026-12-28 re-review). 「系统繁忙名单」 is a compound noun, so it claims nothing either way
+    ["a cache cleaned beside a timeout", { code: 200, message: "签到成功，超时缓存已清理" }, "failed"],
+    ["a list cleaned beside a limit", { code: 200, message: "签到成功，限流名单已清理" }, "claimed"],
+    ["a busy system's list", { code: 200, message: "签到成功，系统繁忙名单已清理" }, "claimed"],
+    ["another condition's own window", { code: 200, message: "签到成功，超时窗口已过" }, "claimed"],
     // a lifting bracket cancels the condition it is attached to, not every word in the
     // sentence, and a bare 到/过 says nothing without the window it names
     // (2026-12-28 re-review)
     ["another condition's window", { code: 200, message: "签到成功，系统繁忙（冷却时间已过）" }, "failed"],
+    ["another condition's window, in the clause", { code: 200, message: "签到成功，系统繁忙冷却已过" }, "failed"],
+    ["an expiry that does not end its clause", { code: 200, message: "签到成功，限流冷却已过未解除" }, "failed"],
     ["another condition's list", { code: 200, message: "签到成功，错误（名单已全部清理）" }, "failed"],
     ["an expiry with nothing to expiry", { code: 200, message: "签到成功，超时（已到）" }, "failed"],
     ["a degree with nothing behind it", { code: 200, message: "签到成功，频繁（均已解除）" }, "failed"],
