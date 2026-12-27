@@ -1324,6 +1324,9 @@ const scanRegexLiterals = (src) => {
       const valuePosition =
         KEYWORDS.test(lastWord) ||
         (prev === ")" && /^(?:[gimsuy]*)\.(?:test|exec|match|replace|split|search)\b/.test(afterMatch)) ||
+        // a slash opening a line after a closing brace starts a statement, not a division:
+        // `if (a) { b() }` then a line of `/(?:" + X + ")/` is a literal (2026-12-28 re-review)
+        (prev === "}" && /^[ \t　]*$/.test(src.slice(src.lastIndexOf("\n", k) + 1, k))) ||
         !/[A-Za-z0-9_$)\]}]/.test(prev)
       {
         if (end > 0 && valuePosition) {
@@ -1394,6 +1397,7 @@ test("the regex-literal scan names the shapes it exists for and stays quiet on t
     'function e() { return /^(?:" + WORDS + ")/.test(x) }',
     'const f = /a\\/b" + WORDS/',
     'if (a) /^(?:" + WORDS + ")/.test(b)',
+    'if (a) { b() }\n/^(?:" + WORDS + ")/.test(s)',
   ]
   const good = [
     'const cls = /[.*+?^${}()|[\\]\\]/g',

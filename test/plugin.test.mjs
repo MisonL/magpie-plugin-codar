@@ -7862,6 +7862,17 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a head longer than the window", { code: 200, message: "签到成功，限流 xxxxxxxxxxxxx 已解除" }, "failed"],
     ["a verb that is not a lift verb", { code: 200, message: "签到成功，限流已发布" }, "failed"],
     ["a Latin subject word is not a version label", { code: 200, message: "签到成功，限流（gateway 未触发）" }, "failed"],
+    // the clause takes the bracket's object rule for 发生/影响: 「未影响用户」 reassures about the
+    // user, not about the limit (2026-12-28 re-review)
+    ["a denial about another noun stays a refusal", { code: 200, message: "签到成功，限流未影响用户" }, "failed"],
+    ["a denial about data loss stays a refusal", { code: 200, message: "签到成功，限流未发生数据丢失" }, "failed"],
+    // a version or the condition's own Latin word sits beside a lift too, and a bare digit run
+    // is not a version (2026-12-28 re-review)
+    ["a version beside a lift", { code: 200, message: "签到成功，限流（v2.1 已解除）" }, "claimed"],
+    ["a version beside a window", { code: 200, message: "签到成功，限流（v2.1 冷却已过）" }, "claimed"],
+    ["this condition's Latin word beside a denial", { code: 200, message: "签到成功，限流（rate 未触发）" }, "claimed"],
+    ["a hyphenated version label", { code: 200, message: "签到成功，限流（v2.1-beta 未触发）" }, "claimed"],
+    ["a Latin word with a digit is not a version", { code: 200, message: "签到成功，限流（http2 未触发）" }, "failed"],
     ["a degree with no count, bracketed", { code: 200, message: "签到成功，频繁（已解除）" }, "failed"],
     // a space is not an edge in the lift head; a newline still is (2026-12-28 re-review)
     ["a window across a newline", { code: 200, message: "签到成功，限流冷却\n已过" }, "failed"],
