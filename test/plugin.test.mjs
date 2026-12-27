@@ -1723,6 +1723,8 @@ test("the send reads the vendor's sentence, and refuses alike whatever carried i
     // the tail veto reads the tail from this clause onward: a lift in one comma segment and
     // the assertion of it in the next is the sentence the check-in calls a refusal
     ["a lifted state asserted by the next clause", { code: 0, message: "验证码已发送，限流已解除，阈值已触发" }, "阈值"],
+    // a numbered clause keeps its own verb on the send road too (2026-12-28 re-review)
+    ["a numbered clause after a sent claim", { code: 0, message: "验证码已发送，限流阈值1.已触发" }, "阈值"],
     ["a lifted state and a live list", { code: 0, message: "验证码已发送，限流已解除，黑名单生效" }, "黑名单"],
   ]) {
     const got = await send(body)
@@ -7777,6 +7779,25 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a lift already done, in a bracket", { code: 200, message: "签到成功，限流（已被解除）" }, "claimed"],
     ["two own nouns in a bracket", { code: 200, message: "签到成功，限流（风控名单已清理）" }, "claimed"],
     ["a seven-character own noun", { code: 200, message: "签到成功，限流（风控黑名单策略未命中）" }, "claimed"],
+    // the bracket's lift head is this condition's own vocabulary: a service, a channel or a
+    // model of its own normal is not a lift (2026-12-28 re-review)
+    ["a cached service of its own", { code: 200, message: "签到成功，限流（缓存服务正常）" }, "failed"],
+    ["a payment channel of its own", { code: 200, message: "签到成功，限流（支付通道正常）" }, "failed"],
+    ["the risk model normal", { code: 200, message: "签到成功，限流（风控模型正常）" }, "failed"],
+    ["the whitelist normal", { code: 200, message: "签到成功，限流（白名单正常）" }, "failed"],
+    ["the blacklist cleaned", { code: 200, message: "签到成功，限流（黑名单已清理）" }, "claimed"],
+    ["the cooldown over", { code: 200, message: "签到成功，限流（冷却时间已结束）" }, "claimed"],
+    // the passive belongs to the lift verb, not to the noun: a prefix long enough to have
+    // swallowed 被 (the old rule) is no longer available here (2026-12-28 re-review)
+    ["a passive past the head", { code: 200, message: "签到成功，限流（风控黑名单策略状态被解除）" }, "claimed"],
+    // the inner state word's lift arm reaches as far as the bracket's own head does
+    ["a lift five characters from the inner noun", { code: 200, message: "签到成功，限流（风控黑名单策略正常）" }, "claimed"],
+    // a class modifier stays a class when the day's own word stands between it and the noun
+    ["a class word before the day", { code: 200, message: "别人账号今天还没有签到" }, "claimed"],
+    ["a class word before today", { code: 200, message: "新用户今天还没有签到" }, "claimed"],
+    ["need-not, not a negated lift", { code: 200, message: "签到成功，不用解除限流" }, "claimed"],
+    ["never mind the need", { code: 200, message: "签到成功，不必关闭限流" }, "claimed"],
+    ["not necessarily a lift", { code: 200, message: "签到成功，未必需解除限流" }, "failed"],
     ["a negator further than the old class", { code: 200, message: "签到成功，限流还没有完全解除" }, "failed"],
     ["a lift negated with a qualifier", { code: 200, message: "签到成功，限流未完全恢复正常" }, "failed"],
     // 「无需」 says the lift is not needed, not that it did not happen (2026-12-27 re-review)

@@ -98,7 +98,10 @@ day's own clause is the sentence, and `CLAIM_RULE`'s cap reads across a comma. `
 subject may sit mid-clause and carry an adverb (「你今天还没有签到」, 「您的账号也还没有签到」,
 「今日依旧未签到」), but a modifier in front of it makes it a class rather than this account:
 「新用户」, 「每位用户」, 「每用户」, 「各种用户」, 「任何用户」, 「别人账号」, 「某些账号」, 「所有用户」, 「注册账号」, 「已领取用户」
-do not state today open, while 「这个账号」, 「本账号」, 「该账号」, 「会员账号」 do (2026-12-27 reviews). A bracket or a quote is
+do not state today open, while 「这个账号」, 「本账号」, 「该账号」, 「会员账号」 do (2026-12-27 reviews) — and the class word is
+still a class when the day's own word stands between it and the subject: 「别人账号今天还没有签到」,
+「新用户今天还没有签到」, 「注册账号今天还没有签到」 say nothing about this account, while 「这个账号今天还没有签到」 and
+「该账号今天还没有签到」 do (2026-12-28 re-review). A bracket or a quote is
 **not** one of those edges when it wraps the noun — 「限流阈值（已触发）」 refuses exactly as
 「限流阈值已触发」 does, and 「限流未开启」, 「未开启《限流》」 and 「错误率已确认：无法核实」 stay asides — but a
 bracket that *opens* another clause is: 「系统繁忙（未影响其他用户）」, 「无权限（超时）」,
@@ -116,7 +119,11 @@ same clause, or 「限流阈值不低但已触发」 reads as a landed day — a
 silences while a later clause says this condition fired — and a *negated* lift is not a lift at
 all, in the clause or out of it: 「限流未解除」, 「维护未完成」, 「限流未关闭」, 「限流不正常」 refuse, and
 the bracket takes the same lifts as the clause (「限流（通道已关闭）」, 「（基本正常）」)
-(2026-12-27 re-review). What puts it back is the verb of a
+(2026-12-27 re-review). The bracket's lift head is *this condition's* vocabulary — 风控, 阈值, 规则,
+策略, 名单, 黑名单, 冷却, 时间, 通道, 状态, 服务, 系统, 流程, 平台, 今日, 本次 — and not merely a noun
+short enough to fit: a deny-list cannot cover the subjects, so 「限流（缓存服务正常）」,
+「（支付通道正常）」, 「（告警已解除）」, 「（风控模型正常）」, 「（白名单正常）」 refuse while
+「（黑名单已清理）」 and 「（冷却时间已结束）」 lift (2026-12-28 re-review). What puts it back is the verb of a
 clause that speaks of *this* condition: 「限流已解除，阈值已触发」, 「…黑名单生效」, 「…拦截规则已开启」
 refuse, because the threshold, the list and the rule are the machinery that fired — while a
 marker of another subject, a possibility or the past (「其他请求可能触发」, 「明天触发」, 「之前触发过」)
@@ -210,7 +217,11 @@ Measured gaps, not open bugs. Do not "fix" them by guessing:
   has no landing claim to protect and reads the same words as a refusal (measured
   2026-12-26). The send road's tail veto is read from the vetoed clause *onward*, not one comma
   segment at a time: 「验证码已发送，限流已解除，阈值已触发」 lifts the state in one clause and asserts
-  it in the next, which is the sentence the check-in calls a refusal (2026-12-27 re-review). Two questions, not one; a body of that shape has not been seen either.
+  it in the next, which is the sentence the check-in calls a refusal (2026-12-27 re-review).
+The send road splits a sentence on a period only when no digit stands on either side of it, like
+every window there: 「验证码已发送，限流阈值1.已触发」 is one clause about a numbered limit and answers
+429, where the split on a bare `.` cut the compound noun from its verb and answered 200
+(2026-12-28 re-review). Two questions, not one; a body of that shape has not been seen either.
 - **The check-in's success path** is claimed by the desktop at 09:32:3x
   Beijing every morning, about three seconds after the window opens, so a
   run from here never sees it. Two consecutive `until` values were exactly

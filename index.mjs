@@ -706,7 +706,10 @@ export async function CodarPlugin(input) {
             const VALIDITY_NOTE =
               /(?:旧的|原来的|上(?:一次|次))|\d+\s*(?:分钟|秒|小时|天)[^。；;，,]{0,4}[有无]效|有效期|过期|过时|到期|逾期|超时(?:之?后|内)/
             const claimsSent = (x) => {
-              const parts = String(x).split(/[，,。.；;！!？?：:\n]/)
+              // a period is an edge only when no digit stands on either side of it: 「限流阈值1.已触发」 is
+              // one clause, and splitting it let the comma-joined tail lose the compound noun's
+              // own verb (2026-12-28 re-review)
+              const parts = String(x).split(/[，,。；;！!？?：:\n]|(?<![0-9])\.(?![0-9])/)
               const head = parts[0].trim()
               if (!head || refusalSaid(head)) return false
               // 「sent with no errors」 is not a negation: NO_ERRORS is the

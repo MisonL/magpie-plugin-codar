@@ -260,7 +260,7 @@ since nothing is ever going to appear in it.
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.8–6.7 MB build (2.4–2.8 MB of tarball — the win32 build
 sits at the top of the unpacked range, so re-measure these numbers whenever the
-proxy grows — plus the main package's 358 kB, measured 2026-12-27) instead of all five: 31.1 MB unpacked
+proxy grows — plus the main package's 359 kB, measured 2026-12-27) instead of all five: 31.1 MB unpacked
 (31,064,190 B) became 5.8–6.7 MB on disk and a 13.1 MB download (13,084,672 B) became 2.4–2.8 MB. The `cpu` field is
 npm's spelling — `x64`, never Go's `amd64`, which npm refuses outright with
 `EBADPLATFORM` — while the binary inside keeps the Go-flavoured file name
@@ -572,7 +572,7 @@ stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
 the test suite (`test/` and `main_test.go`): those are 55.8% of the unpacked
-package (1,374,387 B of its 2,460,988 B, measured 2026-12-27 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes, so compare it against the same run) and no user imports them.
+package (1,376,622 B of its 2,466,168 B, measured 2026-12-27 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes, so compare it against the same run) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are
