@@ -1520,13 +1520,17 @@ export async function CodarPlugin(input) {
         // just before it, or an English one in the same sentence ("has not
         // clicked in successfully"; "already signed today? no, not yet").
 
-        // next says the negation may also be the next sentence's opening.
+        // next says the negation may also be the opening of what follows.
         // That is the shape a day's statement takes as a question —
-        // "Already signed today? No, not yet" — and only there: a note after
-        // a full stop ("Check-in successful. No points were added") does not
-        // negate the success word before it. The next sentence has to deny the
-        // state itself: "Not yet credited" (signed, points pending) and
-        // the vendor's words (no other problem) are not denials of it.
+        // "Already signed today? No, not yet", 「签到成功？否」 — and it reads the
+        // rest of the body rather than a fixed window, so the answer does not
+        // depend on how far into the message the word sits (2026-12-27 re-review).
+        // Which negation counts is the reader's business: successDeniedIn takes a
+        // negator *inside* the sentence through the failure list, so "Check-in
+        // successful. No points were added" stays a claim, while a denial written
+        // *after* the word answers it whoever spoke beside it ("稍后再试：签到成功？否").
+        // "Not yet credited" (signed, points pending) and the vendor's words
+        // (no other problem) are not denials of the state either way.
 
 
         // The sentences the answer carries, root first and the deepest wrapper

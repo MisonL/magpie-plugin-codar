@@ -87,32 +87,38 @@ opening bracket, because a window that crossed them let some *other* clause lend
 (2026-12-26 and 2026-12-27 reviews). The acted rule's clause walk and the negation walk share the
 stops *between* clauses (comma, newline, colon, semicolon, exclamation, question, ideographic
 comma) but not the bracket — the bracket is what the state word sits inside, and 「限流阈值（已触发）」
-must refuse — and in all three a period is an edge unless a digit stands on one side of it:
-「10.0」 and 「v1.2」 are one number, 「限流阈值1.已触发」 is a numbered clause (2026-12-27 re-review). The claim readers have boundaries of
+must refuse — and in all of them a period is an edge only when no digit stands on either side of
+it, so 「10.0」 and 「v1.2」 are one number, 「限流阈值1.已触发」 is a numbered clause that still says it
+fired, 「限流1.未触发」 a numbered clause that denies, and 「限流已解除.黑名单生效」 two clauses
+(2026-12-27 reviews). The claim readers have boundaries of
 their own on purpose: `CLAIM_DAY` and `NOT_CLAIMED` cross a colon and a bracket, because the
 day's own clause is the sentence, and `CLAIM_RULE`'s cap reads across a comma. `NOT_CLAIMED`'s
 subject may sit mid-clause and carry an adverb (「你今天还没有签到」, 「您的账号也还没有签到」,
 「今日依旧未签到」), but a modifier in front of it makes it a class rather than this account:
-「新用户」, 「每位用户」, 「所有用户」, 「注册账号」, 「已领取用户」 do not state today open, while
-「这个账号」, 「本账号」, 「该账号」 do (2026-12-27 re-review). A bracket or a quote is
+「新用户」, 「每位用户」, 「每用户」, 「各种用户」, 「任何用户」, 「所有用户」, 「注册账号」, 「已领取用户」
+do not state today open, while 「这个账号」, 「本账号」, 「该账号」, 「会员账号」 do (2026-12-27 reviews). A bracket or a quote is
 **not** one of those edges when it wraps the noun — 「限流阈值（已触发）」 refuses exactly as
 「限流阈值已触发」 does, and 「限流未开启」, 「未开启《限流》」 and 「错误率已确认：无法核实」 stay asides — but a
 bracket that *opens* another clause is: 「系统繁忙（未影响其他用户）」, 「无权限（超时）」,
 「限流（其他系统未开启）」 and 「限流（未触发）但已触发」 refuse, because the bracket either names a
 subject of its own or the sentence goes on to assert the verb; a bracket that says only that
 this condition did not apply — 「限流（未触发）」, 「限流（暂未触发）」, 「限流（未触发、未命中）」,
-「限流（限流未触发）」, 「限流（未触发,限流正常）」 — is the aside, however its denial is worded, and the
-bracket may name the thing it denies or reassure beside it. What it may not do is deny something
-else (「（其他系统未开启）」, 「（客户端未设置）」) or reassure about another noun: 「系统繁忙（未发生数据丢失）」
-speaks of the data, not of the busyness, and still refuses (2026-12-27 re-review). A negator
+「限流（限流未触发）」, 「限流（未触发,限流正常）」, 「限流（未影响数据）」 — is the aside, however its
+denial is worded: the bracket may name the thing it denies, hold spaces, a version or a lift
+beside the denial. What it may not do is deny something else, or reassure about another noun:
+「（其他系统未开启）」, 「（客户端未设置）」, 「（该账号未开启）」, 「（他人未触发）」,
+「系统繁忙（未发生数据丢失）」, 「限流（未影响用户）」 all still refuse, and a *negated* lift is the
+condition standing (「限流（故障未解除）」, 「（并不正常）」) (2026-12-27 reviews). A negator
 silences the verb it governs (a contiguous 「不会被触发」), not any negator standing earlier in the
 same clause, or 「限流阈值不低但已触发」 reads as a landed day — and a lift (正常/可控/已解除) only
 silences while a later clause says this condition fired. What puts it back is the verb of a
 clause that speaks of *this* condition: 「限流已解除，阈值已触发」, 「…黑名单生效」, 「…拦截规则已开启」
 refuse, because the threshold, the list and the rule are the machinery that fired — while a
 marker of another subject, a possibility or the past (「其他请求可能触发」, 「明天触发」, 「之前触发过」)
-does not, and 「才怪」 only takes a denial back inside the clause that carries it
-(「限流不触发才怪」 refuses, 「限流正常，说它触发才怪」 does not) (2026-12-27 reviews). The day's claim is one core read by both readers: `CLAIM_DAY` is the wording that says
+does not — and 会/能 excuse only as the modal standing right before the verb, not inside a noun
+(「限流已解除，会触发」 aside, 「…智能拦截已开启」 refusal) (2026-12-27 re-review). 「才怪」 is itself an
+assertion token: 「限流不触发才怪」, 「限流不触发，才怪」, 「限流正常，才怪」 refuse, while
+「限流正常，说它触发才怪」 is a clause about somebody else's claim and does not. The day's claim is one core read by both readers: `CLAIM_DAY` is the wording that says
 *this day* landed; the card's row reads it through `negatedAt` — the negation walk that used to
 live in the hook alone — and the hook additionally reads `CLAIM_RULE`, because a cap stated as a
 rule settles an attempt yet says nothing about whether today landed, which the row must not read.
