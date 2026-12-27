@@ -119,11 +119,17 @@ same clause, or 「限流阈值不低但已触发」 reads as a landed day — a
 silences while a later clause says this condition fired — and a *negated* lift is not a lift at
 all, in the clause or out of it: 「限流未解除」, 「维护未完成」, 「限流未关闭」, 「限流不正常」 refuse, and
 the bracket takes the same lifts as the clause (「限流（通道已关闭）」, 「（基本正常）」)
-(2026-12-27 re-review). The bracket's lift head is *this condition's* vocabulary — 风控, 阈值, 规则,
-策略, 名单, 黑名单, 冷却, 时间, 通道, 状态, 服务, 系统, 流程, 平台, 今日, 本次 — and not merely a noun
-short enough to fit: a deny-list cannot cover the subjects, so 「限流（缓存服务正常）」,
-「（支付通道正常）」, 「（告警已解除）」, 「（风控模型正常）」, 「（白名单正常）」 refuse while
-「（黑名单已清理）」 and 「（冷却时间已结束）」 lift (2026-12-28 re-review). What puts it back is the verb of a
+(2026-12-27 re-review). The bracket's lift head (`lib/internal.mjs`, the lift arm of `bracketDenies`) is
+*this condition's* nouns and adverbs — 限流/风控/限制/拦截/防护/阈值/规则/策略/冷却/时间/名单/黑名单/状态/
+情况/通道/服务/系统/流程/平台/功能/今日/本次 and 已/已经/均/都/还/尚/仍/完全/基本/大致/彻底/自动/自行/陆续 — in any order,
+followed by a lift verb or adjective (正常/良好/无误/可控/稳定/尚可/恢复正常/解除/结束/完成/恢复/关闭/取消/
+跳过/处理/解决/剔除/清理/排除/到期/到/过), and not merely a noun short enough to fit: a deny-list
+cannot cover the subjects, so 「限流（缓存服务正常）」, 「（支付通道正常）」, 「（告警已解除）」,
+「（风控模型正常）」, 「（白名单正常）」 refuse while 「（黑名单已清理）」, 「（冷却时间已结束）」,
+「（已恢复正常）」, 「（均已解除）」, 「（限制已解除）」, 「（冷却已过）」 lift (2026-12-28 re-review). A bare
+「（拦截正常）」 is vetoed by the later-assertion walk, which reads 拦截 as the asserted verb unless a
+noun of the machinery follows it (「（拦截规则已关闭）」) — the same word list a second time; when editing
+this arm read the regex, not this paragraph. What puts it back is the verb of a
 clause that speaks of *this* condition: 「限流已解除，阈值已触发」, 「…黑名单生效」, 「…拦截规则已开启」
 refuse, because the threshold, the list and the rule are the machinery that fired — while a
 marker of another subject, a possibility or the past (「其他请求可能触发」, 「明天触发」, 「之前触发过」)

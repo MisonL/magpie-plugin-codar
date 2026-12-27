@@ -7787,6 +7787,16 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["the whitelist normal", { code: 200, message: "签到成功，限流（白名单正常）" }, "failed"],
     ["the blacklist cleaned", { code: 200, message: "签到成功，限流（黑名单已清理）" }, "claimed"],
     ["the cooldown over", { code: 200, message: "签到成功，限流（冷却时间已结束）" }, "claimed"],
+    // the head is this condition's nouns and adverbs in any order: 恢复正常 and 均已解除 are
+    // the ordinary modifier lifts the closed vocabulary had refused (2026-12-28 re-review)
+    ["lifted back to normal", { code: 200, message: "签到成功，限流（已恢复正常）" }, "claimed"],
+    ["all lifted", { code: 200, message: "签到成功，限流（均已解除）" }, "claimed"],
+    ["normal again", { code: 200, message: "签到成功，限流（恢复正常）" }, "claimed"],
+    ["the restriction lifted", { code: 200, message: "签到成功，限流（限制已解除）" }, "claimed"],
+    ["lifted automatically", { code: 200, message: "签到成功，限流（自动解除）" }, "claimed"],
+    ["a state back to normal", { code: 200, message: "签到成功，限流（状态恢复正常）" }, "claimed"],
+    ["the cooldown passed", { code: 200, message: "签到成功，限流（冷却已过）" }, "claimed"],
+    ["the time is up", { code: 200, message: "签到成功，限流（时间已到）" }, "claimed"],
     // the passive belongs to the lift verb, not to the noun: a prefix long enough to have
     // swallowed 被 (the old rule) is no longer available here (2026-12-28 re-review)
     ["a passive past the head", { code: 200, message: "签到成功，限流（风控黑名单策略状态被解除）" }, "claimed"],
@@ -7794,6 +7804,10 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a lift five characters from the inner noun", { code: 200, message: "签到成功，限流（风控黑名单策略正常）" }, "claimed"],
     // a class modifier stays a class when the day's own word stands between it and the noun
     ["a class word before the day", { code: 200, message: "别人账号今天还没有签到" }, "claimed"],
+    // an adjunct before the day word is not a class modifier: 登录后今天… states this day open
+    ["an adjunct before today", { code: 200, message: "登录后今天还没有签到" }, "failed"],
+    ["an event before today", { code: 200, message: "签到活动今天还没有签到" }, "failed"],
+    ["a trial before today", { code: 200, message: "免费试用今天还没有签到" }, "failed"],
     ["a class word before today", { code: 200, message: "新用户今天还没有签到" }, "claimed"],
     ["need-not, not a negated lift", { code: 200, message: "签到成功，不用解除限流" }, "claimed"],
     ["never mind the need", { code: 200, message: "签到成功，不必关闭限流" }, "claimed"],
