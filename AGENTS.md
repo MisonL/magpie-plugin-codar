@@ -81,23 +81,38 @@ request failed — unconditional) and `REFUSAL_STATE` (a condition was there —
 only where its own clause does not disclaim it and where the word is the clause's
 predicate, not the head of a noun — and the noun reading holds only while the clause
 stops there: 「错误率 0%」 is a measure, 「未触发任何限流」 is a denial, 「限流阈值已触发」
-is a refusal). State-tier windows, the acted rule's clause walk and the negation walk stop at the same edges — a comma either width, a
-full stop either width (a period with a digit behind it is a decimal, not a stop), a colon, a
-semicolon, an exclamation, a question mark, an ideographic comma, a newline and an opening bracket — because a window that crossed them let some *other*
-clause lend the verb (2026-12-26 and 2026-12-27 reviews). The claim readers have boundaries of
+is a refusal). The state-tier windows stop at a comma either width, a full stop either width,
+a colon, a semicolon, an exclamation, a question mark, an ideographic comma, a newline and an
+opening bracket, because a window that crossed them let some *other* clause lend the verb
+(2026-12-26 and 2026-12-27 reviews). The acted rule's clause walk and the negation walk share the
+stops *between* clauses (comma, newline, colon, semicolon, exclamation, question, ideographic
+comma) but not the bracket — the bracket is what the state word sits inside, and 「限流阈值（已触发）」
+must refuse — and in all three a period is an edge unless a digit stands on one side of it:
+「10.0」 and 「v1.2」 are one number, 「限流阈值1.已触发」 is a numbered clause (2026-12-27 re-review). The claim readers have boundaries of
 their own on purpose: `CLAIM_DAY` and `NOT_CLAIMED` cross a colon and a bracket, because the
-day's own clause is the sentence, and `CLAIM_RULE`'s cap reads across a comma. A bracket or a quote is
+day's own clause is the sentence, and `CLAIM_RULE`'s cap reads across a comma. `NOT_CLAIMED`'s
+subject may sit mid-clause and carry an adverb (「你今天还没有签到」, 「您的账号也还没有签到」,
+「今日依旧未签到」), but a modifier in front of it makes it a class rather than this account:
+「新用户」, 「每位用户」, 「所有用户」, 「注册账号」, 「已领取用户」 do not state today open, while
+「这个账号」, 「本账号」, 「该账号」 do (2026-12-27 re-review). A bracket or a quote is
 **not** one of those edges when it wraps the noun — 「限流阈值（已触发）」 refuses exactly as
 「限流阈值已触发」 does, and 「限流未开启」, 「未开启《限流》」 and 「错误率已确认：无法核实」 stay asides — but a
 bracket that *opens* another clause is: 「系统繁忙（未影响其他用户）」, 「无权限（超时）」,
 「限流（其他系统未开启）」 and 「限流（未触发）但已触发」 refuse, because the bracket either names a
 subject of its own or the sentence goes on to assert the verb; a bracket that says only that
-this condition did not apply — 「限流（未触发）」, 「限流（暂未触发）」, 「限流（未触发、未命中）」 — is the
-aside, however its denial is worded. A negator
+this condition did not apply — 「限流（未触发）」, 「限流（暂未触发）」, 「限流（未触发、未命中）」,
+「限流（限流未触发）」, 「限流（未触发,限流正常）」 — is the aside, however its denial is worded, and the
+bracket may name the thing it denies or reassure beside it. What it may not do is deny something
+else (「（其他系统未开启）」, 「（客户端未设置）」) or reassure about another noun: 「系统繁忙（未发生数据丢失）」
+speaks of the data, not of the busyness, and still refuses (2026-12-27 re-review). A negator
 silences the verb it governs (a contiguous 「不会被触发」), not any negator standing earlier in the
 same clause, or 「限流阈值不低但已触发」 reads as a landed day — and a lift (正常/可控/已解除) only
-silences while a later clause says this condition fired; a verb about another subject, a
-possibility or the past (「其他请求可能触发」, 「拦截规则已开启」, 「之前触发过」) does not put it back. The day's claim is one core read by both readers: `CLAIM_DAY` is the wording that says
+silences while a later clause says this condition fired. What puts it back is the verb of a
+clause that speaks of *this* condition: 「限流已解除，阈值已触发」, 「…黑名单生效」, 「…拦截规则已开启」
+refuse, because the threshold, the list and the rule are the machinery that fired — while a
+marker of another subject, a possibility or the past (「其他请求可能触发」, 「明天触发」, 「之前触发过」)
+does not, and 「才怪」 only takes a denial back inside the clause that carries it
+(「限流不触发才怪」 refuses, 「限流正常，说它触发才怪」 does not) (2026-12-27 reviews). The day's claim is one core read by both readers: `CLAIM_DAY` is the wording that says
 *this day* landed; the card's row reads it through `negatedAt` — the negation walk that used to
 live in the hook alone — and the hook additionally reads `CLAIM_RULE`, because a cap stated as a
 rule settles an attempt yet says nothing about whether today landed, which the row must not read.
@@ -105,7 +120,10 @@ Inside the hook the order is one's own too: a claim stated in words, then a clai
 then the day stated open, then a bare cap — 「今日未签到，每日仅可领取一次」 is an open day, a negated
 cap ahead of 「今日已领」 is a claimed one, and a rule stated in the negative alone (「不能重复领取」) is
 still a cap rather than a denial. A claim in one node outranks a denial in another: the body is
-read whole for that before the per-sentence walk (2026-12-27 re-review).
+read whole for that before the per-sentence walk (2026-12-27 re-review). A denial written *after*
+the success word answers it whoever spoke beside it — 「稍后再试：签到成功？否」 is not a claim — while a
+negator inside the same sentence is read through the failure list, so 「Check-in successful - no
+points were added」 stays a claim (2026-12-27 re-review).
 Deriving the row's list from the hook's turned 「今日未签到，每日仅可领取一次」 into 今天已领 beside the
 vendor's own `isSigned:false` (2026-12-26 review). A flat list refused 「签到成功，无效时段不计入」 while
 the card's row said 今天已领 (2026-12-25 reviews). When adding a word to the state tier, ask

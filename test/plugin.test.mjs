@@ -6088,6 +6088,7 @@ test("the check-in and the card read the day's claim off one list", async () => 
     // the negation walk's window stops at the ideographic comma and at an opening bracket,
     // as the state windows do: the same sentence read two ways with two commas (2026-12-27 review)
     "尚未、今日已领",
+    "未领取.今日已领",
     "未确认,今日已领",
     "签到成功，未开启《限流》，本次已被拦截",
     "今日未签到",
@@ -6128,6 +6129,7 @@ test("the check-in and the card read the day's claim off one list", async () => 
     const want = {
       "今日未签到，每日仅可领取一次": "failed",
       "尚未、今日已领": "done",
+      "未领取.今日已领": "done",
       "不可重复签到，今天已领了": "done",
     }[message]
     if (want) assert.equal(r.outcome, want, `${message} settles the day ${want}`)
@@ -7686,12 +7688,66 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["two denials in one bracket", { code: 200, message: "签到成功，限流（未触发、未命中）" }, "claimed"],
     ["a denial with an object", { code: 200, message: "签到成功，限流（未触发任何限制）" }, "claimed"],
     ["a denial, then a reassurance", { code: 200, message: "签到成功，限流（没有触发，也没有命中）" }, "claimed"],
+    // the bracket is read as one clause: its second denial is still the first negator's
+    // doing, even though the negator sits too far back for the walk to see it
+    ["two denials under one negator", { code: 200, message: "签到成功，限流（不触发也不命中）" }, "claimed"],
+
     // a verb about another subject, a possibility or the past does not put this condition
     // back (2026-12-27 re-review: the whole tail was scanned)
     ["another request might fire", { code: 200, message: "签到成功，限流已解除，其他请求可能触发" }, "claimed"],
-    ["another rule turns on", { code: 200, message: "签到成功，限流已解除，拦截规则已开启" }, "claimed"],
+    // a later clause about this request's own machinery puts the condition back: the topic
+    // nouns a previous round listed (阈值, 名单, 规则, 请求, 系统) are what fired, not another
+    // subject (2026-12-27 re-review)
+    ["the threshold fires", { code: 200, message: "限流已解除，阈值已触发" }, "failed"],
+    ["the block list turns on", { code: 200, message: "限流已解除，黑名单生效" }, "failed"],
+    ["this request fired", { code: 200, message: "限流已解除，本次请求已触发" }, "failed"],
+    ["this user fired", { code: 200, message: "限流已解除，该用户已触发" }, "failed"],
+    ["the system intercepted", { code: 200, message: "限流已解除，系统触发拦截" }, "failed"],
+    ["another rule turns on", { code: 200, message: "签到成功，限流已解除，拦截规则已开启" }, "failed"],
+    ["the cooling window is on", { code: 200, message: "限流已解除，冷却时间生效" }, "failed"],
+    // a reassurance about data, not about the condition
+    ["busy, no data lost", { code: 200, message: "系统繁忙（未发生数据丢失）" }, "failed"],
     ["it fired in the past", { code: 200, message: "签到成功，限流已解除。之前触发过" }, "claimed"],
     ["a half-width stop ends the lift", { code: 200, message: "签到成功，限流正常.服务良好" }, "claimed"],
+    ["a 才怪 about someone else's claim", { code: 200, message: "签到成功，限流正常，说它触发才怪" }, "claimed"],
+    ["a trigger that is yet to come", { code: 200, message: "签到成功，限流已解除，明天触发" }, "claimed"],
+    ["a trigger that is yet to come, later", { code: 200, message: "签到成功，限流已解除，稍后触发" }, "claimed"],
+    ["a quota that would fire", { code: 200, message: "签到成功，限流已解除，配额会触发" }, "claimed"],
+    // the bracket may name its own subject, hold spaces, or reassure with a lift
+    ["a bracket naming its own noun", { code: 200, message: "签到成功，限流（限流未触发）" }, "claimed"],
+    ["a bracket naming the block", { code: 200, message: "签到成功，限流（风控未命中）" }, "claimed"],
+    ["a bracket naming the system", { code: 200, message: "签到成功，限流（系统未开启）" }, "claimed"],
+    ["a bracket with spaces", { code: 200, message: "签到成功，限流（未 触 发）" }, "claimed"],
+    ["a bracket with a bare negator", { code: 200, message: "签到成功，限流（未、未触发）" }, "claimed"],
+    ["a bracket with a version", { code: 200, message: "签到成功，限流（未触发 v1.2）" }, "claimed"],
+    ["a bracket with a lift in it", { code: 200, message: "签到成功，限流（未触发,限流正常）" }, "claimed"],
+    ["a bracket that never fired", { code: 200, message: "签到成功，限流（从未触发）" }, "claimed"],
+    ["a bracket that none of them fired", { code: 200, message: "签到成功，限流（均未触发）" }, "claimed"],
+    // the open-day subject's fillers
+    ["a filler, 也", { code: 200, message: "您的账号也还没有签到" }, "failed"],
+    ["a filler, 根本", { code: 200, message: "账号根本未签到" }, "failed"],
+    ["a filler, 目前", { code: 200, message: "账号目前未签到" }, "failed"],
+    ["a filler, 暂时", { code: 200, message: "账号暂时未签到" }, "failed"],
+    ["a filler, 完全", { code: 200, message: "账号完全未签到" }, "failed"],
+    ["a filler, 仍", { code: 200, message: "账号仍没有签到" }, "failed"],
+    ["a filler, 已", { code: 200, message: "账户已未签到" }, "failed"],
+    ["a filler, 早", { code: 200, message: "账号早未签到" }, "failed"],
+    ["a filler, 的", { code: 200, message: "账号的未签到" }, "failed"],
+    ["a filler, 都", { code: 200, message: "账号都未签到" }, "failed"],
+    ["a filler, 并", { code: 200, message: "账号并未签到" }, "failed"],
+    // the open-day subject's modifiers: a class is another noun, the demonstrative is this one
+    ["a class of users, two characters", { code: 200, message: "新注册用户还没有签到" }, "claimed"],
+    ["every user", { code: 200, message: "每位用户还没有签到" }, "claimed"],
+    ["all users", { code: 200, message: "所有用户还没有签到" }, "claimed"],
+    ["an ordinary user", { code: 200, message: "普通用户还没有签到" }, "claimed"],
+    ["a registered account", { code: 200, message: "注册账号还没有签到" }, "claimed"],
+    ["a class that already claimed elsewhere", { code: 200, message: "已领取用户还未签到" }, "claimed"],
+    ["this account, open", { code: 200, message: "这个账号还没有签到" }, "failed"],
+    ["the same day, an adverb", { code: 200, message: "今日依旧未签到" }, "failed"],
+    ["the same day, an ideographic comma", { code: 200, message: "今日、还没有签到" }, "failed"],
+    // the ASCII stop is an edge in the negation walk too: the same sentence read one way
+    // with the full-width stop and another with the half-width one (2026-12-27 re-review)
+    ["a decimal under a bare negator", { code: 200, message: "签到成功，未触发.5限流" }, "claimed"],
     ["an adjusted timeout", { code: 200, message: "签到成功，超时时间已调整，不可忽略" }, "claimed"],
     ["a threshold raised, parts ignored", { code: 200, message: "签到成功，限流阈值已提升，超出部分忽略" }, "claimed"],
     ["a lifted list", { code: 200, message: "风控名单已更新，本次命中，签到成功" }, "claimed"],
@@ -7862,10 +7918,16 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // (2026-12-27 re-review: the acted rule split 10.0 at the period)
     ["a decimal threshold that fired", { code: 200, message: "限流阈值 10.0 已触发" }],
     ["an address, then the trigger", { code: 200, message: "限流阈值 ip 10.0.0.1 已触发" }],
+    ["a numbered clause", { code: 200, message: "签到成功，限流阈值1.已触发" }],
     // a bracket whose denial turns around inside itself still says the condition hit
     ["a denial that takes itself back", { code: 200, message: "签到成功，限流（未触发但已命中）" }],
     // a second segment that is not a denial turns the bracket into a clause of its own
     ["a denial, then a hedge", { code: 200, message: "签到成功，限流（未触发、请稍候）" }],
+    // the bracket's own tail is read, not skipped: a verb glued behind the denial is the
+    // noun asserted (2026-12-27 re-review: the leading-bracket strip hid it)
+    ["a denial with the verb repeated", { code: 200, message: "签到成功，限流（未命中命中）" }],
+    // 才怪 takes a denial back only in the clause that carries it
+    ["a talk about a trigger", { code: 200, message: "限流不触发才怪" }],
     ["a timeout with its reason bracketed", { code: 200, message: "无权限（超时）" }],
     // a wrapping pair and a label colon are not clause boundaries: the predicate they
     // carry belongs to the noun in front of them. Reading them as edges settled a refused
@@ -10251,6 +10313,8 @@ test("a said-claimed day that is then negated is not read as claimed", async () 
     "签到成功，否",
     "签到成功了。不，还没有",
     "check-in successful? No.",
+    "签到成功。不行",
+    "签到成功：不是",
   ]) {
     const r = await read(message)
     // failed, not merely "not done": the sentence denies the day and carries
@@ -10260,7 +10324,15 @@ test("a said-claimed day that is then negated is not read as claimed", async () 
   // and the card must not draw 今天已领 off `isSigned:true` for the same body: the claim's
   // own clause is clean and the sentence after it answers the question in the negative —
   // the row used to fall back on the boolean and the two readers split (2026-12-27 re-review)
-  for (const message of ["Signed in today? Not yet.", "签到成功？否"]) {
+  for (const message of [
+    "Signed in today? Not yet.",
+    "签到成功？否",
+    "稍后再试：签到成功？否",
+    "成功：否",
+    "签到成功，否",
+    "签到成功了。不，还没有",
+    "check-in successful? No.",
+  ]) {
     for (const isSigned of [true, false]) {
       const shown = await withFetch(
         {
