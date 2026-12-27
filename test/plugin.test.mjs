@@ -1726,6 +1726,9 @@ test("the send reads the vendor's sentence, and refuses alike whatever carried i
     // a numbered clause keeps its own verb on the send road too (2026-12-28 re-review)
     ["a numbered clause after a sent claim", { code: 0, message: "验证码已发送，限流阈值1.已触发" }, "阈值"],
     ["a sent claim with a frequency refusal behind it", { code: 0, message: "验证码已发送，请求过于频繁" }, "频繁"],
+    // the tail veto reads the original separators: a bracket opened by a clause stop is a
+    // refusal, not a sent code, and rejoining the tail with a commas hid it (2026-12-28 re-review)
+    ["a bracket opened by a stop in the tail", { code: 0, message: "验证码已发送，限流（。未触发）" }, "限流"],
     ["a lifted state and a live list", { code: 0, message: "验证码已发送，限流已解除，黑名单生效" }, "黑名单"],
   ]) {
     const got = await send(body)
@@ -7833,6 +7836,13 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a line break at the bracket's edge", { code: 200, message: "签到成功，限流（黑名单已清理\n）" }, "claimed"],
     ["a line break between two denials", { code: 200, message: "签到成功，限流（未触发、\n未命中）" }, "claimed"],
     ["a version before the denial", { code: 200, message: "签到成功，限流（ v2.1 未触发）" }, "claimed"],
+    // a run of spaces is not a window of four: the denial arm reads the space-free tail too,
+    // and a CRLF that only wraps a bracket or a segment is trimmed like a line feed
+    // (2026-12-28 re-review)
+    ["a denied word after a long run of spaces", { code: 200, message: "签到成功，限流未     触发" }, "claimed"],
+    ["a denied word after a long run of spaces, bracketed", { code: 200, message: "签到成功，限流（未     触发）" }, "claimed"],
+    ["a CRLF wrapping a denial", { code: 200, message: "签到成功，限流（\r\n未触发）" }, "claimed"],
+    ["a CRLF wrapping a lift", { code: 200, message: "签到成功，限流（冷却已过\r\n）" }, "claimed"],
     // the window noun and the verb list are one list per family, read by both roads
     // (2026-12-28 re-review)
     ["a busy system's validity window", { code: 200, message: "签到成功，系统繁忙有效时间已过" }, "claimed"],
@@ -7851,6 +7861,7 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a degree with no count, in the clause", { code: 200, message: "签到成功，频繁均已解除" }, "failed"],
     ["a head longer than the window", { code: 200, message: "签到成功，限流 xxxxxxxxxxxxx 已解除" }, "failed"],
     ["a verb that is not a lift verb", { code: 200, message: "签到成功，限流已发布" }, "failed"],
+    ["a Latin subject word is not a version label", { code: 200, message: "签到成功，限流（gateway 未触发）" }, "failed"],
     ["a degree with no count, bracketed", { code: 200, message: "签到成功，频繁（已解除）" }, "failed"],
     // a space is not an edge in the lift head; a newline still is (2026-12-28 re-review)
     ["a window across a newline", { code: 200, message: "签到成功，限流冷却\n已过" }, "failed"],

@@ -1299,16 +1299,8 @@ const scanRegexLiterals = (src) => {
       continue
     }
     if (ch === SLASH) {
-      // a slash after a value divides; after an operator, a bracket, a keyword or the start of a
-      // statement it opens a literal. A slash after `)` divides unless what follows it is a
-      // method a regex answers to, which is how `if (a) /x/.test(b)` reads
-      const after = src.slice(k + 1)
-      const valuePosition =
-        KEYWORDS.test(lastWord) ||
-        (prev === ")" && /^(?:[gimsuy]*)\.(?:test|exec|match|replace|split|search)\b/.test(after)) ||
-        !/[A-Za-z0-9_$)\]}]/.test(prev)
-      if (valuePosition) {
-        let end = -1
+      let end = -1
+      {
         let inClass = false
         for (let n = k + 1; n < src.length; n++) {
           const c = src[n]
@@ -1324,7 +1316,17 @@ const scanRegexLiterals = (src) => {
             break
           }
         }
-        if (end > 0) {
+      }
+      const afterMatch = end > 0 ? src.slice(end + 1) : ""
+      // a slash after `return`, `case`, `typeof` and their kin opens a literal; one after `)`
+      // opens a literal when what follows the closing slash is a method a regex answers to,
+      // which is how `if (a) /x/.test(b)` reads
+      const valuePosition =
+        KEYWORDS.test(lastWord) ||
+        (prev === ")" && /^(?:[gimsuy]*)\.(?:test|exec|match|replace|split|search)\b/.test(afterMatch)) ||
+        !/[A-Za-z0-9_$)\]}]/.test(prev)
+      {
+        if (end > 0 && valuePosition) {
           const raw = src.slice(k + 1, end)
           if (heldSyntax(raw)) {
             const text = src.slice(0, k).split("\n").pop() + raw
@@ -1391,6 +1393,7 @@ test("the regex-literal scan names the shapes it exists for and stays quiet on t
     'const d = /(" + WORDS + ")/ // a note',
     'function e() { return /^(?:" + WORDS + ")/.test(x) }',
     'const f = /a\\/b" + WORDS/',
+    'if (a) /^(?:" + WORDS + ")/.test(b)',
   ]
   const good = [
     'const cls = /[.*+?^${}()|[\\]\\]/g',
