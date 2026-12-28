@@ -7915,6 +7915,23 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a hyphenated Latin label", { code: 200, message: "签到成功，限流 rate-limit 未触发" }, "claimed"],
     ["an underscored Latin label, bracketed", { code: 200, message: "签到成功，限流（rate_limit 未触发）" }, "claimed"],
     ["a joined Latin label", { code: 200, message: "签到成功，限流 ratelimit 未触发" }, "claimed"],
+    // the bracket road reads the English aside the way the clause does (2026-12-28 re-review)
+    ["an English aside in a bracket", { code: 200, message: "签到成功，限流（rate is not in effect）" }, "claimed"],
+    ["the bare English aside in a bracket", { code: 200, message: "签到成功，限流（is not in effect）" }, "claimed"],
+    ["an English lift in a bracket", { code: 200, message: "签到成功，限流（rate is lifted）" }, "claimed"],
+    ["a long label before the English aside", { code: 200, message: "签到成功，限流（rate limit is not in effect）" }, "claimed"],
+    ["another word before the English aside in a bracket", { code: 200, message: "签到成功，限流（gateway is not in effect）" }, "failed"],
+    // a label is one token before the disclaimer, however long (2026-12-28 re-review)
+    ["a long label before the English disclaimer", { code: 200, message: "签到成功，限流 frequency is not in effect" }, "claimed"],
+    ["a two-word label before the English disclaimer", { code: 200, message: "签到成功，限流 rate limit is not in effect" }, "claimed"],
+    ["a hyphenated label before the English disclaimer", { code: 200, message: "签到成功，限流 rate-limit is not in effect" }, "claimed"],
+    // the rest and expiry arms take the compound form too (2026-12-28 re-review)
+    ["the compound lift after an expiry", { code: 200, message: "签到成功，限流冷却已过恢复正常" }, "claimed"],
+    ["the compound lift behind a stray mark", { code: 200, message: "签到成功，限流正常）已恢复正常" }, "claimed"],
+    ["the compound lift after another lift", { code: 200, message: "签到成功，限流正常已恢复正常" }, "claimed"],
+    ["the compound lift after an expiry lift", { code: 200, message: "签到成功，限流冷却已过已恢复正常" }, "claimed"],
+    ["a steady state reads as a lift", { code: 200, message: "签到成功，限流稳定" }, "claimed"],
+    ["a negated steady state is not a lift", { code: 200, message: "签到成功，限流不稳定" }, "failed"],
     ["a degree with no count, bracketed", { code: 200, message: "签到成功，频繁（已解除）" }, "failed"],
     // a space is not an edge in the lift head; a newline still is (2026-12-28 re-review)
     ["a window across a newline", { code: 200, message: "签到成功，限流冷却\n已过" }, "failed"],
@@ -10297,6 +10314,25 @@ test("a tree with no suite to copy is exit 2, not a suite that passed nothing", 
     assert.match(run.stdout + run.stderr, /no test\/ directory/, `and it says which part is missing: ${run.stdout}${run.stderr}`)
   } finally {
     rmSync(tree, { recursive: true, force: true })
+  }
+})
+
+test("the tarball scratch of a run that is gone is swept, a live one is kept", { timeout: 60_000 }, async () => {
+  const { sweepStaleScratch } = await import("../scripts/tarball.mjs")
+  const { spawnSync } = await import("node:child_process")
+  const live = mkdtempSync(join(tmpdir(), "codar-tarball-"))
+  const dead = mkdtempSync(join(tmpdir(), "codar-tarball-"))
+  try {
+    writeFileSync(join(live, ".codar-owner"), String(process.pid))
+    const gone = spawnSync(process.execPath, ["-e", "0"], { stdio: "ignore", timeout: 20_000 })
+    assert.ok(gone.pid > 0, "the dead run has a pid to record")
+    writeFileSync(join(dead, ".codar-owner"), String(gone.pid))
+    sweepStaleScratch()
+    assert.equal(existsSync(dead), false, "the scratch of a dead run is removed")
+    assert.equal(existsSync(live), true, "the scratch of a live run stays")
+  } finally {
+    rmSync(live, { recursive: true, force: true })
+    rmSync(dead, { recursive: true, force: true })
   }
 })
 

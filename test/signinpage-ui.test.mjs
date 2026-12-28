@@ -20,8 +20,8 @@
 // the source-level checks still run.
 
 import assert from "node:assert/strict"
-import { spawn } from "node:child_process"
-import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { spawn, spawnSync } from "node:child_process"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -72,6 +72,55 @@ const CHROME =
 const HAS_WS = typeof WebSocket === "function"
 const skip = !CHROME ? "no Chrome or Chromium to drive; set MAGPIE_CHROME" : !HAS_WS ? "this Node has no global WebSocket (Node 21+); the page is driven over DevTools" : false
 
+// A run killed hard (SIGKILL cannot unwind a handler) leaves a browser whose
+// profile stays open and whose group outlives it: two such browsers sat for a
+// day and a half while every later run left them alone (2026-12-28 review).
+// Each launch writes its test and browser pid into the profile; a run sweeps
+// the profiles whose test pid is gone before it starts, and takes the group
+// down first. Only a marked profile with a dead owner is touched, so a sibling
+// run whose pid is alive keeps its browsers.
+const OWNER = "magpie-owner.json"
+const liveBrowsers = new Map()
+
+function sweepStaleProfiles() {
+  const swept = []
+  let names = []
+  try { names = readdirSync(tmpdir()) } catch { return swept }
+  for (const name of names) {
+    if (!name.startsWith("magpie-page-")) continue
+    const dir = join(tmpdir(), name)
+    let owner
+    try { owner = JSON.parse(readFileSync(join(dir, OWNER), "utf8")) } catch { continue }
+    const ownerPid = Number(owner?.pid)
+    const browserPid = Number(owner?.browser)
+    if (!Number.isInteger(ownerPid) || ownerPid <= 0) continue
+    try { process.kill(ownerPid, 0); continue } catch {}
+    if (Number.isInteger(browserPid) && browserPid > 0) {
+      try { process.kill(-browserPid, "SIGKILL") } catch { try { process.kill(browserPid, "SIGKILL") } catch {} }
+    }
+    try { rmSync(dir, { recursive: true, force: true }) } catch { continue }
+    swept.push(dir)
+  }
+  return swept
+}
+
+const sweepLive = () => {
+  for (const { kill, profile } of liveBrowsers.values()) {
+    try { kill() } catch {}
+    try { rmSync(profile, { recursive: true, force: true }) } catch {}
+  }
+  liveBrowsers.clear()
+}
+
+if (CHROME) sweepStaleProfiles()
+process.on("exit", sweepLive)
+for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) {
+  process.once(sig, () => {
+    sweepLive()
+    process.exit(sig === "SIGINT" ? 130 : 143)
+  })
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // untilNode waits on the test's own bookkeeping, the way ui.until waits on the
@@ -85,6 +134,25 @@ const untilNode = async (what, label, ms = 15_000) => {
     await sleep(50)
   }
 }
+
+test("a browser profile left by a dead run is swept, a live one is kept", { timeout: 60_000 }, () => {
+  const live = mkdtempSync(join(tmpdir(), "magpie-page-"))
+  const dead = mkdtempSync(join(tmpdir(), "magpie-page-"))
+  try {
+    writeFileSync(join(live, OWNER), JSON.stringify({ pid: process.pid, browser: 0 }))
+    const gone = spawnSync(process.execPath, ["-e", "0"], { stdio: "ignore", timeout: 20_000 })
+    assert.ok(gone.pid > 0, "the dead run has a pid to record")
+    writeFileSync(join(dead, OWNER), JSON.stringify({ pid: gone.pid, browser: 0 }))
+    const swept = sweepStaleProfiles()
+    assert.ok(swept.includes(dead), "the profile whose owner is gone is swept")
+    assert.ok(!swept.includes(live), "the profile of this live run is kept")
+    assert.equal(existsSync(dead), false, "and its directory is removed")
+    assert.equal(existsSync(live), true, "while the live profile stays")
+  } finally {
+    rmSync(live, { recursive: true, force: true })
+    rmSync(dead, { recursive: true, force: true })
+  }
+})
 
 // launch starts headless Chrome with a throwaway profile and answers a session
 // on a blank target. The resolver rule is the offline guarantee: every name but
@@ -116,6 +184,7 @@ async function launch() {
     // forever. A group is the only handle that reaches them (2026-12-03).
     { stdio: ["ignore", "ignore", "pipe"], detached: process.platform !== "win32" },
   )
+  try { writeFileSync(join(profile, OWNER), JSON.stringify({ pid: process.pid, browser: chrome.pid })) } catch {}
   let stderr = ""
   // Anything that throws between the spawn above and the object returned below
   // used to leave Chrome running with no handle to kill it: `close` was the
@@ -142,8 +211,10 @@ async function launch() {
   const abandon = () => {
     kill()
     forget()
+    liveBrowsers.delete(chrome.pid)
     try { rmSync(profile, { recursive: true, force: true }) } catch {}
   }
+  liveBrowsers.set(chrome.pid, { kill, profile })
   let wsUrl
   try {
     wsUrl = await new Promise((resolve, reject) => {
@@ -208,6 +279,7 @@ async function launch() {
     try { ws.close() } catch {}
     kill("SIGTERM")
     forget()
+    liveBrowsers.delete(chrome.pid)
     // Chrome keeps writing its profile for a moment after SIGTERM (a lock
     // file, a last flush), and a directory it fills again after this call is
     // removed is an ENOTEMPTY after the test has ended — which node --test

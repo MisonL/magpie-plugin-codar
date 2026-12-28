@@ -416,13 +416,39 @@ export const suiteFiles = [
   "test/signinpage-ui.test.mjs",
 ]
 
+export function sweepStaleScratch() {
+  let names = []
+  try { names = readdirSync(tmpdir()) } catch { return }
+  for (const name of names) {
+    if (!name.startsWith("codar-tarball-")) continue
+    const dir = join(tmpdir(), name)
+    let pid = NaN
+    try { pid = Number(readFileSync(join(dir, ".codar-owner"), "utf8").trim()) } catch { continue }
+    if (!Number.isInteger(pid) || pid <= 0) continue
+    try { process.kill(pid, 0); continue } catch {}
+    try { rmSync(dir, { recursive: true, force: true }) } catch {}
+  }
+}
+
 const main = async () => {
   const options = process.argv.slice(2)
   const unknown = options.filter((a) => a !== "--require-bun" && a !== "--require-builds")
   if (unknown.length) throw usage(`unrecognized argument ${unknown.join(" ")} (only --require-bun and --require-builds are accepted)`)
+  // A run killed hard leaves its scratch directory behind: the finally below
+  // never ran and an empty codar-tarball-* sat for two days (2026-12-28
+  // review). Each run records its pid in the directory and sweeps the ones
+  // whose pid is gone, so a directory from a live sibling is left alone.
+  sweepStaleScratch()
   let root
   try {
     root = mkdtempSync(join(tmpdir(), "codar-tarball-"))
+    writeFileSync(join(root, ".codar-owner"), String(process.pid))
+    for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+      process.once(sig, () => {
+        try { rmSync(root, { recursive: true, force: true }) } catch {}
+        process.exit(sig === "SIGINT" ? 130 : 143)
+      })
+    }
   } catch (e) {
     // Nowhere to work is this check failing to run, not the artifact: 2.
     const cannot = new Error(`tarball gate: no scratch directory (${e.message}); set TMPDIR to a writable path`)
