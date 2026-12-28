@@ -21,10 +21,10 @@
 
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { test } from "node:test"
+import { after, test } from "node:test"
 
 import { startSignIn } from "../lib/signinpage.mjs"
 import { SCENE_MAX, wechatQrOf } from "../lib/internal.mjs"
@@ -70,7 +70,21 @@ const CHROME =
 // test process open until CI's 15-minute limit cancelled the job, which is why
 // the Node 20 job never once finished (2026-12-01).
 const HAS_WS = typeof WebSocket === "function"
-const skip = !CHROME ? "no Chrome or Chromium to drive; set MAGPIE_CHROME" : !HAS_WS ? "this Node has no global WebSocket (Node 21+); the page is driven over DevTools" : false
+const skip =
+  !process.env.MAGPIE_CHROME && CHROME === null && typeof Bun === "undefined" && !process.env.CODAR_TARBALL_GATE && process.env.CODAR_UI_TESTS !== "0"
+    ? "no Chrome or Chromium to drive; set MAGPIE_CHROME"
+    : !CHROME
+      ? process.env.CODAR_UI_TESTS === "0"
+        ? "browser tests are off (CODAR_UI_TESTS=0); npm run test:ui drives them"
+        : process.env.CODAR_TARBALL_GATE
+          ? "the packed run drives no browser (CODAR_TARBALL_GATE)"
+          : typeof Bun !== "undefined"
+            ? "bun drives no browser here; the suite runs this file under node"
+            : "no Chrome or Chromium to drive; set MAGPIE_CHROME"
+      : !HAS_WS
+        ? "this Node has no global WebSocket (Node 21+); the page is driven over DevTools"
+        : false
+if (skip && typeof Bun === "undefined") console.log(`[ui] browser tests skipped: ${skip}`)
 
 // A run killed hard (SIGKILL cannot unwind a handler) leaves a browser whose
 // profile stays open and whose group outlives it: two such browsers sat for a
@@ -82,6 +96,29 @@ const skip = !CHROME ? "no Chrome or Chromium to drive; set MAGPIE_CHROME" : !HA
 const OWNER = "magpie-owner.json"
 const liveBrowsers = new Map()
 
+// alive says the pid exists: EPERM means it exists under another uid, which is still alive
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return e?.code === "EPERM"
+  }
+}
+
+// isChrome guards a recycled pid: a browser started a day and a half ago is likely gone and
+// its number reused, and SIGKILLing whatever took it is worse than leaving a profile behind
+// (2026-12-28 re-review). On a platform without ps the group kill is tried as before.
+const isChrome = (pid) => {
+  if (process.platform === "win32") return true
+  try {
+    const r = spawnSync("/bin/ps", ["-p", String(pid), "-o", "comm="], { encoding: "utf8", timeout: 5000 })
+    return r.status === 0 && /chrome|chromium/i.test(r.stdout || "")
+  } catch {
+    return true
+  }
+}
+
 function sweepStaleProfiles() {
   const swept = []
   let names = []
@@ -90,13 +127,25 @@ function sweepStaleProfiles() {
     if (!name.startsWith("magpie-page-")) continue
     const dir = join(tmpdir(), name)
     let owner
-    try { owner = JSON.parse(readFileSync(join(dir, OWNER), "utf8")) } catch { continue }
+    try {
+      const st = lstatSync(dir)
+      // a symlink is unlinked, never followed: rmSync on a link removes the target's tree
+      if (st.isSymbolicLink()) {
+        rmSync(dir, { force: true })
+        continue
+      }
+      owner = JSON.parse(readFileSync(join(dir, OWNER), "utf8"))
+    } catch { continue }
     const ownerPid = Number(owner?.pid)
     const browserPid = Number(owner?.browser)
     if (!Number.isInteger(ownerPid) || ownerPid <= 0) continue
-    try { process.kill(ownerPid, 0); continue } catch {}
-    if (Number.isInteger(browserPid) && browserPid > 0) {
-      try { process.kill(-browserPid, "SIGKILL") } catch { try { process.kill(browserPid, "SIGKILL") } catch {} }
+    if (alive(ownerPid)) continue
+    if (Number.isInteger(browserPid) && browserPid > 0 && isChrome(browserPid)) {
+      try {
+        process.kill(-browserPid, "SIGKILL")
+      } catch {
+        try { process.kill(browserPid, "SIGKILL") } catch {}
+      }
     }
     try { rmSync(dir, { recursive: true, force: true }) } catch { continue }
     swept.push(dir)
@@ -112,12 +161,13 @@ const sweepLive = () => {
   liveBrowsers.clear()
 }
 
-if (CHROME) sweepStaleProfiles()
+sweepStaleProfiles()
 process.on("exit", sweepLive)
-for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) {
+const signalExit = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }
+for (const sig of Object.keys(signalExit)) {
   process.once(sig, () => {
     sweepLive()
-    process.exit(sig === "SIGINT" ? 130 : 143)
+    process.exit(signalExit[sig])
   })
 }
 
@@ -134,6 +184,53 @@ const untilNode = async (what, label, ms = 15_000) => {
     await sleep(50)
   }
 }
+
+test("a remembered pid that is not a browser is left running", { timeout: 60_000 }, async () => {
+  // the owner of a marked profile is long gone and the browser number it recorded has been
+  // recycled to something else: signalling that pid would kill an unrelated process, so the
+  // sweep checks it is a Chrome first (2026-12-28 re-review)
+  const dir = mkdtempSync(join(tmpdir(), "magpie-page-"))
+  let decoy = null
+  try {
+    decoy = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(0), 30000)"], { stdio: "ignore", detached: true })
+    writeFileSync(join(dir, OWNER), JSON.stringify({ pid: 999_999, browser: decoy.pid }))
+    const swept = sweepStaleProfiles()
+    assert.ok(swept.includes(dir), "the stale profile is still swept")
+    assert.equal(existsSync(dir), false, "and its directory removed")
+    // an unreaped child answers `kill(pid, 0)` as a zombie, so what the test asks is
+    // whether the child reported its own death
+    let died = null
+    decoy.once("exit", (code, sig) => {
+      died = sig ?? code
+    })
+    await sleep(500)
+    assert.equal(died, null, "a pid that ps says is not a Chrome is never signalled")
+  } finally {
+    if (decoy) {
+      try {
+        process.kill(-decoy.pid, "SIGKILL")
+      } catch {
+        try { decoy.kill("SIGKILL") } catch {}
+      }
+    }
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("the sweep unlinks a symlinked profile without touching its target", { timeout: 60_000 }, () => {
+  const victim = mkdtempSync(join(tmpdir(), "magpie-victim-"))
+  const link = join(tmpdir(), "magpie-page-" + Math.random().toString(36).slice(2, 8))
+  try {
+    writeFileSync(join(victim, "keep.txt"), "keep")
+    symlinkSync(victim, link, "dir")
+    sweepStaleProfiles()
+    assert.equal(existsSync(link), false, "the link itself is gone")
+    assert.equal(existsSync(join(victim, "keep.txt")), true, "the target it pointed at is untouched")
+  } finally {
+    rmSync(link, { recursive: true, force: true })
+    rmSync(victim, { recursive: true, force: true })
+  }
+})
 
 test("a browser profile left by a dead run is swept, a live one is kept", { timeout: 60_000 }, () => {
   const live = mkdtempSync(join(tmpdir(), "magpie-page-"))
@@ -158,7 +255,7 @@ test("a browser profile left by a dead run is swept, a live one is kept", { time
 // on a blank target. The resolver rule is the offline guarantee: every name but
 // loopback is unanswered, so the vendor's ct4.js and QR image cannot load even
 // if a test got the script wrong.
-async function launch() {
+async function startChrome() {
   const profile = mkdtempSync(join(tmpdir(), "magpie-page-"))
   const chrome = spawn(
     CHROME,
@@ -316,8 +413,73 @@ async function launch() {
     listeners.add(fn)
     return () => listeners.delete(fn)
   }
-  return { send, close, onMessage }
+  return { send, close, onMessage, profile, pid: chrome.pid }
 }
+
+// One Chrome serves the whole file: each cold start costs a throwaway profile
+// and, on macOS, an APFS code_sign_clone of the app bundle, so ten launches per
+// run was ten of each (measured 2026-12-28 by the system-disk check: 87 clones
+// in a morning of suite runs). Tests still get a browser handle of their own
+// whose close() releases the targets they opened; the shared Chrome goes when
+// the file's tests are done. `CODAR_UI_REUSE=0` goes back to one Chrome per
+// test, which is what a test that needs a clean profile asks for.
+const REUSE = process.env.CODAR_UI_REUSE !== "0"
+let shared = null
+const sharedUsers = new Set()
+
+async function launch() {
+  if (!REUSE) return startChrome()
+  shared ??= startChrome().catch((e) => {
+    shared = null
+    throw e
+  })
+  const base = await shared
+  const targets = new Set()
+  const offs = new Set()
+  const handle = {
+    onMessage: (fn) => {
+      const off = base.onMessage(fn)
+      offs.add(off)
+      return () => {
+        offs.delete(off)
+        off()
+      }
+    },
+    send: async (method, params = {}, sessionId) => {
+      const r = await base.send(method, params, sessionId)
+      if (method === "Target.createTarget" && r?.targetId) targets.add(r.targetId)
+      if (method === "Target.closeTarget" && params?.targetId) targets.delete(params.targetId)
+      return r
+    },
+    close: () => {
+      for (const off of offs) {
+        try { off() } catch {}
+      }
+      offs.clear()
+      for (const targetId of targets) {
+        try { base.send("Target.closeTarget", { targetId }).catch(() => {}) } catch {}
+      }
+      targets.clear()
+      sharedUsers.delete(handle)
+    },
+  }
+  sharedUsers.add(handle)
+  return handle
+}
+
+// shutDown closes every handle's targets and the shared browser itself
+async function shutDownChrome() {
+  for (const handle of [...sharedUsers]) handle.close()
+  const current = shared
+  shared = null
+  if (!current) return
+  try {
+    const base = await current
+    base.close()
+  } catch {}
+}
+
+after(async () => { await shutDownChrome() })
 
 // openPage gives one page of its own: a target, a session, and the handful of
 // protocol calls a test needs spelled out (evaluate, click, type, key, errors).

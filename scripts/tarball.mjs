@@ -31,7 +31,7 @@
 
 import { execFileSync, spawn } from "node:child_process"
 import { createServer } from "node:http"
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -423,9 +423,24 @@ export function sweepStaleScratch() {
     if (!name.startsWith("codar-tarball-")) continue
     const dir = join(tmpdir(), name)
     let pid = NaN
-    try { pid = Number(readFileSync(join(dir, ".codar-owner"), "utf8").trim()) } catch { continue }
+    try {
+      // a symlink is unlinked, never followed (rmSync would remove its target's tree)
+      if (lstatSync(dir).isSymbolicLink()) {
+        rmSync(dir, { force: true })
+        continue
+      }
+      pid = Number(readFileSync(join(dir, ".codar-owner"), "utf8").trim())
+    } catch { continue }
     if (!Number.isInteger(pid) || pid <= 0) continue
-    try { process.kill(pid, 0); continue } catch {}
+    // EPERM is a pid that exists under another uid: alive, not dead (2026-12-28 re-review)
+    let live = false
+    try {
+      process.kill(pid, 0)
+      live = true
+    } catch (e) {
+      live = e?.code === "EPERM"
+    }
+    if (live) continue
     try { rmSync(dir, { recursive: true, force: true }) } catch {}
   }
 }
@@ -443,10 +458,11 @@ const main = async () => {
   try {
     root = mkdtempSync(join(tmpdir(), "codar-tarball-"))
     writeFileSync(join(root, ".codar-owner"), String(process.pid))
-    for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    const signalExit = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }
+    for (const sig of Object.keys(signalExit)) {
       process.once(sig, () => {
         try { rmSync(root, { recursive: true, force: true }) } catch {}
-        process.exit(sig === "SIGINT" ? 130 : 143)
+        process.exit(signalExit[sig])
       })
     }
   } catch (e) {

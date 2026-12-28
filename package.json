@@ -52,6 +52,7 @@
     "catalog": "node scripts/catalog.mjs",
     "catalog:check": "node scripts/catalog.mjs --check",
     "test:tarball": "CODAR_OFFLINE=1 node scripts/tarball.mjs",
+    "test:ui": "CODAR_OFFLINE=1 node --test test/signinpage-ui.test.mjs",
     "native": "node scripts/build-native.mjs",
     "native:all": "node scripts/build-native.mjs --all",
     "native:test": "cd native && go test ./...",

@@ -7932,6 +7932,13 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["the compound lift after an expiry lift", { code: 200, message: "签到成功，限流冷却已过已恢复正常" }, "claimed"],
     ["a steady state reads as a lift", { code: 200, message: "签到成功，限流稳定" }, "claimed"],
     ["a negated steady state is not a lift", { code: 200, message: "签到成功，限流不稳定" }, "failed"],
+    // the later look is a cap, not a window, so a verb behind a long bracket is still seen,
+    // and 之后 is a later assertion rather than a future one (2026-12-28 re-review)
+    ["an assertion behind a long English aside", { code: 200, message: "签到成功，限流（rate is not in effect）" + "z".repeat(24) + "已触发" }, "failed"],
+    ["an assertion in a clause behind a long aside", { code: 200, message: "签到成功，限流（未触发），提示内容提示内容提示内容已触发" }, "failed"],
+    ["an English aside with a qualifier", { code: 200, message: "签到成功，限流（rate is not in effect in the log）" }, "claimed"],
+    ["a later assertion after 之后", { code: 200, message: "签到成功，限流（未触发）之后阈值已触发" }, "failed"],
+    ["a later assertion after an English aside and 之后", { code: 200, message: "签到成功，限流（rate is not in effect）之后阈值已触发" }, "failed"],
     ["a degree with no count, bracketed", { code: 200, message: "签到成功，频繁（已解除）" }, "failed"],
     // a space is not an edge in the lift head; a newline still is (2026-12-28 re-review)
     ["a window across a newline", { code: 200, message: "签到成功，限流冷却\n已过" }, "failed"],

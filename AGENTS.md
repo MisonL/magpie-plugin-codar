@@ -39,10 +39,10 @@ a small Go proxy that reproduces the desktop sidecar's HTTP transport.
   reads from the vendor's schema.
 - A fresh clone has no `native/bin` or `native/packages`. Re-measured 2026-12-28 on a real clone, unchanged
   since 2026-12-27:
-  under Node 751 tests, 742 pass, 9 skipped; under `bun test` 751 tests, 729 pass, 22 skipped —
+  under Node 753 tests, 744 pass, 9 skipped; under `bun test` 753 tests, 731 pass, 22 skipped —
   the ten Chrome page tests (Bun reports no `CHROME`), three Bun-only gate tests, and the nine
   build-dependent ones (four skip inside the test body, five by the top-level option). A tree
-  *with* the builds reports 751 / 738 pass / 13 skipped under bun, which is where the 13 in this
+  *with* the builds reports 753 / 740 pass / 13 skipped under bun, which is where the 13 in this
   file's earlier wording came from. A copy without `.git` (rsync, not a clone) skips one more,
   the CHANGELOG-heading check, so read a count together with the kind of tree. Expected either way.
 
@@ -142,14 +142,16 @@ limit's own words; only 频繁 names a degree and asks its bracket to name what 
 a head noun, add it to `LIMIT_NOUNS`/`FREQ_NOUNS`/`BUSY_NOUNS` once; a lift verb goes into
 `LIFT_VERBS`, which the clause arm and the lift arm of `bracketDenies` read. A window noun has
 to be in the same family's noun list as it is in `WINDOW_WORDS`, or the bracket road cannot reach
-the clause's answer; a space inside a lift head is not an edge, a newline is; a closing bracket is an edge *only where one was opened* (「限流（quota 冷却已过）」 lifts through the word it names, while a stray 「限流冷却已过）未解除」 still refuses: the opener is counted rather than searched in the clause before the word (a bracket the same clause already closed is not an opener: 「（提示）限流冷却已过）未解除」 refuses), and a mark with no opener is removed from the clause before the arms read it, so 「限流正常）已解除」 is the lift its markless twin states). A label may open the bracket's denial, lift and expiry arms *and the clause's* from one `labelSource(word)` at module scope — the clause head no longer swallows a bare Latin run, so 「系统繁忙 rate 已解除」 refuses exactly as 「系统繁忙（rate 已解除）」 does, and 「限流 frequency 未触发」 lifts as its bracket does: a version (`v2.1`, `2.1`, `v2.1-beta`; a bare number carries two dots at most, so 「10.10.0.1」 stays an address) or, for the limit's family only, its own Latin word (`rate(s)`, `limit(s)`, `rate limit(s)` written with a space, a hyphen or an underscore, `quota(s)`, `frequency/frequencies`). The English disclaimer takes the same prefix rule as the Chinese one — its own words (`is`, `not`, `no`, `lifted`, …) or a label may stand in front of it, nothing else, so 「限流 rate is not in effect」 lifts where 「限流 ip is not in effect」 does not — and the bracket reads it too: 「限流（rate is not in effect）」, 「限流（is not in effect）」 and 「限流（rate limit is not in effect）」 lift while 「限流（gateway is not in effect）」 refuses; the label is one token before the English words, so its length does not matter (「限流 frequency is not in effect」 lifts), and the bracket's content cap (40) and the clause's look-ahead (48) hold a full English phrase. A Latin word that is not version-shaped and not that word stays another subject (「（gateway 未触发）」 refuses), with one measured exception: 「（v8 未触发）」 is accepted as a version because it is spelled like one. A bare
+the clause's answer; a space inside a lift head is not an edge, a newline is; a closing bracket is an edge *only where one was opened* (「限流（quota 冷却已过）」 lifts through the word it names, while a stray 「限流冷却已过）未解除」 still refuses: the opener is counted rather than searched in the clause before the word (a bracket the same clause already closed is not an opener: 「（提示）限流冷却已过）未解除」 refuses), and a mark with no opener is removed from the clause before the arms read it, so 「限流正常）已解除」 is the lift its markless twin states). A label may open the bracket's denial, lift and expiry arms *and the clause's* from one `labelSource(word)` at module scope — the clause head no longer swallows a bare Latin run, so 「系统繁忙 rate 已解除」 refuses exactly as 「系统繁忙（rate 已解除）」 does, and 「限流 frequency 未触发」 lifts as its bracket does: a version (`v2.1`, `2.1`, `v2.1-beta`; a bare number carries two dots at most, so 「10.10.0.1」 stays an address) or, for the limit's family only, its own Latin word (`rate(s)`, `limit(s)`, `rate limit(s)` written with a space, a hyphen or an underscore, `quota(s)`, `frequency/frequencies`). The English disclaimer takes the same prefix rule as the Chinese one — its own words (`is`, `not`, `no`, `lifted`, …) or a label may stand in front of it, nothing else, so 「限流 rate is not in effect」 lifts where 「限流 ip is not in effect」 does not — and the bracket reads it too: 「限流（rate is not in effect）」, 「限流（is not in effect）」 and 「限流（rate limit is not in effect）」 lift while 「限流（gateway is not in effect）」 refuses; the label is one token before the English words, so its length does not matter (「限流 frequency is not in effect」 lifts), and the bracket's content cap (40) holds a full English phrase, and the look ahead past the state word is a *cap* (400 characters), not a window: a short one let the length of the bracket in front of a verb decide whether the verb was seen at all (「限流（rate is not in effect）…已触发」). A Latin word that is not version-shaped and not that word stays another subject (「（gateway 未触发）」 refuses), with one measured exception: 「（v8 未触发）」 is accepted as a version because it is spelled like one. A bare
 「（拦截正常）」, 「（拦截已解除）」 — any lift verb after a bare 拦截 — is vetoed by the later-assertion walk,
 which reads 拦截 as the asserted verb unless a noun of the machinery follows it
 (「（拦截规则已关闭）」); when editing this arm read the regex, not this paragraph. What puts it back is the verb of a
 clause that speaks of *this* condition: 「限流已解除，阈值已触发」, 「…黑名单生效」, 「…拦截规则已开启」
 refuse, because the threshold, the list and the rule are the machinery that fired — while a
 marker of another subject, a possibility or the past (「其他请求可能触发」, 「明天触发」, 「之前触发过」)
-does not — and 「无需」 says the lift is not needed rather than that it did not happen
+does not — but 之后 and 以后 are not such markers: 「限流（未触发）之后阈值已触发」 refuses, because the
+assertion it introduces is later in this sentence rather than in another time (2026-12-28 re-review)
+— and 「无需」 says the lift is not needed rather than that it did not happen
 (「无需解除限流」 stays an aside) — and 会/能 excuse only as the modal standing right before the verb, not inside a noun
 (「限流已解除，会触发」 aside, 「…智能拦截已开启」 refusal) (2026-12-27 re-review). 「才怪」 is itself an
 assertion token: 「限流不触发才怪」, 「限流不触发，才怪」, 「限流正常，才怪」 refuse, while
@@ -234,8 +236,7 @@ Measured gaps, not open bugs. Do not "fix" them by guessing:
   in `NOT_CLAIMED` lets a 的/位/个/名/类/来 filler stand between a class word and its noun only
   when the characters are written together: 「别人的账号还没有签到」 reads as a class while
   「别人 的 账号还没有签到」 (with a space) reads as this account (measured 2026-12-28). Two more shapes the readers do not cover yet (measured 2026-12-27, both
-  trees): a doubled 「无效无效」 self-cancels (the 无 of the first lifts the 无效, and the
-  second 无 then silences the state walk), and an ASCII bracket — 「限流 (not triggered)」,
+  trees): a doubled 「无效无效」 — and now a doubled rest word, 「限流稳定稳定」 — self-cancels (the 无 of the first lifts the 无效, and the second 无 then silences the state walk), and an ASCII bracket — 「限流 (not triggered)」,
   「限流 (rate limit lifted)」 — has no arm at all and refuses. One
   asymmetry is kept on purpose: the send road exempts a *conditional* clause beside its
   landing claim (「验证码已发送，如验证码错误请重新获取」 answers 200 there) while the check-in's reader
@@ -283,12 +284,18 @@ Each one has already cost an afternoon; the rule is what to do next time.
   node waits on it forever. If a run hangs, look for `magpie-page-*` profiles
   and orphaned `Chrome Helper` processes. A run killed hard still leaves a
   browser and its profile behind (measured 2026-12-28: two lived 1.5 days);
-  the next run sweeps the marked profiles whose owner pid is gone, so do not
-  clean them by hand — and `CODAR_UI_TESTS=0` skips the browser for a run that
-  does not need it (each cold start also leaves an APFS `code_sign_clone` of
-  the app bundle on macOS, about 1.5 GB, so repeated suite runs are worth
-  gating). The tarball gate's `codar-tarball-*` scratch has the same owner
-  marker and sweep.
+  the next run sweeps the marked profiles whose owner pid is gone (a pid answering EPERM is
+  *alive*, and a remembered browser pid is killed only when `ps` says it is a Chrome, since pids
+  get recycled; a symlinked profile is unlinked, not followed), and the sweep runs even when the
+  file drives no browser, so do not clean them by hand — and `CODAR_UI_TESTS=0` skips the browser for a run that
+  does not need it (`npm run test:ui` drives the page on its own). One Chrome now
+  serves the whole file — measured 2026-12-28: 10 APFS `code_sign_clone` directories
+  of the app bundle per run with one browser per test, 1 with the shared one; set
+  `CODAR_UI_REUSE=0` to go back, e.g. for a test that wants a clean profile. A skipped
+  file prints `[ui] browser tests skipped: <reason>` so a skip is never read as coverage.
+  The tarball gate's `codar-tarball-*` scratch has the same owner marker, sweep and
+  symlink guard; the handlers keep the shell convention 128 + signum (SIGINT 130, SIGTERM 143,
+  SIGHUP 129 — SIGHUP used to exit 143).
 - `the gate fails a release run without builds` **inherits every other failure in
   the tree**: it copies this tree and runs the whole packed suite inside it, so a red
   sibling anywhere makes it red too (status 1, not a timeout). Seen three times

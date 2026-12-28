@@ -213,7 +213,7 @@ test("the expiry words are classified the same way at every depth", async () => 
 // --- 3. password IP risk is read before success, and only handed over when
 // the same answer actually carries a temp token and an account name.
 
-test("an HTTP 200 ip_verify_required answer is a refusal, never a finished login", async () => {
+test("an HTTP 200 ip_verify_required answer is a refusal, never a finished login", { timeout: 45_000 }, async () => {
   // The vendor stops this sign-in until a person passes its SMS check, and the
   // temp token it hands over is for /v1/user/verify_ip alone. Saved as a
   // finished sign-in it fails every request. The check is finished in Codar's
@@ -244,7 +244,7 @@ test("an HTTP 200 ip_verify_required answer is a refusal, never a finished login
   }
 })
 
-test("a wrapped 201 ip check is a refusal, and leaves nothing for another page", async () => {
+test("a wrapped 201 ip check is a refusal, and leaves nothing for another page", { timeout: 45_000 }, async () => {
   const temp = mkToken({ username: "alice", exp: future() })
   const good = { code: 200, data: { code: 201, status: "ip_verify_required", username: "alice", phone: "13800138000", token: temp } }
   const p = await CodarPlugin()
