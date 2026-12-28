@@ -7873,6 +7873,22 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["this condition's Latin word beside a denial", { code: 200, message: "签到成功，限流（rate 未触发）" }, "claimed"],
     ["a hyphenated version label", { code: 200, message: "签到成功，限流（v2.1-beta 未触发）" }, "claimed"],
     ["a Latin word with a digit is not a version", { code: 200, message: "签到成功，限流（http2 未触发）" }, "failed"],
+    // the Latin half of the label belongs to the limit's family only, and a stem was not a
+    // word: 频率 says rate, 系统繁忙 does not borrow it (2026-12-28 re-review)
+    ["a limit's Latin word beside an expiry", { code: 200, message: "签到成功，限流（quota 冷却已过）" }, "claimed"],
+    ["the full spelling of a Latin label", { code: 200, message: "签到成功，限流（frequency 未触发）" }, "claimed"],
+    ["a plural Latin label", { code: 200, message: "签到成功，限流（limits 未触发）" }, "claimed"],
+    ["a two-word Latin label", { code: 200, message: "签到成功，限流（rate limit 未触发）" }, "claimed"],
+    ["a word that merely starts with the label", { code: 200, message: "签到成功，限流（rated 未触发）" }, "failed"],
+    ["a Latin label on another family", { code: 200, message: "签到成功，系统繁忙（rate 已解除）" }, "failed"],
+    ["a Latin label on a timeout", { code: 200, message: "签到成功，超时（quota 均已解除）" }, "failed"],
+    // a bare number is a numbered clause, and an address is not a version
+    ["a numbered denial in a bracket", { code: 200, message: "签到成功，限流（2 未触发）" }, "claimed"],
+    ["an address is not a version label", { code: 200, message: "签到成功，限流（10.10.0.1 未触发）" }, "failed"],
+    ["a product name is not a version label", { code: 200, message: "签到成功，限流（v2ray 未触发）" }, "failed"],
+    // a second bracket segment that is a lift with this qualifier answers like its clause twin
+    // (2026-12-28 re-review)
+    ["a denial then a lift in one bracket", { code: 200, message: "签到成功，限流（未发生数据，一切正常）" }, "claimed"],
     ["a degree with no count, bracketed", { code: 200, message: "签到成功，频繁（已解除）" }, "failed"],
     // a space is not an edge in the lift head; a newline still is (2026-12-28 re-review)
     ["a window across a newline", { code: 200, message: "签到成功，限流冷却\n已过" }, "failed"],

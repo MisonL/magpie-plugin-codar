@@ -142,7 +142,7 @@ limit's own words; only 频繁 names a degree and asks its bracket to name what 
 a head noun, add it to `LIMIT_NOUNS`/`FREQ_NOUNS`/`BUSY_NOUNS` once; a lift verb goes into
 `LIFT_VERBS`, which the clause arm and the lift arm of `bracketDenies` read. A window noun has
 to be in the same family's noun list as it is in `WINDOW_WORDS`, or the bracket road cannot reach
-the clause's answer; a space inside a lift head is not an edge, a newline is. A bare
+the clause's answer; a space inside a lift head is not an edge, a newline is; a closing bracket is an edge too (a word inside one ends its clause there), so 「限流（quota 冷却已过）」 lifts through the word it names. A label may open the bracket's denial, lift and expiry arms from one `labelSource(word)` at module scope: a version (`v2.1`, `2.1`, `v2.1-beta`; a bare number carries two dots at most, so 「10.10.0.1」 stays an address) or, for the limit's family only, its own Latin word (`rate(s)`, `limit(s)`, `rate limit`, `quota(s)`, `frequency`). A Latin word that is not version-shaped and not that word stays another subject (「（gateway 未触发）」 refuses), with one measured exception: 「（v8 未触发）」 is accepted as a version because it is spelled like one. A bare
 「（拦截正常）」, 「（拦截已解除）」 — any lift verb after a bare 拦截 — is vetoed by the later-assertion walk,
 which reads 拦截 as the asserted verb unless a noun of the machinery follows it
 (「（拦截规则已关闭）」); when editing this arm read the regex, not this paragraph. What puts it back is the verb of a
@@ -249,7 +249,7 @@ walk knows the firing verbs, not a negated lift). Likewise a verb that is not a 
 the clause road reads as a compound, still disagrees with its bracket: 「限流解除中」 and 「限流名单已发布」
 claim while 「限流（解除中）」 and 「限流（名单已发布）」 refuse (measured 2026-12-28; a live sentence of that
 shape has not been seen).
-The send road splits a sentence on a period only when no digit stands on either side of it, like
+A sentence denying that a failure happened is still a failure sentence when an outcome word is in it: 「未发生失败」 and 「限流未发生失败」 refuse because 失败 is the unconditional outcome tier, not because the state arm read it (measured 2026-12-28). The send road splits a sentence on a period only when no digit stands on either side of it, like
 every window there: 「验证码已发送，限流阈值1.已触发」 is one clause about a numbered limit and answers
 429, where the split on a bare `.` cut the compound noun from its verb and answered 200
 (2026-12-28 re-review). Two questions, not one; a body of that shape has not been seen either.
