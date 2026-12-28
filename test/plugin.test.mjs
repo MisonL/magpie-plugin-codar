@@ -7939,6 +7939,17 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["an English aside with a qualifier", { code: 200, message: "签到成功，限流（rate is not in effect in the log）" }, "claimed"],
     ["a later assertion after 之后", { code: 200, message: "签到成功，限流（未触发）之后阈值已触发" }, "failed"],
     ["a later assertion after an English aside and 之后", { code: 200, message: "签到成功，限流（rate is not in effect）之后阈值已触发" }, "failed"],
+    // the bound is a cap and not a claim of reach: past it the walk stops, and 今后 names
+    // another time the way 将来 and 明天 do (2026-12-28 re-review)
+    ["an assertion just past the bound", { code: 200, message: "签到成功，限流已解除，" + "提示".repeat(205) + "阈值已触发" }, "claimed"],
+    ["an assertion well inside the bound", { code: 200, message: "签到成功，限流已解除，" + "提示".repeat(190) + "阈值已触发" }, "failed"],
+    ["a future marker is not a later assertion", { code: 200, message: "签到成功，限流（未触发）今后阈值已触发" }, "claimed"],
+    // the same veto in both alphabets: an English verb behind the disclaimer is still an
+    // assertion, and the walk reads the clause with its spaces as well as without
+    ["an English assertion behind the English aside", { code: 200, message: "签到成功，限流（rate is not in effect but triggered）" }, "failed"],
+    ["an English assertion in the clause", { code: 200, message: "签到成功，限流 rate is not in effect but fired" }, "failed"],
+    ["an English aside with a neutral tail", { code: 200, message: "签到成功，限流（rate is not in effect in this build）" }, "claimed"],
+    ["a denial with a space the walk must see through", { code: 200, message: "签到成功，限流（未 触发）" }, "claimed"],
     ["a degree with no count, bracketed", { code: 200, message: "签到成功，频繁（已解除）" }, "failed"],
     // a space is not an edge in the lift head; a newline still is (2026-12-28 re-review)
     ["a window across a newline", { code: 200, message: "签到成功，限流冷却\n已过" }, "failed"],

@@ -119,13 +119,17 @@ const isChrome = (pid) => {
   }
 }
 
-function sweepStaleProfiles() {
+// the sweep reads the temp directory, so it takes one as an argument: the tests point it at a
+// private root, because a second concurrent run of this file otherwise sweeps their fixtures
+// before their own sweep is asked (seen 2026-12-28: the row went red only while another copy
+// of the suite was live)
+function sweepStaleProfiles(root = tmpdir()) {
   const swept = []
   let names = []
-  try { names = readdirSync(tmpdir()) } catch { return swept }
+  try { names = readdirSync(root) } catch { return swept }
   for (const name of names) {
     if (!name.startsWith("magpie-page-")) continue
-    const dir = join(tmpdir(), name)
+    const dir = join(root, name)
     let owner
     try {
       const st = lstatSync(dir)
@@ -153,6 +157,11 @@ function sweepStaleProfiles() {
   return swept
 }
 
+// a private temp root for the sweep tests: the sweep reads the whole directory, so a second
+// concurrent run of this file would otherwise answer for its fixtures (seen 2026-12-28: the
+// row went red only while another copy of the suite was live)
+const sweepRoot = () => mkdtempSync(join(tmpdir(), "codar-sweep-"))
+
 const sweepLive = () => {
   for (const { kill, profile } of liveBrowsers.values()) {
     try { kill() } catch {}
@@ -171,6 +180,13 @@ for (const sig of Object.keys(signalExit)) {
   })
 }
 
+// withoutTestContext drops the runner's own marker so a nested `node --test` actually
+// loads the file instead of standing in for the parent (2026-12-28 re-review)
+const withoutTestContext = (env) => {
+  const { NODE_TEST_CONTEXT: _ctx, ...rest } = env
+  return rest
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // untilNode waits on the test's own bookkeeping, the way ui.until waits on the
@@ -185,16 +201,42 @@ const untilNode = async (what, label, ms = 15_000) => {
   }
 }
 
+test("a run that drives no browser still sweeps the stale profiles", { timeout: 120_000 }, () => {
+  // The sweep is what stops a hard-killed run's profile from sitting there for a day and a
+  // half, and it runs at module load, before any browser is asked for: a CODAR_UI_TESTS=0 run
+  // has no Chrome and must still clear the dead-owned ones (2026-12-28 re-review: the call sat
+  // behind `if (CHROME)`, and no row could see the difference)
+  if (typeof Bun !== "undefined") return
+  const root = sweepRoot()
+  const dir = mkdtempSync(join(root, "magpie-page-"))
+  try {
+    writeFileSync(join(dir, OWNER), JSON.stringify({ pid: 999_999, browser: 0 }))
+    const child = spawnSync(
+      process.execPath,
+      ["--test", "--test-name-pattern", "nothing matches this name", new URL(import.meta.url).pathname],
+      // under `node --test` the parent's NODE_TEST_CONTEXT would make this nested run a no-op
+      // the child reads TMPDIR through os.tmpdir(), which is what the load-time sweep scans
+      { env: { ...withoutTestContext(process.env), CODAR_UI_TESTS: "0", TMPDIR: root }, stdio: "ignore", timeout: 60_000 },
+    )
+    assert.equal(child.status, 0, `the no-browser run exited ${child.status}`)
+    assert.equal(existsSync(dir), false, "its module load swept a profile whose owner is gone")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test("a remembered pid that is not a browser is left running", { timeout: 60_000 }, async () => {
   // the owner of a marked profile is long gone and the browser number it recorded has been
   // recycled to something else: signalling that pid would kill an unrelated process, so the
   // sweep checks it is a Chrome first (2026-12-28 re-review)
-  const dir = mkdtempSync(join(tmpdir(), "magpie-page-"))
+  const root = sweepRoot()
+  const dir = mkdtempSync(join(root, "magpie-page-"))
   let decoy = null
   try {
     decoy = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(0), 30000)"], { stdio: "ignore", detached: true })
     writeFileSync(join(dir, OWNER), JSON.stringify({ pid: 999_999, browser: decoy.pid }))
-    const swept = sweepStaleProfiles()
+    const swept = sweepStaleProfiles(root)
     assert.ok(swept.includes(dir), "the stale profile is still swept")
     assert.equal(existsSync(dir), false, "and its directory removed")
     // an unreaped child answers `kill(pid, 0)` as a zombie, so what the test asks is
@@ -214,33 +256,37 @@ test("a remembered pid that is not a browser is left running", { timeout: 60_000
       }
     }
     rmSync(dir, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true })
   }
 })
 
 test("the sweep unlinks a symlinked profile without touching its target", { timeout: 60_000 }, () => {
-  const victim = mkdtempSync(join(tmpdir(), "magpie-victim-"))
-  const link = join(tmpdir(), "magpie-page-" + Math.random().toString(36).slice(2, 8))
+  const root = sweepRoot()
+  const victim = mkdtempSync(join(root, "magpie-victim-"))
+  const link = join(root, "magpie-page-" + Math.random().toString(36).slice(2, 8))
   try {
     writeFileSync(join(victim, "keep.txt"), "keep")
     symlinkSync(victim, link, "dir")
-    sweepStaleProfiles()
+    sweepStaleProfiles(root)
     assert.equal(existsSync(link), false, "the link itself is gone")
     assert.equal(existsSync(join(victim, "keep.txt")), true, "the target it pointed at is untouched")
   } finally {
     rmSync(link, { recursive: true, force: true })
     rmSync(victim, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true })
   }
 })
 
 test("a browser profile left by a dead run is swept, a live one is kept", { timeout: 60_000 }, () => {
-  const live = mkdtempSync(join(tmpdir(), "magpie-page-"))
-  const dead = mkdtempSync(join(tmpdir(), "magpie-page-"))
+  const root = sweepRoot()
+  const live = mkdtempSync(join(root, "magpie-page-"))
+  const dead = mkdtempSync(join(root, "magpie-page-"))
   try {
     writeFileSync(join(live, OWNER), JSON.stringify({ pid: process.pid, browser: 0 }))
     const gone = spawnSync(process.execPath, ["-e", "0"], { stdio: "ignore", timeout: 20_000 })
     assert.ok(gone.pid > 0, "the dead run has a pid to record")
     writeFileSync(join(dead, OWNER), JSON.stringify({ pid: gone.pid, browser: 0 }))
-    const swept = sweepStaleProfiles()
+    const swept = sweepStaleProfiles(root)
     assert.ok(swept.includes(dead), "the profile whose owner is gone is swept")
     assert.ok(!swept.includes(live), "the profile of this live run is kept")
     assert.equal(existsSync(dead), false, "and its directory is removed")
@@ -248,6 +294,7 @@ test("a browser profile left by a dead run is swept, a live one is kept", { time
   } finally {
     rmSync(live, { recursive: true, force: true })
     rmSync(dead, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true })
   }
 })
 
