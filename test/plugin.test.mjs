@@ -7889,6 +7889,21 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // a second bracket segment that is a lift with this qualifier answers like its clause twin
     // (2026-12-28 re-review)
     ["a denial then a lift in one bracket", { code: 200, message: "签到成功，限流（未发生数据，一切正常）" }, "claimed"],
+    // the label rules hold in the clause as well, and a closing mark ends a clause only where a
+    // bracket was opened (2026-12-28 re-review)
+    ["a Latin label in the clause names another condition", { code: 200, message: "签到成功，系统繁忙 rate 已解除" }, "failed"],
+    ["a Latin label in the clause on a timeout", { code: 200, message: "签到成功，超时 quota 未触发" }, "failed"],
+    ["a full Latin label in the clause", { code: 200, message: "签到成功，限流 frequency 未触发" }, "claimed"],
+    ["a two-word Latin label in the clause", { code: 200, message: "签到成功，限流 rate limit 未触发" }, "claimed"],
+    ["a Latin label before a lift verb in the clause", { code: 200, message: "签到成功，限流 rate 已解除" }, "claimed"],
+    ["a Latin label before a window in the clause", { code: 200, message: "签到成功，风控 limit 冷却已过" }, "claimed"],
+    ["a stray closing mark does not end the clause", { code: 200, message: "签到成功，限流冷却已过）未解除" }, "failed"],
+    ["an opened bracket does end the clause", { code: 200, message: "签到成功，限流（冷却已过）未解除" }, "claimed"],
+    // 一切 is a lift qualifier for every family, not only the limit's
+    ["everything is normal for a busy system", { code: 200, message: "签到成功，系统繁忙（一切正常）" }, "claimed"],
+    // a bare number carries two dots at most; a `v` number does not
+    ["four dots look like an address", { code: 200, message: "签到成功，限流（2.1.3.4 未触发）" }, "failed"],
+    ["a v number may carry many dots", { code: 200, message: "签到成功，限流（v2.1.3.4.5 冷却已过）" }, "claimed"],
     ["a degree with no count, bracketed", { code: 200, message: "签到成功，频繁（已解除）" }, "failed"],
     // a space is not an edge in the lift head; a newline still is (2026-12-28 re-review)
     ["a window across a newline", { code: 200, message: "签到成功，限流冷却\n已过" }, "failed"],

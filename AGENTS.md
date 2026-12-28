@@ -129,8 +129,8 @@ sentence, that holds the current words (e.g. 限流/风控/限制/阈值/规则/
 系统/服务/维护/错误/超时/拥堵/网关 for a busy one) — mixed with adverbs (e.g. 已/均/都/还/尚/仍/完全/基本/彻底/
 自动/暂时) in any order,
 followed by a lift verb or adjective (正常/良好/无误/可控/稳定/尚可/恢复正常/解除/结束/完成/恢复/关闭/取消/
-跳过/处理/解决/剔除/清理/排除/到期/到/过 — the verbs are `LIFT_VERBS`, read by the clause arm and this
-arm), and not merely a noun short enough to fit: a deny-list
+跳过/处理/解决/剔除/清理/排除/修复/移除 — the verbs are `LIFT_VERBS`, read by the clause arm and this
+arm; 到期/到/过 are not in it, they are the separate expiry arm, which needs the window it names), and not merely a noun short enough to fit: a deny-list
 cannot cover the subjects, so 「限流（缓存服务正常）」, 「（支付通道正常）」, 「（告警已解除）」,
 「（风控模型正常）」, 「（白名单正常）」 refuse while 「（黑名单已清理）」, 「（冷却时间已结束）」,
 「（已恢复正常）」, 「（均已解除）」, 「（限制已解除）」, 「（冷却已过）」 lift (2026-12-28 re-review). A bare expiry verb needs the window it names, and its clause has
@@ -142,7 +142,7 @@ limit's own words; only 频繁 names a degree and asks its bracket to name what 
 a head noun, add it to `LIMIT_NOUNS`/`FREQ_NOUNS`/`BUSY_NOUNS` once; a lift verb goes into
 `LIFT_VERBS`, which the clause arm and the lift arm of `bracketDenies` read. A window noun has
 to be in the same family's noun list as it is in `WINDOW_WORDS`, or the bracket road cannot reach
-the clause's answer; a space inside a lift head is not an edge, a newline is; a closing bracket is an edge too (a word inside one ends its clause there), so 「限流（quota 冷却已过）」 lifts through the word it names. A label may open the bracket's denial, lift and expiry arms from one `labelSource(word)` at module scope: a version (`v2.1`, `2.1`, `v2.1-beta`; a bare number carries two dots at most, so 「10.10.0.1」 stays an address) or, for the limit's family only, its own Latin word (`rate(s)`, `limit(s)`, `rate limit`, `quota(s)`, `frequency`). A Latin word that is not version-shaped and not that word stays another subject (「（gateway 未触发）」 refuses), with one measured exception: 「（v8 未触发）」 is accepted as a version because it is spelled like one. A bare
+the clause's answer; a space inside a lift head is not an edge, a newline is; a closing bracket is an edge *only where one was opened* (「限流（quota 冷却已过）」 lifts through the word it names, while a stray 「限流冷却已过）未解除」 still refuses: the opener is looked for in the clause before the word as well as in the tail). A label may open the bracket's denial, lift and expiry arms *and the clause's* from one `labelSource(word)` at module scope — the clause head no longer swallows a bare Latin run, so 「系统繁忙 rate 已解除」 refuses exactly as 「系统繁忙（rate 已解除）」 does, and 「限流 frequency 未触发」 lifts as its bracket does: a version (`v2.1`, `2.1`, `v2.1-beta`; a bare number carries two dots at most, so 「10.10.0.1」 stays an address) or, for the limit's family only, its own Latin word (`rate(s)`, `limit(s)`, `rate limit(s)`, `quota(s)`, `frequency/frequencies`). A Latin word that is not version-shaped and not that word stays another subject (「（gateway 未触发）」 refuses), with one measured exception: 「（v8 未触发）」 is accepted as a version because it is spelled like one. A bare
 「（拦截正常）」, 「（拦截已解除）」 — any lift verb after a bare 拦截 — is vetoed by the later-assertion walk,
 which reads 拦截 as the asserted verb unless a noun of the machinery follows it
 (「（拦截规则已关闭）」); when editing this arm read the regex, not this paragraph. What puts it back is the verb of a
