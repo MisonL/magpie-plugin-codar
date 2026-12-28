@@ -7904,6 +7904,17 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // a bare number carries two dots at most; a `v` number does not
     ["four dots look like an address", { code: 200, message: "签到成功，限流（2.1.3.4 未触发）" }, "failed"],
     ["a v number may carry many dots", { code: 200, message: "签到成功，限流（v2.1.3.4.5 冷却已过）" }, "claimed"],
+    // a closing mark with no opener is not an edge and not content; a Latin word in front of
+    // the English disclaimer is the label or nothing (2026-12-28 re-review)
+    ["a lift behind a stray closing mark", { code: 200, message: "签到成功，限流正常）已解除" }, "claimed"],
+    ["a lift behind a rest word", { code: 200, message: "签到成功，限流正常已解除" }, "claimed"],
+    ["an expiry and a lift in one clause", { code: 200, message: "签到成功，限流冷却已过）已解除" }, "claimed"],
+    ["a closed bracket does not open a clause", { code: 200, message: "签到成功，（提示）限流冷却已过）未解除" }, "failed"],
+    ["another word before the English disclaimer", { code: 200, message: "签到成功，限流 ip is not in effect" }, "failed"],
+    ["a label before the English disclaimer", { code: 200, message: "签到成功，限流 rate is not in effect" }, "claimed"],
+    ["a hyphenated Latin label", { code: 200, message: "签到成功，限流 rate-limit 未触发" }, "claimed"],
+    ["an underscored Latin label, bracketed", { code: 200, message: "签到成功，限流（rate_limit 未触发）" }, "claimed"],
+    ["a joined Latin label", { code: 200, message: "签到成功，限流 ratelimit 未触发" }, "claimed"],
     ["a degree with no count, bracketed", { code: 200, message: "签到成功，频繁（已解除）" }, "failed"],
     // a space is not an edge in the lift head; a newline still is (2026-12-28 re-review)
     ["a window across a newline", { code: 200, message: "签到成功，限流冷却\n已过" }, "failed"],
