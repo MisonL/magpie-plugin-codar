@@ -23,6 +23,7 @@ import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
+import { fileURLToPath } from "node:url"
 import { join } from "node:path"
 import { after, test } from "node:test"
 
@@ -222,7 +223,7 @@ test("a run that drives no browser still sweeps the stale profiles", { timeout: 
     writeFileSync(join(dir, OWNER), JSON.stringify({ pid: 999_999, browser: 0 }))
     const child = spawnSync(
       process.execPath,
-      ["--test", "--test-name-pattern", "nothing matches this name", new URL(import.meta.url).pathname],
+      ["--test", "--test-name-pattern", "nothing matches this name", fileURLToPath(import.meta.url)],
       // under `node --test` the parent's NODE_TEST_CONTEXT would make this nested run a no-op
       // the child reads TMPDIR through os.tmpdir(), which is what the load-time sweep scans
       { env: { ...withoutTestContext(process.env), CODAR_UI_TESTS: "0", TMPDIR: root }, stdio: "ignore", timeout: 60_000 },

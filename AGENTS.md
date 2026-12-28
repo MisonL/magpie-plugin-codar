@@ -383,6 +383,10 @@ Each one has already cost an afternoon; the rule is what to do next time.
   test failed for the machine (2026-12-25). Ask until the observable changes, with a
   bound; and when a test pins a pair of changes, say which revert turns it red
   (reverting either half of f1bac65 alone kept that test green).
+- A scripted doc edit that opens the file for writing **before** it has verified its
+  replacements can leave the file empty: an assertion that fired mid-script truncated
+  CHANGELOG.md to 0 B out of 213,691 (2026-12-28, caught only because the pack figure
+  dropped by 75 kB). Write to `<name>.new`, assert its size, then rename.
 - Bun's `server.close()` does end an in-flight request (measured 2026-12-16:
   `page.close()` returned and the pending fetch failed with `ECONNRESET`).
 
