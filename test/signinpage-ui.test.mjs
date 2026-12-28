@@ -108,9 +108,18 @@ const alive = (pid) => {
 
 // isChrome guards a recycled pid: a browser started a day and a half ago is likely gone and
 // its number reused, and SIGKILLing whatever took it is worse than leaving a profile behind
-// (2026-12-28 re-review). On a platform without ps the group kill is tried as before.
+// (2026-12-28 re-review). Windows has no ps, so it asks tasklist the same question; a
+// platform that answers neither keeps the old behaviour (the group kill is tried).
 const isChrome = (pid) => {
-  if (process.platform === "win32") return true
+  if (process.platform === "win32") {
+    try {
+      const r = spawnSync("tasklist", ["/FI", `PID eq ${pid}`, "/NH", "/FO", "CSV"], { encoding: "utf8", timeout: 5000 })
+      if (r.status !== 0) return true
+      return /chrome/i.test(r.stdout || "")
+    } catch {
+      return true
+    }
+  }
   try {
     const r = spawnSync("/bin/ps", ["-p", String(pid), "-o", "comm="], { encoding: "utf8", timeout: 5000 })
     return r.status === 0 && /chrome|chromium/i.test(r.stdout || "")
@@ -226,10 +235,16 @@ test("a run that drives no browser still sweeps the stale profiles", { timeout: 
   }
 })
 
-test("a remembered pid that is not a browser is left running", { timeout: 60_000 }, async () => {
+test("a remembered pid that is not a browser is left running", { timeout: 60_000 }, async (t) => {
   // the owner of a marked profile is long gone and the browser number it recorded has been
   // recycled to something else: signalling that pid would kill an unrelated process, so the
   // sweep checks it is a Chrome first (2026-12-28 re-review)
+  // the guard asks the platform who owns a pid; where it cannot ask, it keeps the old
+  // behaviour and there is nothing here to assert
+  if (process.platform === "win32") {
+    const probe = spawnSync("tasklist", ["/FI", "PID eq 0", "/NH", "/FO", "CSV"], { encoding: "utf8", timeout: 10_000 })
+    if (probe.status !== 0) return t.skip("no tasklist, so no identity check to verify")
+  }
   const root = sweepRoot()
   const dir = mkdtempSync(join(root, "magpie-page-"))
   let decoy = null

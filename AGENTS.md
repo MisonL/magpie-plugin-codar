@@ -292,8 +292,9 @@ Each one has already cost an afternoon; the rule is what to do next time.
   and orphaned `Chrome Helper` processes. A run killed hard still leaves a
   browser and its profile behind (measured 2026-12-28: two lived 1.5 days);
   the next run sweeps the marked profiles whose owner pid is gone (a pid answering EPERM is
-  *alive*, and a remembered browser pid is killed only when `ps` says it is a Chrome, since pids
-  get recycled; a symlinked profile is unlinked, not followed), and the sweep runs even when the
+  *alive*, and a remembered browser pid is killed only when `ps` (or, on Windows, `tasklist`) says it is a
+  Chrome, since pids get recycled — a platform that answers neither keeps the group kill, and a row
+  that cannot ask skips with a reason; a symlinked profile is unlinked, not followed), and the sweep runs even when the
   file drives no browser, so do not clean them by hand — and `CODAR_UI_TESTS=0` skips the browser for a run that
   does not need it (`npm run test:ui` drives the page on its own). One Chrome now
   serves the whole file — measured 2026-12-28: 10 APFS `code_sign_clone` directories
