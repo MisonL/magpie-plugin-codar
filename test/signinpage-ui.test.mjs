@@ -107,26 +107,31 @@ const alive = (pid) => {
   }
 }
 
-// isChrome guards a recycled pid: a browser started a day and a half ago is likely gone and
-// its number reused, and SIGKILLing whatever took it is worse than leaving a profile behind
-// (2026-12-28 re-review). Windows has no ps, so it asks tasklist the same question; a
-// platform that answers neither keeps the old behaviour (the group kill is tried).
-const isChrome = (pid) => {
-  if (process.platform === "win32") {
-    try {
-      const r = spawnSync("tasklist", ["/FI", `PID eq ${pid}`, "/NH", "/FO", "CSV"], { encoding: "utf8", timeout: 5000 })
-      if (r.status !== 0) return true
-      return /chrome/i.test(r.stdout || "")
-    } catch {
-      return true
-    }
-  }
+// isChrome guards a recycled pid: a browser started a day and a half ago is likely gone and its
+// number reused, and SIGKILLing whatever took it is worse than leaving a profile behind
+// (2026-12-28 re-review). macOS and Linux answer with ps, Windows with tasklist; no answer at all
+// — a platform with neither, a command that failed — is treated as "not known to be a browser",
+// so the kill is withheld and only the profile directory is swept. One rule, both roads: the
+// first version of this returned true on Windows and SIGKILLed a process the test had just
+// started (CI run 52298560962).
+// identifyPid is the question the guard asks, held apart so a row can take the answer away: an
+// empty name means "this platform cannot say", and that is not permission to kill. The first
+// version answered "yes, a browser" whenever the command was missing, and answered so on
+// Windows, where it had no way to ask at all (2026-12-28 re-review).
+let identifyPid = (pid) => {
+  const [exe, args] = process.platform === "win32"
+    ? ["tasklist", ["/FI", `PID eq ${pid}`, "/NH", "/FO", "CSV"]]
+    : ["/bin/ps", ["-p", String(pid), "-o", "comm="]]
   try {
-    const r = spawnSync("/bin/ps", ["-p", String(pid), "-o", "comm="], { encoding: "utf8", timeout: 5000 })
-    return r.status === 0 && /chrome|chromium/i.test(r.stdout || "")
+    const r = spawnSync(exe, args, { encoding: "utf8", timeout: 5000 })
+    return r.status === 0 ? String(r.stdout || "") : ""
   } catch {
-    return true
+    return ""
   }
+}
+const isChrome = (pid) => {
+  const name = identifyPid(pid)
+  return name !== "" && /chrome|chromium/i.test(name)
 }
 
 // the sweep reads the temp directory, so it takes one as an argument: the tests point it at a
@@ -211,12 +216,13 @@ const untilNode = async (what, label, ms = 15_000) => {
   }
 }
 
-test("a run that drives no browser still sweeps the stale profiles", { timeout: 120_000 }, () => {
+test("a run that drives no browser still sweeps the stale profiles", { timeout: 120_000 }, async (t) => {
   // The sweep is what stops a hard-killed run's profile from sitting there for a day and a
   // half, and it runs at module load, before any browser is asked for: a CODAR_UI_TESTS=0 run
   // has no Chrome and must still clear the dead-owned ones (2026-12-28 re-review: the call sat
   // behind `if (CHROME)`, and no row could see the difference)
-  if (typeof Bun !== "undefined") return
+  // a silent `return` reads as coverage, which is the thing this file prints a reason to avoid
+  if (typeof Bun !== "undefined") return t.skip("the nested `node --test` road is Node's own")
   const root = sweepRoot()
   const dir = mkdtempSync(join(root, "magpie-page-"))
   try {
@@ -224,9 +230,14 @@ test("a run that drives no browser still sweeps the stale profiles", { timeout: 
     const child = spawnSync(
       process.execPath,
       ["--test", "--test-name-pattern", "nothing matches this name", fileURLToPath(import.meta.url)],
-      // under `node --test` the parent's NODE_TEST_CONTEXT would make this nested run a no-op
-      // the child reads TMPDIR through os.tmpdir(), which is what the load-time sweep scans
-      { env: { ...withoutTestContext(process.env), CODAR_UI_TESTS: "0", TMPDIR: root }, stdio: "ignore", timeout: 60_000 },
+      // the child finds its temp directory through os.tmpdir(), which is what the load-time
+      // sweep scans; that name is TMPDIR on macOS and Linux and TEMP on Windows (2026-12-28
+      // re-review: setting only TMPDIR made the nested run sweep the real temp dir there)
+      {
+        env: { ...withoutTestContext(process.env), CODAR_UI_TESTS: "0", TMPDIR: root, TMP: root, TEMP: root },
+        stdio: "ignore",
+        timeout: 60_000,
+      },
     )
     assert.equal(child.status, 0, `the no-browser run exited ${child.status}`)
     assert.equal(existsSync(dir), false, "its module load swept a profile whose owner is gone")
@@ -264,6 +275,39 @@ test("a remembered pid that is not a browser is left running", { timeout: 60_000
     await sleep(500)
     assert.equal(died, null, "a pid that ps says is not a Chrome is never signalled")
   } finally {
+    if (decoy) {
+      try {
+        process.kill(-decoy.pid, "SIGKILL")
+      } catch {
+        try { decoy.kill("SIGKILL") } catch {}
+      }
+    }
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("a pid the platform cannot name is left running too", { timeout: 60_000 }, async (t) => {
+  // "no answer" and "answer: not a browser" have to agree, and only a taken-away question shows
+  // that a missing ps or tasklist is not read as consent (2026-12-28 re-review)
+  const root = sweepRoot()
+  const dir = mkdtempSync(join(root, "magpie-page-"))
+  const asked = identifyPid
+  let decoy = null
+  try {
+    decoy = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(0), 30000)"], { stdio: "ignore", detached: true })
+    identifyPid = () => ""
+    writeFileSync(join(dir, OWNER), JSON.stringify({ pid: 999_999, browser: decoy.pid }))
+    const swept = sweepStaleProfiles(root)
+    assert.ok(swept.includes(dir), "the profile is still swept")
+    let died = null
+    decoy.once("exit", (code, sig) => {
+      died = sig ?? code
+    })
+    await sleep(500)
+    assert.equal(died, null, "a pid nobody could identify is not signalled either")
+  } finally {
+    identifyPid = asked
     if (decoy) {
       try {
         process.kill(-decoy.pid, "SIGKILL")

@@ -7950,6 +7950,15 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["an English assertion in the clause", { code: 200, message: "签到成功，限流 rate is not in effect but fired" }, "failed"],
     ["an English aside with a neutral tail", { code: 200, message: "签到成功，限流（rate is not in effect in this build）" }, "claimed"],
     ["a denial with a space the walk must see through", { code: 200, message: "签到成功，限流（未 触发）" }, "claimed"],
+    // The English verbs are read on the clause with its spacing kept, where a word boundary
+    // exists: 「whitelist」 is not 「hit」, and a negator five characters away excuses
+    // 「triggered」 (2026-12-28 re-review: the two alphabets shared one space-free pass, so an
+    // unrelated Latin word fired and 「rate is not yet triggered」 did not)
+    ["a Latin word that only holds a firing verb", { code: 200, message: "签到成功，限流（未触发）whitelist cleared" }, "claimed"],
+    ["a Latin word that only holds a firing verb, joined", { code: 200, message: "签到成功，限流（未触发）firewall on" }, "claimed"],
+    ["an English negation inside the window", { code: 200, message: "签到成功，限流 rate is not yet triggered" }, "claimed"],
+    ["an English negation the window cannot reach", { code: 200, message: "签到成功，限流 rate is not in effect but triggered" }, "failed"],
+    ["an English assertion after a Chinese denial", { code: 200, message: "签到成功，限流（未触发）but in effect" }, "failed"],
     ["a degree with no count, bracketed", { code: 200, message: "签到成功，频繁（已解除）" }, "failed"],
     // a space is not an edge in the lift head; a newline still is (2026-12-28 re-review)
     ["a window across a newline", { code: 200, message: "签到成功，限流冷却\n已过" }, "failed"],
