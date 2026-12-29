@@ -7964,12 +7964,46 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["an assertion after a full-width stop", { code: 200, message: "签到成功，限流 rate is not in effect。triggered" }, "failed"],
     ["an assertion after a full-width comma", { code: 200, message: "签到成功，限流 rate is not in effect，triggered" }, "failed"],
     ["an assertion in an identifier", { code: 200, message: "签到成功，限流（未触发）rate_limit_triggered" }, "failed"],
+    ["an assertion in a past-participle field", { code: 200, message: "签到成功，限流（未触发）auto_blocked" }, "failed"],
+    ["an assertion in a prefixed field", { code: 200, message: "签到成功，限流（未触发）already_fired" }, "failed"],
+    // the Han twin of the field name above: the two roads agree that the word fired, whichever
+    // alphabet it is written in (2026-12-29 re-review)
+    ["the same assertion in Han", { code: 200, message: "签到成功，限流（未触发）命中" }, "failed"],
     ["an assertion in an inflected form", { code: 200, message: "签到成功，限流（未触发）hitting the limit" }, "failed"],
     ["an inflected form the first cut missed", { code: 200, message: "签到成功，限流（未触发）applying to you" }, "failed"],
     // The excuse slice and the filler inside it, pinned from both sides (2026-12-29 re-review:
     // narrowing either changed no row, which is how a documented width hides an untested one)
     ["a negator inside the slice", { code: 200, message: "签到成功，限流 has not yet been triggered" }, "claimed"],
     ["a negator the sentence names", { code: 200, message: "签到成功，限流 is not currently in effect" }, "claimed"],
+    // one breach list for both roads: the compound road had read 突破/耗尽/超限 as assertions since
+    // 2026-12-25, the later-assertion road had not, so a lift in front turned the same verb from a
+    // refusal into a landed day (2026-12-29 review)
+    ["a breach behind a lift", { code: 200, message: "签到成功，限流已解除，阈值被突破" }, "failed"],
+    ["an exhausted quota behind a lift", { code: 200, message: "签到成功，限流已解除，配额已耗尽" }, "failed"],
+    ["the breach the clause denies", { code: 200, message: "签到成功，限流已解除，配额未耗尽" }, "claimed"],
+    ["a breach count, not a breach", { code: 200, message: "签到成功，限流已解除，突破次数已回落" }, "claimed"],
+    ["an English breach behind a lift", { code: 200, message: "签到成功，限流已解除，the rule tripped" }, "failed"],
+    ["the English breach the sentence denies", { code: 200, message: "签到成功，限流已解除，the limit was not reached" }, "claimed"],
+    // a scope word borrows the negation and asserts the verb; the reach is one clause with a word
+    // bound, not a character count, so a long adverb excuses and a far verb does not (2026-12-29
+    // review: the character bound made the length of an adverb decide the answer)
+    ["a scope word in front of the verb", { code: 200, message: "签到成功，限流已解除，not only hit" }, "failed"],
+    ["a long adverb still excuses", { code: 200, message: "签到成功，限流已解除，not simultaneously hit" }, "claimed"],
+    ["the negator too far from the verb", { code: 200, message: "签到成功，限流 is not enabled by default for most tenants and this tenant hit" }, "failed"],
+    // every dash width ends the reach, not the em dash alone (2026-12-29 review)
+    ["an en dash ends the reach", { code: 200, message: "签到成功，限流已解除，not – hit" }, "failed"],
+    ["a hyphen ends the reach", { code: 200, message: "签到成功，限流已解除，not - hit" }, "failed"],
+    // the same fix on the head window, which had only the ASCII marks: a negator in one clause may
+    // not silence the next clause's condition, whichever width the mark is (2026-12-29 review)
+    ["a negator across a full-width stop", { code: 200, message: "签到成功，限流 is not。系统繁忙" }, "failed"],
+    ["a negator across a full-width colon", { code: 200, message: "签到成功，限流 is not：系统繁忙" }, "failed"],
+    ["a negator across a bracket", { code: 200, message: "签到成功，限流 is not（系统繁忙）" }, "failed"],
+    // the noun-head veto in the other alphabet: a ratio or a counter is a measure the way 命中率 is,
+    // and the bare count with no noun is the shape still left over (2026-12-29 review)
+    ["an English measure noun", { code: 200, message: "签到成功，限流正常，hit ratio 已回落" }, "claimed"],
+    ["an English count", { code: 200, message: "签到成功，限流正常，trigger count is 0" }, "claimed"],
+    ["an English counter", { code: 200, message: "签到成功，限流正常，the hit counter reset" }, "claimed"],
+    ["a bare count with no noun", { code: 200, message: "签到成功，限流正常，hits 0" }, "failed"],
     ["a degree with no count, bracketed", { code: 200, message: "签到成功，频繁（已解除）" }, "failed"],
     // a space is not an edge in the lift head; a newline still is (2026-12-28 re-review)
     ["a window across a newline", { code: 200, message: "签到成功，限流冷却\n已过" }, "failed"],

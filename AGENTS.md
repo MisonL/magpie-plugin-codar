@@ -141,7 +141,27 @@ limit's own words; only 频繁 names a degree and asks its bracket to name what 
 a head noun, add it to `LIMIT_NOUNS`/`FREQ_NOUNS`/`BUSY_NOUNS` once; a lift verb goes into
 `LIFT_VERBS`, which the clause arm and the lift arm of `bracketDenies` read. A window noun has
 to be in the same family's noun list as it is in `WINDOW_WORDS`, or the bracket road cannot reach
-the clause's answer; a space inside a lift head is not an edge, a newline is; a closing bracket is an edge *only where one was opened* (「限流（quota 冷却已过）」 lifts through the word it names, while a stray 「限流冷却已过）未解除」 still refuses: the opener is counted rather than searched in the clause before the word (a bracket the same clause already closed is not an opener: 「（提示）限流冷却已过）未解除」 refuses), and a mark with no opener is removed from the clause before the arms read it, so 「限流正常）已解除」 is the lift its markless twin states). A label may open the bracket's denial, lift and expiry arms *and the clause's* from one `labelSource(word)` at module scope — the clause head no longer swallows a bare Latin run, so 「系统繁忙 rate 已解除」 refuses exactly as 「系统繁忙（rate 已解除）」 does, and 「限流 frequency 未触发」 lifts as its bracket does: a version (`v2.1`, `2.1`, `v2.1-beta`; a bare number carries two dots at most, so 「10.10.0.1」 stays an address) or, for the limit's family only, its own Latin word (`rate(s)`, `limit(s)`, `rate limit(s)` written with a space, a hyphen or an underscore, `quota(s)`, `frequency/frequencies`). The English disclaimer takes the same prefix rule as the Chinese one — its own words (`is`, `not`, `no`, `lifted`, …) or a label may stand in front of it, nothing else, so 「限流 rate is not in effect」 lifts where 「限流 ip is not in effect」 does not — and the bracket reads it too: 「限流（rate is not in effect）」, 「限流（is not in effect）」 and 「限流（rate limit is not in effect）」 lift while 「限流（gateway is not in effect）」 refuses; the label is one token before the English words, so its length does not matter (「限流 frequency is not in effect」 lifts), and the bracket's content cap (40) is what bounds a trailing qualifier — 「rate is not in effect in this build」 fits, a longer tail is another subject the cap refuses to read, the later-assertion walk knows that verb in either alphabet, so 「限流（rate is not in effect but triggered）」 refuses exactly as 「限流（未触发）但已触发」 does. The two alphabets are read on different texts, not on both: the Han verbs on the space-free clause, where 「（未 触发）」 is the denial it is, and the English verbs between letter boundaries on the clause with its spacing kept — one pass over both made 「whitelist」 fire on 「hit」 and let 「not yet triggered」 lose its 「not」, and an OR of the two readings is dominated by the one that sees more assertions (2026-12-28 re-review). The negator has to stand right before the verb in either language: 「no longer in effect」 excuses it, 「is not in effect but triggered」 does not, bounded by the 16-character slice in front of the verb and by *every* clause edge inside it — a full-width 「。」 is an edge as much as 「.」 is, and a filler that stopped only at the ASCII ones let 「is not in effect。triggered」 read as landed on the clause road while the bracket road refused it (2026-12-29 re-review) — the English boundary is a letter boundary, not `\b`, because an error field spelled `rate_limit_triggered` is one word to `\w` — and the look ahead past the state word is a *cap* (400 characters), not a window, with nothing claimed about what lies past it: a short one let the length of the bracket in front of a verb decide whether the verb was seen at all (「限流（rate is not in effect）…已触发」). A Latin word that is not version-shaped and not that word stays another subject (「（gateway 未触发）」 refuses), with one measured exception: 「（v8 未触发）」 is accepted as a version because it is spelled like one. A bare
+the clause's answer; a space inside a lift head is not an edge, a newline is; a closing bracket is an edge *only where one was opened* (「限流（quota 冷却已过）」 lifts through the word it names, while a stray 「限流冷却已过）未解除」 still refuses: the opener is counted rather than searched in the clause before the word (a bracket the same clause already closed is not an opener: 「（提示）限流冷却已过）未解除」 refuses), and a mark with no opener is removed from the clause before the arms read it, so 「限流正常）已解除」 is the lift its markless twin states). A label may open the bracket's denial, lift and expiry arms *and the clause's* from one `labelSource(word)` at module scope — the clause head no longer swallows a bare Latin run, so 「系统繁忙 rate 已解除」 refuses exactly as 「系统繁忙（rate 已解除）」 does, and 「限流 frequency 未触发」 lifts as its bracket does: a version (`v2.1`, `2.1`, `v2.1-beta`; a bare number carries two dots at most, so 「10.10.0.1」 stays an address) or, for the limit's family only, its own Latin word (`rate(s)`, `limit(s)`, `rate limit(s)` written with a space, a hyphen or an underscore, `quota(s)`, `frequency/frequencies`). The English disclaimer takes the same prefix rule as the Chinese one — its own words (`is`, `not`, `no`, `lifted`, …) or a label may stand in front of it, nothing else, so 「限流 rate is not in effect」 lifts where 「限流 ip is not in effect」 does not — and the bracket reads it too: 「限流（rate is not in effect）」, 「限流（is not in effect）」 and 「限流（rate limit is not in effect）」 lift while 「限流（gateway is not in effect）」 refuses; the label is one token before the English words, so its length does not matter (「限流 frequency is not in effect」 lifts), and the bracket's content cap (40) is what bounds a trailing qualifier — 「rate is not in effect in this build」 fits, a longer tail is another subject the cap refuses to read, the later-assertion walk knows that verb in either alphabet, so 「限流（rate is not in effect but triggered）」 refuses exactly as 「限流（未触发）但已触发」 does. The two alphabets are read on different texts, not on both: the Han verbs on the space-free clause, where 「（未 触发）」 is the denial it is, and the English verbs between letter boundaries on the clause with its spacing kept — one pass over both made 「whitelist」 fire on 「hit」 and let 「not yet triggered」 lose its 「not」, and an OR of the two readings is dominated by the one that sees more assertions (2026-12-28 re-review). The negator has to stand right before the verb in either language: 「no longer in effect」 excuses it,
+「is not in effect but triggered」 does not. How far back it may reach is the *clause* it stands in, cut
+by one shared set of marks (`NEG_STOP`): both widths of every clause mark, of the brackets, of the
+ellipsis and of the dash — the tail window had stopped at the em dash alone and the head window at
+none of the full-width marks, so 「限流已解除，not – hit」 was excused where 「not — hit」 was not, and
+「限流 is not。系统繁忙」 let one clause's negator silence the next clause's condition (2026-12-29
+review — the width of a mark was deciding the answer, this time on the expensive side) — and by
+*four words*: the bound counts words, not characters, because a character bound made 「not truly hit」
+land and 「not simultaneously hit」 refuse, which is the length of an adverb deciding a reading
+(2026-12-29 review); a scope word in front of the verb borrows the negation and asserts the verb, so
+「not only hit」 and 「not merely hit」 refuse while 「not yet hit」 and 「not been triggered」 do not.
+The verb list is one list for both roads that read it: 突破/击穿/耗尽/超限/超标/超出 had been assertions on
+the compound road since 2026-12-25 and were unknown to the later-assertion road, so
+「限流已解除，阈值被突破」 landed there while its bracket twin refused, and both roads now read
+`BREACH_HAN` + `FIRED_SHARED`
+with the English `trip/exceed/breach/exhaust/reached` forms beside them — and the noun-head veto takes
+次 as well as 数 (`触发次数已回落` is a measure), and its English twin reads `hit ratio`, `trigger count`,
+`the hit counter` the way 「命中率」 reads, which the Han veto could not see because the English verbs
+are read on the spaced text and the character after the verb there is always a space (2026-12-29
+review). The English boundary is a letter boundary, not `\b`, because an error field spelled
+`rate_limit_triggered` is one word to `\w` — and the look ahead past the state word is a *cap* (400 characters), not a window, with nothing claimed about what lies past it: a short one let the length of the bracket in front of a verb decide whether the verb was seen at all (「限流（rate is not in effect）…已触发」). A Latin word that is not version-shaped and not that word stays another subject (「（gateway 未触发）」 refuses), with one measured exception: 「（v8 未触发）」 is accepted as a version because it is spelled like one. A bare
 「（拦截正常）」, 「（拦截已解除）」 — any lift verb after a bare 拦截 — is vetoed by the later-assertion walk,
 which reads 拦截 as the asserted verb unless a noun of the machinery follows it
 (「（拦截规则已关闭）」); when editing this arm read the regex, not this paragraph. What puts it back is the verb of a
@@ -260,10 +280,12 @@ the unconditional outcome words, not the condition-tier prose, so 「限流已�
 (measured 2026-12-28, both trees — the row follows the vendor's own boolean, which is the shape
 AGENTS.md's order says a code-stated claim has). Whether that is the right split for a status
 endpoint has not been answered by a live body of that shape, so it stays a reading, not a bug.
-- **An English measure is read as an assertion.** The noun-head veto (「命中数 0」 is a count, not a
-predicate) is Han-only, so 「限流（未触发）hits 0」 and 「the hit counter reset」 refuse where the Chinese
-twin lands (measured 2026-12-29). The cheap side of the ledger, and no live English body of that
-shape has been seen; widening the veto to English nouns is what risks the expensive side.
+- **An English measure with no noun after it is still read as an assertion.** The veto now reads a
+measure noun in either alphabet (「触发次数已回落」, 「hit ratio 已回落」, 「the hit counter reset」 land — rows
+since 2026-12-29), but a bare count has no noun to read: 「限流正常，hits 0」 refuses, and so does an
+English verb followed by a Han word (「applying 该补丁后恢复」), because the veto looks for an English noun
+where the Han list would have looked for a Han head. Both are the cheap side of the ledger, and no
+live English body of either shape has been seen; a wider veto is what risks the expensive side.
 - **The check-in's success path** is claimed by the desktop at 09:32:3x
   Beijing every morning, about three seconds after the window opens, so a
   run from here never sees it. Two consecutive `until` values were exactly
@@ -388,6 +410,12 @@ Each one has already cost an afternoon; the rule is what to do next time.
   test failed for the machine (2026-12-25). Ask until the observable changes, with a
   bound; and when a test pins a pair of changes, say which revert turns it red
   (reverting either half of f1bac65 alone kept that test green).
+- A figure a script measures goes stale the moment anything it counts is edited afterwards:
+  `c9870e7` shipped 「1,422,275 B of 2,573,944 B」 while that commit's own test blobs were
+  1,422,348 B, because a three-line comment in `test/signinpage-ui.test.mjs` landed *after* the
+  convergence loop had stabilised (2026-12-29 review — found by re-deriving the numbers, not by
+  reading the prose). Re-run the measurement as the last step before `git add`, and let nothing else
+  touch a counted file after it.
 - A scripted doc edit that opens the file for writing **before** it has verified its
   replacements can leave the file empty: an assertion that fired mid-script truncated
   CHANGELOG.md to 0 B out of 213,691 (2026-12-28, caught only because the pack figure

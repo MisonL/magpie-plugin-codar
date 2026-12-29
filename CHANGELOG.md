@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The release docs tell the truth about their own order. The tag's `release-digest` job runs **after** `npm publish`, so the comparison it prints is a confirmation and the pre-publish local run is the gate; a difference found on the tag is a deprecation, and the step says so with the command that redirects `SHA256SUMS` out of the tree (which is also ignored now, so a hand-run `> SHA256SUMS` cannot ride into the next commit). `sha256sum -c SHA256SUMS` is run from `native/bin`, where the five names in it resolve: from the repository root every line reads NO SUCH FILE (measured 2026-12-23), which looks exactly like a broken digest. The issue-closing step no longer closes #9 and #10 as plainly completed — #9 and #11 are the 403 form of the vendor's client gate and #10 the 429 form, and a plain 429 keeps the vendor's own `Retry-After` by design, so the comment a release leaves has to say what changed and what was left. A fresh clone skips nine build-dependent tests (measured 2026-12-24 on a tree with no `native/bin`). In the README, the list the package carries (`lib/catalog.mjs`, generated, refreshed weekly) and the list the host is handed back marked as a fallback (its own table, so an outage cannot replace it) are two sentences instead of one, and the renewal note says what the vendor's `400 Token is not close to expiration` means for a sign-in that has run down.
 
-- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 55.3% of *this* tree re-packed with them put back (1,422,275 B of 2,573,944 B, measured 2026-12-29) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 212 kB of its 1,359,788 unpacked bytes, about 16% (read from the registry tarball 2026-12-29) — so the share grew because the suite did, not because the plugin did. The tarball is 379 kB and unpacks to 1.15 MB (1,151,613 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 742 kB packed and 2.57 MB unpacked (2,573,944 B; all measured 2026-12-29 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
+- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 55.2% of *this* tree re-packed with them put back (1,426,149 B of 2,585,859 B, measured 2026-12-29) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 212 kB of its 1,359,788 unpacked bytes, about 16% (read from the registry tarball 2026-12-29) — so the share grew because the suite did, not because the plugin did. The tarball is 382 kB and unpacks to 1.16 MB (1,159,654 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 746 kB packed and 2.59 MB unpacked (2,585,859 B; all measured 2026-12-29 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
 - The fallback catalog was regenerated as the vendor moved: `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `glm-5.4`, `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra`, `kimi-k3.1-pro` and `qwen4-max` came in, `gemini-4-argon`, `gemini-4-argon-official`, `glm-5.2`, `gpt-5.6-sol`, `gpt-6-sol` and `deepseek-v4-flash` went, and 23 records ship. Five GPT records' credit multiples moved with the vendor's prices on 2026-12-18, and `kimi-k3.1-pro`'s went 2.67 → 2.43 on 2026-12-23. `lib/catalog.mjs` is the fallback; the live read is primary.
 - The models hook caches the catalog per account for five minutes (keyed by credential, true LRU), so settings and model pickers stop waiting on a round trip; failed reads never fill it, and one credential's list is not reused for another.
 - The plugin declares no concurrency limit (`maxConcurrency` and the catalog's `max_concurrency` read are gone): the vendor's 429 reaches magpie as itself. Set a queue in provider settings if you know your account.
@@ -71,24 +71,86 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A test browser, its profile and a gate's scratch no longer outlive a run killed hard.** Two headless Chrome processes spawned by the browser suite sat for a day and a half after a run was killed with SIGKILL (no handler can run then; the windowed cleanup in `finally` never ran either), each still holding its `magpie-page-*` profile, and a `codar-tarball-*` scratch directory from the same night stayed empty (2026-12-28, reported by the system-disk check). `test/signinpage-ui.test.mjs` now records its test and browser pid in each profile, sweeps the marked profiles whose owner pid is gone before it starts (a live sibling run is left alone), kills its own browser groups and removes their profiles on `exit`, `SIGTERM`, `SIGINT` and `SIGHUP`; `scripts/tarball.mjs` writes a `.codar-owner` pid, sweeps dead-owned scratch and removes its own on the same signals. Both are pinned by a row, and `CODAR_UI_TESTS=0` remains the switch for a run that does not need the browser. One Chrome now serves the file instead of one per test (measured 2026-12-28: 10 `code_sign_clone` copies of the app bundle per run with one browser per test, 1 with the shared one; `CODAR_UI_REUSE=0` asks for a clean profile per test again), a skipped file prints `[ui] browser tests skipped: <reason>` with the real cause (the switch, no browser, the packed run, bun) rather than the stale one, and `npm run test:ui` drives the page on its own.
 
+- A thirty-third read, on what the re-review of c9870e7 found (2026-12-29 review): seven bullets — two
+  word lists that were not one list, a negator whose reach was counted in characters, a mark set that
+  differed between the two windows reading it, a veto that could not see across a space, a byte figure
+  that was true of an earlier tree, prose and comments that outlived their subject, and a rerun that
+  was not a failure.
+
+- **One breach list, not two.** 突破/击穿/耗尽/超限/超标/超出 have been assertions on the compound road
+  since 2026-12-25 (「限流阈值被击穿」 refuses, pinned), and the later-assertion road had never heard of
+  them, so the *same verb* answered two ways depending on whether a lift stood in front of it:
+  「限流已解除，阈值被突破」, 「…配额已耗尽」, 「…阈值超限」 and 「…the rule tripped」 read as **landed** on
+  the clause road while 「限流（已解除，阈值被突破）」 refused — the expensive direction (the card tells a
+  person today's points landed on a day the limit fired). `BREACH_HAN` is now spelled once and read by
+  both `FIRED_HAN` and `STATE_CONDITION_ACTED`, and the English road gained `trip/exceed/breach/exhaust/reached`.
+
+- **The excuse was bounded by characters, and the characters were an adverb.** 「限流已解除，not truly
+  hit」 (7 filler characters) landed while 「…not simultaneously hit」 (16) refused — the same denial,
+  read differently because the adverb was long. The reach is now the *clause* the negator stands in
+  (`negSegment`) and at most `MAX_NEG_WORDS` = 4 words, so an adverb of any length excuses and a verb
+  belonging to a later thought does not; and a scope word in front of the verb borrows the negation, so
+  「not only hit」 and 「not merely hit」 refuse where 「not yet hit」 excuses (both from this review).
+
+- **The two windows that ask "is this negator still in the clause?" now use one set of marks.** The
+  tail window had gained the full-width marks in c9870e7; its head twin had not, and read only
+  `[^.!?;:,,\n]` — so 「限流 is not。系统繁忙」, 「…：系统繁忙」 and 「…（系统繁忙）」 let one clause's negator
+  silence the next clause's condition, while the same sentence with a half-width stop refused. The
+  review found the en-dash/hyphen half of it (「not – hit」 excused, 「not — hit」 not); the head window
+  was the sibling nobody probed, and it was the expensive side. One `NEG_STOP` now cuts both, a quote
+  deliberately absent so `isn't` survives to the verb it negates, and eleven rows pin the marks.
+
+- **A measure in one alphabet is a measure in the other.** The noun-head veto read the character right
+  after the verb, and the English verbs are read on the *spaced* text, so the character it saw was
+  always a space: 「限流正常，hit ratio 已回落」, 「trigger count is 0」 and 「the hit counter reset」 refused
+  where 「命中率已回落」 and 「触发次数已回落」 landed. The veto now steps over the space and reads an English
+  measure noun, and 次 joined the Han head list. What is left is documented rather than widened: a bare
+  count with no noun (「hits 0」) and an English verb followed by a Han word (「applying 该补丁后恢复」) still
+  refuse — the cheap side, with a row each so the gap is measured rather than remembered.
+
+- **A byte figure true of the previous tree.** c9870e7's size bullet says the suite is 1,422,275 B of
+  2,573,944 B; that commit's own test blobs are 1,422,348 B, 73 more. The convergence loop had run
+  *before* a three-line comment in `test/signinpage-ui.test.mjs` landed, and the as-ships half of the
+  figures was unaffected because `test/` is not packed — which is why nothing else noticed. The
+  review re-derived the numbers from the commit's blobs and caught it; the method is now a trap in
+  AGENTS.md: measure last, edit nothing after it.
+
+- **Prose and comments that outlived their subject.** The `assertedTail` block carried the same
+  2026-12-28 sentence twice, which is how a list gets a second spelling; three of the forms the
+  thirty-second read named (`auto_blocked`, `already_fired`, and the Han twin 「限流（未触发）命中」) had no
+  row at all, and the two known-unknown shapes were written as "measured" with nothing in the suite to
+  measure them — five rows now exist and each is red under the mutation it names; that read also
+  attributed the 12→16 widening to the re-review of a9aa07c when `git log -S` says 1e60f18 did it on
+  the re-review of 7498b41, and claimed the parent had read the Han forms as refusals without having
+  run one — both fixed here, and the Han twin is now a row rather than a sentence.
+
+- **A red mark that was never a red test.** Run 52409354838, whose commit (`11ea9a3`) was amended away,
+  shows failure on the branch, and the jobs that failed are `macos` and `bun (macos-latest)` with
+  `steps: 0` and no log — the starved hosted runner of AGENTS.md's trap, not a defect to fix. Run
+  52416631503 (`c9870e7`) lost `macos` the same way; every other job of both runs passed, and
+  `gh run rerun --failed` is the whole answer.
+
 - A thirty-second read, on what the re-review of 1e60f18 found (2026-12-29 re-review): four bullets —
   a filler that stopped at the ASCII punctuation only, a boundary that hid the verb in a field name, a
   documented width no row reached, and a number whose referent read as somebody else's.
 
-- **The excuse filler crossed a full-width stop.** The re-review of a9aa07c widened the look-back
-  before a firing verb from 12 characters to 16, and the filler inside it excluded only ASCII
+- **The excuse filler crossed a full-width stop.** The look-back widened to 16 characters in
+  1e60f18, on the re-review of 7498b41, and the filler inside it excluded only ASCII
   `,.;:!?()` — so 「限流 rate is not in effect。triggered」, 「…，triggered」, 「…；triggered」,
   「…：hit」, 「…、triggered」 and 「…—triggered」 all read as **landed** where the same sentence with a
   half-width `.` refused and where the bracket road refused: a stop is a harder edge than `but`, and
   the mark's width was deciding the answer (expensive direction, new in 1e60f18). The class now
   excludes 「。，；：！？、—」 and a newline.
 
-- **`\b` hid the verbs that are written with one.** The same review's 「限流（未触发）rate_limit_triggered」,
+- **`\b` hid the verbs that are written with one.** This round's 「限流（未触发）rate_limit_triggered」,
   「auto_blocked」 and 「already_fired」 landed because `_` is a word character, and 「hitting the
-  limit」 and 「applying to you」 landed because the stems allowed none of those inflections — the
-  parent read them all as refusals. The boundary is a letter boundary now (`(?<![A-Za-z]) … (?![A-Za-z])`),
-  which still refuses to see `hit` inside 「whitelist」, and the stems tolerate the form a log line
-  uses. What the letter boundary does *not* fix is recorded as a known unknown: the noun-head veto
+  limit」 and 「applying to you」 landed because the stems allowed none of those inflections — while the
+  same sentence written in Han, 「限流（未触发）命中」, refused on the parent too, which is the agreement these
+  rows exist to keep. The boundary is a letter boundary now
+  (`(?<![A-Za-z]) … (?![A-Za-z])`), which still refuses to see `hit` inside 「whitelist」, and the
+  stems tolerate the form a log line uses: dropping the `fir…ing` stem turns 「an assertion in a
+  prefixed field」 red, dropping `命中` from the Han list turns 「the same assertion in Han」 red, and
+  putting `\b` back turns 「an assertion in an identifier」 red. What the letter boundary does *not* fix is recorded as a known unknown: the noun-head veto
   (「命中数 0」 is a measure) is Han-only, so 「hits 0」 refuses — the cheap side, and widening it is
   what risks the expensive one.
 
