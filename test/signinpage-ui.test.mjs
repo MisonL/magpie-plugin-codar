@@ -131,6 +131,10 @@ let identifyPid = (pid) => {
 }
 const isChrome = (pid) => {
   const name = identifyPid(pid)
+  // The regex refuses an empty name on its own, so this clause states the rule rather than
+  // enforcing it: a pid the platform cannot name is not a browser. The row that swaps the seam for
+  // one that answers nothing stays green either way (2026-12-29 re-review, which is why the
+  // sentence here says "defence in depth" and not "the guard").
   return name !== "" && /chrome|chromium/i.test(name)
 }
 

@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The release docs tell the truth about their own order. The tag's `release-digest` job runs **after** `npm publish`, so the comparison it prints is a confirmation and the pre-publish local run is the gate; a difference found on the tag is a deprecation, and the step says so with the command that redirects `SHA256SUMS` out of the tree (which is also ignored now, so a hand-run `> SHA256SUMS` cannot ride into the next commit). `sha256sum -c SHA256SUMS` is run from `native/bin`, where the five names in it resolve: from the repository root every line reads NO SUCH FILE (measured 2026-12-23), which looks exactly like a broken digest. The issue-closing step no longer closes #9 and #10 as plainly completed — #9 and #11 are the 403 form of the vendor's client gate and #10 the 429 form, and a plain 429 keeps the vendor's own `Retry-After` by design, so the comment a release leaves has to say what changed and what was left. A fresh clone skips nine build-dependent tests (measured 2026-12-24 on a tree with no `native/bin`). In the README, the list the package carries (`lib/catalog.mjs`, generated, refreshed weekly) and the list the host is handed back marked as a fallback (its own table, so an outage cannot replace it) are two sentences instead of one, and the renewal note says what the vendor's `400 Token is not close to expiration` means for a sign-in that has run down.
 
-- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 55.3% of the unpacked bytes of a package that still carried them (1,420,694 B of 2,568,328 B, measured 2026-12-28) and no user imports them, so the tarball is 378 kB and unpacks to 1.15 MB (1,147,580 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 740 kB packed and 2.57 MB unpacked (2,568,328 B; all measured 2026-12-28 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
+- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 55.3% of *this* tree re-packed with them put back (1,422,275 B of 2,573,944 B, measured 2026-12-29) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 212 kB of its 1,359,788 unpacked bytes, about 16% (read from the registry tarball 2026-12-29) — so the share grew because the suite did, not because the plugin did. The tarball is 379 kB and unpacks to 1.15 MB (1,151,613 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 742 kB packed and 2.57 MB unpacked (2,573,944 B; all measured 2026-12-29 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
 - The fallback catalog was regenerated as the vendor moved: `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `glm-5.4`, `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra`, `kimi-k3.1-pro` and `qwen4-max` came in, `gemini-4-argon`, `gemini-4-argon-official`, `glm-5.2`, `gpt-5.6-sol`, `gpt-6-sol` and `deepseek-v4-flash` went, and 23 records ship. Five GPT records' credit multiples moved with the vendor's prices on 2026-12-18, and `kimi-k3.1-pro`'s went 2.67 → 2.43 on 2026-12-23. `lib/catalog.mjs` is the fallback; the live read is primary.
 - The models hook caches the catalog per account for five minutes (keyed by credential, true LRU), so settings and model pickers stop waiting on a round trip; failed reads never fill it, and one credential's list is not reused for another.
 - The plugin declares no concurrency limit (`maxConcurrency` and the catalog's `max_concurrency` read are gone): the vendor's 429 reaches magpie as itself. Set a queue in provider settings if you know your account.
@@ -71,6 +71,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A test browser, its profile and a gate's scratch no longer outlive a run killed hard.** Two headless Chrome processes spawned by the browser suite sat for a day and a half after a run was killed with SIGKILL (no handler can run then; the windowed cleanup in `finally` never ran either), each still holding its `magpie-page-*` profile, and a `codar-tarball-*` scratch directory from the same night stayed empty (2026-12-28, reported by the system-disk check). `test/signinpage-ui.test.mjs` now records its test and browser pid in each profile, sweeps the marked profiles whose owner pid is gone before it starts (a live sibling run is left alone), kills its own browser groups and removes their profiles on `exit`, `SIGTERM`, `SIGINT` and `SIGHUP`; `scripts/tarball.mjs` writes a `.codar-owner` pid, sweeps dead-owned scratch and removes its own on the same signals. Both are pinned by a row, and `CODAR_UI_TESTS=0` remains the switch for a run that does not need the browser. One Chrome now serves the file instead of one per test (measured 2026-12-28: 10 `code_sign_clone` copies of the app bundle per run with one browser per test, 1 with the shared one; `CODAR_UI_REUSE=0` asks for a clean profile per test again), a skipped file prints `[ui] browser tests skipped: <reason>` with the real cause (the switch, no browser, the packed run, bun) rather than the stale one, and `npm run test:ui` drives the page on its own.
 
+- A thirty-second read, on what the re-review of 1e60f18 found (2026-12-29 re-review): four bullets —
+  a filler that stopped at the ASCII punctuation only, a boundary that hid the verb in a field name, a
+  documented width no row reached, and a number whose referent read as somebody else's.
+
+- **The excuse filler crossed a full-width stop.** The re-review of a9aa07c widened the look-back
+  before a firing verb from 12 characters to 16, and the filler inside it excluded only ASCII
+  `,.;:!?()` — so 「限流 rate is not in effect。triggered」, 「…，triggered」, 「…；triggered」,
+  「…：hit」, 「…、triggered」 and 「…—triggered」 all read as **landed** where the same sentence with a
+  half-width `.` refused and where the bracket road refused: a stop is a harder edge than `but`, and
+  the mark's width was deciding the answer (expensive direction, new in 1e60f18). The class now
+  excludes 「。，；：！？、—」 and a newline.
+
+- **`\b` hid the verbs that are written with one.** The same review's 「限流（未触发）rate_limit_triggered」,
+  「auto_blocked」 and 「already_fired」 landed because `_` is a word character, and 「hitting the
+  limit」 and 「applying to you」 landed because the stems allowed none of those inflections — the
+  parent read them all as refusals. The boundary is a letter boundary now (`(?<![A-Za-z]) … (?![A-Za-z])`),
+  which still refuses to see `hit` inside 「whitelist」, and the stems tolerate the form a log line
+  uses. What the letter boundary does *not* fix is recorded as a known unknown: the noun-head veto
+  (「命中数 0」 is a measure) is Han-only, so 「hits 0」 refuses — the cheap side, and widening it is
+  what risks the expensive one.
+
+- **A documented width needs a row on each side of it.** Narrowing the slice 16 → 12 and the filler
+  13 → 9 each changed no row: the sentence the comment names (「is not currently in effect」) was in no
+  table. Two rows now sit inside the window and outside it, and each of the two mutations turns one
+  red — which is also the pattern the thirtieth read's own bullet promised and had not delivered for
+  the 400-character cap.
+
+- **Two claims in the docs were about the wrong thing.** The size bullet said the suite is 55.3% of
+  「a package that still carried them」, which reads as the published 0.3.4; it is *this* tree re-packed
+  with the entries appended (0.3.4's own share is 212 kB of 1,359,788 B, about 16%, measured from the
+  registry tarball). The `isChrome` comment credited its `name !== ""` clause with the withholding,
+  but an empty name already fails the regex — the clause states the rule and is kept for that; the
+  sentence says so. And the Windows half, which no macOS run could reach, is now closed by the
+  evidence: run 52322327033 failed `its module load swept a profile whose owner is gone` at `a9aa07c`,
+  and the `windows` and `bun (windows-latest)` jobs of `1e60f18` both passed.
+
 - A thirty-first read, on what the re-review of 7498b41 found (2026-12-28 re-review): five bullets —
   two alphabets forced into one pass, an excuse that lost to the reading without its spaces, a
   guard that consented when it could not ask, a temp directory under another name, and a row that
@@ -115,7 +151,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A thirtieth read, on what the re-review of da6ac67 found (2026-12-28 re-review): seven bullets — an
   English verb the assertion walk could not see, a bound pinned only from one side, a future word
-  dropped without being asked, a sweep no row could reach, and a fixture namespace two runs shared.
+  dropped without being asked, a sweep no row could reach, a fixture namespace two runs shared, a pid
+  guard that had no way to ask on Windows, and a nested run handed a POSIX-only path.
 
 - **The later-assertion walk learned the English verb.** The trailing qualifier added to the
   bracket's English arm opened with the alphabet of an assertion: 「限流（rate is not in effect but
@@ -463,7 +500,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The re-review of that round caught the new words over-reaching, which is the same defect in the other direction: `不存在` and `invalid` on their own turned an aside into a refusal — 「今日已签到，不存在重复领取」 answered 签到失败, and "Code sent (invalid numbers are skipped)" and 「验证码已发送（本通道不存在延迟）」 answered 429 — while the day-open list had no subject, so 「今天已签到，昨天还没签到」 and "Checked in successfully. The bonus is not claimed yet." denied a day that had landed and magpie retried a claim that had gone through, every 30 minutes. Both lists now name their object (the send, the phone number, today or this window's opening), the day's own claim outranks a denial sitting elsewhere in the sentence, and a window that has not opened (「活动尚未开始」, "The check-in is not open yet") states the day open instead of settling it. The card's check-in row now asks the same two lists rather than the four boolean spellings alone, so `{isSigned:true, message:"今天还没有签到"}` no longer draws 「今天已领」 over the check-in's `failed`, `{isSigned:false, message:"今天已签到"}` no longer offers a claim the vendor stated as gone, and a sentence about another day (「昨天已签到」, 「活动奖励已领取」) moves neither way.
 - The credential left the two remaining module-level maps — the shared renewal and the in-flight check-in — which are keyed by its digest like the rest.
 - The sign-in page waits its own turn instead of asking over an open poll (a refresh answered the new code with 「上一次请求尚未完成」), keeps a parked failure's veil from dimming a code that still works, bounds a scene by what a poll may carry at `/qr` as well as `/status`, and ends on a 413 or the listener's refusal of the request itself (a name past its bound, marked `invalid`) rather than retrying it forever.
-- `scripts/catalog.mjs`'s header told the reader that an unsendable token falls back to the anonymous read; the code has refused one with exit 2 since 2026-12-15, and a test pins that. The package's recorded sizes are the numbers `npm pack` gives on this tree (378 kB packed, 1,147,580 B unpacked, 740 kB packed with the suite put back — the same measurement as the package bullet above).
+- `scripts/catalog.mjs`'s header told the reader that an unsendable token falls back to the anonymous read; the code has refused one with exit 2 since 2026-12-15, and a test pins that. The package's recorded sizes are the numbers `npm pack` gives on this tree (378 kB packed, 1,147,580 B unpacked, 740 kB packed with the suite put back; the tree has moved since, and the bullet at the top of this file carries the current measurement — this one is kept as the reading of its own date).
 
 - The provider list's echo scan is memoized by a digest of the key and the fields (eight entries, oldest out first; the digest is one-way but lives as long as the host process): repeated renders of the same 23-model table measured about 1.8 ms each instead of 11 ms on this machine (2026-12-21 review).
 - The fallback transport's bound follows the answer's form: a streamed answer's silence after its head is measured by the stream's own bound, the same switch the proxy path makes, so a chat answer that pauses between chunks is not cut as "no answer in time" where the proxy answered; a refusal head keeps the caller's short bound, and a refusal body read with text() is capped by the caller's own ceiling and fails with the shared `answer_too_large` shape.

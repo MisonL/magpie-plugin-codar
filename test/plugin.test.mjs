@@ -7959,6 +7959,17 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["an English negation inside the window", { code: 200, message: "签到成功，限流 rate is not yet triggered" }, "claimed"],
     ["an English negation the window cannot reach", { code: 200, message: "签到成功，限流 rate is not in effect but triggered" }, "failed"],
     ["an English assertion after a Chinese denial", { code: 200, message: "签到成功，限流（未触发）but in effect" }, "failed"],
+    // the excuse filler stops at every clause edge, not only the ASCII ones, and the English
+    // boundary is a letter boundary so a field name still reads (2026-12-29 re-review)
+    ["an assertion after a full-width stop", { code: 200, message: "签到成功，限流 rate is not in effect。triggered" }, "failed"],
+    ["an assertion after a full-width comma", { code: 200, message: "签到成功，限流 rate is not in effect，triggered" }, "failed"],
+    ["an assertion in an identifier", { code: 200, message: "签到成功，限流（未触发）rate_limit_triggered" }, "failed"],
+    ["an assertion in an inflected form", { code: 200, message: "签到成功，限流（未触发）hitting the limit" }, "failed"],
+    ["an inflected form the first cut missed", { code: 200, message: "签到成功，限流（未触发）applying to you" }, "failed"],
+    // The excuse slice and the filler inside it, pinned from both sides (2026-12-29 re-review:
+    // narrowing either changed no row, which is how a documented width hides an untested one)
+    ["a negator inside the slice", { code: 200, message: "签到成功，限流 has not yet been triggered" }, "claimed"],
+    ["a negator the sentence names", { code: 200, message: "签到成功，限流 is not currently in effect" }, "claimed"],
     ["a degree with no count, bracketed", { code: 200, message: "签到成功，频繁（已解除）" }, "failed"],
     // a space is not an edge in the lift head; a newline still is (2026-12-28 re-review)
     ["a window across a newline", { code: 200, message: "签到成功，限流冷却\n已过" }, "failed"],
