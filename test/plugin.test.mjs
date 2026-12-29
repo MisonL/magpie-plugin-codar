@@ -8004,6 +8004,39 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["an English count", { code: 200, message: "签到成功，限流正常，trigger count is 0" }, "claimed"],
     ["an English counter", { code: 200, message: "签到成功，限流正常，the hit counter reset" }, "claimed"],
     ["a bare count with no noun", { code: 200, message: "签到成功，限流正常，hits 0" }, "failed"],
+    // the conjunction in the join is a veto word like but: one word decided the day
+    // (2026-12-29 review — 「…and triggered」 landed where 「…but triggered」 refused)
+    ["a joined clause behind the negation", { code: 200, message: "签到成功，rate limit is not in effect and triggered" }, "failed"],
+    ["a so-joined thought in front of the word", { code: 200, message: "签到成功，no timeout so rate limit hit" }, "failed"],
+    // the head window's bound is two words: a denial right before the word excuses it, the negator
+    // of an earlier thought does not reach across three (2026-12-29 review)
+    ["a denial right before the word", { code: 200, message: "签到成功，no rate limit applied" }, "claimed"],
+    ["a temporal clause in front of the word", { code: 200, message: "签到成功，not long after the rate limit hit" }, "failed"],
+    ["the negator of another thought", { code: 200, message: "签到成功，without a token the rate limit hit" }, "failed"],
+    // a breach verb has to name this account's machinery, or somebody else's number reads as this
+    // account's breach (2026-12-29 review)
+    ["a breach of somebody else's number", { code: 200, message: "签到成功，限流已解除，汇率超标" }, "claimed"],
+    ["another bill exceeding its budget", { code: 200, message: "签到成功，限流已解除，今日费用超出预算" }, "claimed"],
+    // the demotion guard is one guard on both roads now: the compound road had read 「超出可控」 as a
+    // measure since 2026-12-25 while the assertion road refused the same predicate
+    ["a measure behind a lift", { code: 200, message: "签到成功，限流已解除，阈值超出可控范围" }, "claimed"],
+    // a contraction reaches the same arms its spelled-out twin does (2026-12-29 review)
+    ["a contraction in the bracket", { code: 200, message: "签到成功，限流（isn't in effect）" }, "claimed"],
+    ["a contraction on the clause road", { code: 200, message: "签到成功，限流 isn't in effect" }, "claimed"],
+    // 「not so much as hit」 is the negator's own idiom, and neither…nor is a denial in one word
+    ["the idiom the negator owns", { code: 200, message: "签到成功，rate limit not so much as hit" }, "claimed"],
+    ["a neither denial", { code: 200, message: "签到成功，rate limit neither hit nor exceeded" }, "claimed"],
+    ["the same denial in the bracket", { code: 200, message: "签到成功，限流（neither hit nor exceeded）" }, "claimed"],
+    // the shape the measure veto leaves: an English verb whose object is a Han word has no English
+    // noun to read (2026-12-29 review)
+    ["an English verb before a Han word", { code: 200, message: "签到成功，限流正常，applying 该补丁后恢复" }, "failed"],
+    // four words of denial still excuse the verb: the reach's near side, pinned (2026-12-29 review;
+    // its far side is a documented unknown — every five-word sentence we could write is a denial,
+    // and a row that pins a wrong refusal would pin a mistake)
+    ["a four-word reach still excuses", { code: 200, message: "签到成功，限流 is not a rule this gateway hit" }, "claimed"],
+    // measured gaps, pinned so a change has to face them (2026-12-29 review)
+    ["a negator after the verb", { code: 200, message: "签到成功，rate limit hit? no" }, "failed"],
+    ["a hyphenated denial", { code: 200, message: "签到成功，rate limit no-hit day" }, "failed"],
     ["a degree with no count, bracketed", { code: 200, message: "签到成功，频繁（已解除）" }, "failed"],
     // a space is not an edge in the lift head; a newline still is (2026-12-28 re-review)
     ["a window across a newline", { code: 200, message: "签到成功，限流冷却\n已过" }, "failed"],

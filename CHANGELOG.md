@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The release docs tell the truth about their own order. The tag's `release-digest` job runs **after** `npm publish`, so the comparison it prints is a confirmation and the pre-publish local run is the gate; a difference found on the tag is a deprecation, and the step says so with the command that redirects `SHA256SUMS` out of the tree (which is also ignored now, so a hand-run `> SHA256SUMS` cannot ride into the next commit). `sha256sum -c SHA256SUMS` is run from `native/bin`, where the five names in it resolve: from the repository root every line reads NO SUCH FILE (measured 2026-12-23), which looks exactly like a broken digest. The issue-closing step no longer closes #9 and #10 as plainly completed — #9 and #11 are the 403 form of the vendor's client gate and #10 the 429 form, and a plain 429 keeps the vendor's own `Retry-After` by design, so the comment a release leaves has to say what changed and what was left. A fresh clone skips nine build-dependent tests (measured 2026-12-24 on a tree with no `native/bin`). In the README, the list the package carries (`lib/catalog.mjs`, generated, refreshed weekly) and the list the host is handed back marked as a fallback (its own table, so an outage cannot replace it) are two sentences instead of one, and the renewal note says what the vendor's `400 Token is not close to expiration` means for a sign-in that has run down.
 
-- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 55.2% of *this* tree re-packed with them put back (1,426,149 B of 2,585,859 B, measured 2026-12-29) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 212 kB of its 1,359,788 unpacked bytes, about 16% (read from the registry tarball 2026-12-29) — so the share grew because the suite did, not because the plugin did. The tarball is 382 kB and unpacks to 1.16 MB (1,159,654 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 746 kB packed and 2.59 MB unpacked (2,585,859 B; all measured 2026-12-29 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
+- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 55.1% of *this* tree re-packed with them put back (1,429,641 B of 2,596,850 B, measured 2026-12-29) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 385 kB and unpacks to 1.17 MB (1,167,153 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 749 kB packed and 2.60 MB unpacked (2,596,850 B; all measured 2026-12-29 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
 - The fallback catalog was regenerated as the vendor moved: `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `glm-5.4`, `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra`, `kimi-k3.1-pro` and `qwen4-max` came in, `gemini-4-argon`, `gemini-4-argon-official`, `glm-5.2`, `gpt-5.6-sol`, `gpt-6-sol` and `deepseek-v4-flash` went, and 23 records ship. Five GPT records' credit multiples moved with the vendor's prices on 2026-12-18, and `kimi-k3.1-pro`'s went 2.67 → 2.43 on 2026-12-23. `lib/catalog.mjs` is the fallback; the live read is primary.
 - The models hook caches the catalog per account for five minutes (keyed by credential, true LRU), so settings and model pickers stop waiting on a round trip; failed reads never fill it, and one credential's list is not reused for another.
 - The plugin declares no concurrency limit (`maxConcurrency` and the catalog's `max_concurrency` read are gone): the vendor's 429 reaches magpie as itself. Set a queue in provider settings if you know your account.
@@ -71,6 +71,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A test browser, its profile and a gate's scratch no longer outlive a run killed hard.** Two headless Chrome processes spawned by the browser suite sat for a day and a half after a run was killed with SIGKILL (no handler can run then; the windowed cleanup in `finally` never ran either), each still holding its `magpie-page-*` profile, and a `codar-tarball-*` scratch directory from the same night stayed empty (2026-12-28, reported by the system-disk check). `test/signinpage-ui.test.mjs` now records its test and browser pid in each profile, sweeps the marked profiles whose owner pid is gone before it starts (a live sibling run is left alone), kills its own browser groups and removes their profiles on `exit`, `SIGTERM`, `SIGINT` and `SIGHUP`; `scripts/tarball.mjs` writes a `.codar-owner` pid, sweeps dead-owned scratch and removes its own on the same signals. Both are pinned by a row, and `CODAR_UI_TESTS=0` remains the switch for a run that does not need the browser. One Chrome now serves the file instead of one per test (measured 2026-12-28: 10 `code_sign_clone` copies of the app bundle per run with one browser per test, 1 with the shared one; `CODAR_UI_REUSE=0` asks for a clean profile per test again), a skipped file prints `[ui] browser tests skipped: <reason>` with the real cause (the switch, no browser, the packed run, bun) rather than the stale one, and `npm run test:ui` drives the page on its own.
 
+- A thirty-fourth read, on what the re-review of 9eb8ffc found (2026-12-29 review): eight bullets — a
+  conjunction that was not a veto word, a reach that answered for another thought's negator, a breach
+  that read anybody's number, a guard one road had and one road had not, contractions and idioms the
+  arms could not spell, a share built from two different measurements, claims the record made without
+  the rows to carry them, and two gaps pinned instead of widened.
+
+- **The conjunction in the join was not a veto word.** 「rate limit is not in effect but triggered」
+  refused and 「rate limit is not in effect **and** triggered」 landed — one word decided whether the
+  day was claimed (the bracket twin refused both). `and`, `so` and `or` joined `NEG_VETO`, and the
+  「so」 that vetoes must not eat the negator's own idiom, so 「not so much as hit」 excuses again.
+
+- **The head window answered for another thought's negator.** The same four-word reach the tail road
+  uses let 「no timeout so rate limit hit」, 「without a token the rate limit hit」 and 「no errors and
+  rate limit hit」 silence the condition from up to four words away — the Han arm has always demanded
+  adjacency, so the same sentence in Han refused. The head bound is two words now
+  (`MAX_HEAD_NEG_WORDS`), 「no rate limit applied」 still excuses, and the row 「a temporal clause in
+  front of the word」 turns red if the bound is loosened.
+
+- **A breach verb read anybody's number as this breach.** 「限流已解除，汇率超标」 and 「…今日费用超出
+  预算」 refused, because 突破/耗尽/超限/超标/超出 only asked whether a limit was crossed, never whose.
+  The assertion walk now requires the breach verb's own clause to name the machinery
+  (`MACHINERY`: 阈值/限流/风控/配额/冷却/名单/规则… and threshold/limit/rate/quota/rule/policy/window),
+  which is the reading 「拦截规则已开启」 has always had.
+
+- **One demotion guard, read by both roads.** The compound road has treated 「超出可控」 as a measure
+  since 2026-12-25; the assertion road refused the same predicate, so 「限流阈值超出可控范围」 landed
+  while 「限流已解除，阈值超出可控范围」 refused. `verbDemoted` is one function both read. What this
+  does *not* settle is recorded: a demoted verb is not a *disclaimer*, so the bare state word still
+  refuses — 「限流阈值超出可控范围」 lands and 「限流超出可控范围」 refuses, and no live body of that
+  shape has said which is right.
+
+- **Contractions and idioms the arms could not spell.** `isn't` reached `englishExcused` but not the
+  Latin disclaimer arms (「限流 isn't in effect」 refused where 「is not in effect」 lifted), `neither`
+  was no negator and no denial opener (「rate limit neither hit nor exceeded」 refused), and
+  「not so much as hit」 was eaten by the new 「so」 veto. The arms now read all three, in the clause,
+  in the bracket and behind the label, and the bracket twin lands with its clause.
+
+- **A share built from two different measurements.** The 0.3.4 sentence said the published package
+  carried 212 kB of tests against 1,359,788 unpacked bytes, about 16%. The 212 kB is the size of the
+  tarball *with the test entries removed* — a packed figure — and it was set against the *unpacked*
+  total. Unpacking the registry tarball and summing the files gives 717,796 B ≈ 52.8%; the direction
+  of the old conclusion survives (the suite's share grew), the number did not. This top bullet and
+  the thirty-second read both carried it.
+
+- **Claims the record made without the rows to carry them.** The thirty-third read said the two
+  known-unknown shapes had "a row each": 「hits 0」 had one, 「applying 该补丁后恢复」 had none — the row
+  exists now. It said "eleven rows pin the marks": five do, beside the thirty-second read's two. And
+  the four-word bound had no row on either side, so a mutation 4 → 3 or 4 → 20 stayed green across
+  the whole gate: the near side is pinned now (「a four-word reach still excuses」), and the far side
+  is documented rather than pinned — every five-word sentence this review could write is a denial,
+  and a row that pins a wrong refusal would pin a mistake.
+
+- **Two gaps pinned instead of widened.** 「rate limit hit? no」 and 「rate limit hit. Not today.」
+  refuse: the negator walk reads only what stands before the verb, and a negator after it belongs to
+  the next thought often enough (「hit, not the counter」) that reading it would risk the expensive
+  side. 「rate limit no-hit day」 refuses: the hyphen is one of the marks that ends a negator's reach.
+  Both are rows now, so a change to either has to face them.
+
 - A thirty-third read, on what the re-review of c9870e7 found (2026-12-29 review): seven bullets — two
   word lists that were not one list, a negator whose reach was counted in characters, a mark set that
   differed between the two windows reading it, a veto that could not see across a space, a byte figure
@@ -98,7 +156,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   silence the next clause's condition, while the same sentence with a half-width stop refused. The
   review found the en-dash/hyphen half of it (「not – hit」 excused, 「not — hit」 not); the head window
   was the sibling nobody probed, and it was the expensive side. One `NEG_STOP` now cuts both, a quote
-  deliberately absent so `isn't` survives to the verb it negates, and eleven rows pin the marks.
+  deliberately absent so `isn't` survives to the verb it negates, and five rows pin the marks this read added, beside the two the thirty-second read had added for the tail.
 
 - **A measure in one alphabet is a measure in the other.** The noun-head veto read the character right
   after the verb, and the English verbs are read on the *spaced* text, so the character it saw was
@@ -162,8 +220,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Two claims in the docs were about the wrong thing.** The size bullet said the suite is 55.3% of
   「a package that still carried them」, which reads as the published 0.3.4; it is *this* tree re-packed
-  with the entries appended (0.3.4's own share is 212 kB of 1,359,788 B, about 16%, measured from the
-  registry tarball). The `isChrome` comment credited its `name !== ""` clause with the withholding,
+  with the entries appended; the true 0.3.4 share is 717,796 B of 1,359,788 B, about 52.8% — the
+  212 kB ≈ 16% written here was a packed-tarball size read against an unpacked total, corrected in the
+  thirty-fourth read below). The `isChrome` comment credited its `name !== ""` clause with the withholding,
   but an empty name already fails the regex — the clause states the rule and is kept for that; the
   sentence says so. And the Windows half, which no macOS run could reach, is now closed by the
   evidence: run 52322327033 failed `its module load swept a profile whose owner is gone` at `a9aa07c`,

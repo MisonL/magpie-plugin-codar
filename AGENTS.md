@@ -151,16 +151,24 @@ review — the width of a mark was deciding the answer, this time on the expensi
 *four words*: the bound counts words, not characters, because a character bound made 「not truly hit」
 land and 「not simultaneously hit」 refuse, which is the length of an adverb deciding a reading
 (2026-12-29 review); a scope word in front of the verb borrows the negation and asserts the verb, so
-「not only hit」 and 「not merely hit」 refuse while 「not yet hit」 and 「not been triggered」 do not.
+「not only hit」 and 「not merely hit」 refuse while 「not yet hit」 and 「not been triggered」 do not — and
+so does the word in the *join*: 「rate limit is not in effect and triggered」 landed where 「…but
+triggered」 refused until `and`/`so`/`or` joined the veto, with 「not so much as hit」 carved out as the
+negator's own idiom (2026-12-29 review). The head window (may a negator silence *this* state word?)
+is stricter: two words, not four, or 「no timeout so rate limit hit」 silences the condition from
+another thought's negator the way the Han arm never could.
 The verb list is one list for both roads that read it: 突破/击穿/耗尽/超限/超标/超出 had been assertions on
 the compound road since 2026-12-25 and were unknown to the later-assertion road, so
 「限流已解除，阈值被突破」 landed there while its bracket twin refused, and both roads now read
 `BREACH_HAN` + `FIRED_SHARED`
-with the English `trip/exceed/breach/exhaust/reached` forms beside them — and the noun-head veto takes
-次 as well as 数 (`触发次数已回落` is a measure), and its English twin reads `hit ratio`, `trigger count`,
-`the hit counter` the way 「命中率」 reads, which the Han veto could not see because the English verbs
-are read on the spaced text and the character after the verb there is always a space (2026-12-29
-review). The English boundary is a letter boundary, not `\b`, because an error field spelled
+with the English `trip/exceed/breach/exhaust/reached` forms beside them — and a breach verb has to
+stand beside this condition's machinery (`MACHINERY`: 阈值/限流/风控/配额/名单/规则…, threshold/limit/
+rate/quota/rule/policy…), or 「限流已解除，汇率超标」 reads somebody else's number as this breach
+(2026-12-29 review). The noun-head veto takes 次 as well as 数 (`触发次数已回落` is a measure), its
+English twin reads `hit ratio`, `trigger count`, `the hit counter` the way 「命中率」 reads (the Han veto
+could not see those because the English verbs are read on the spaced text and the character after the
+verb there is always a space), and both roads now read one demotion guard (`verbDemoted`: 的/可控/以内/
+以下/不超过/正常/良好 and the bookkeeping verbs) that the compound road had alone. The English boundary is a letter boundary, not `\b`, because an error field spelled
 `rate_limit_triggered` is one word to `\w` — and the look ahead past the state word is a *cap* (400 characters), not a window, with nothing claimed about what lies past it: a short one let the length of the bracket in front of a verb decide whether the verb was seen at all (「限流（rate is not in effect）…已触发」). A Latin word that is not version-shaped and not that word stays another subject (「（gateway 未触发）」 refuses), with one measured exception: 「（v8 未触发）」 is accepted as a version because it is spelled like one. A bare
 「（拦截正常）」, 「（拦截已解除）」 — any lift verb after a bare 拦截 — is vetoed by the later-assertion walk,
 which reads 拦截 as the asserted verb unless a noun of the machinery follows it
@@ -286,6 +294,19 @@ since 2026-12-29), but a bare count has no noun to read: 「限流正常，hits 
 English verb followed by a Han word (「applying 该补丁后恢复」), because the veto looks for an English noun
 where the Han list would have looked for a Han head. Both are the cheap side of the ledger, and no
 live English body of either shape has been seen; a wider veto is what risks the expensive side.
+- **A negator the verb cannot see.** The walk reads what stands *before* the verb: 「rate limit hit?
+  no」 and 「rate limit hit. Not today.」 refuse (rows 2026-12-29). Reading after the verb is what
+  「hit, not the counter」 makes dangerous — the negator there belongs to another subject — so it stays
+  unread until a live body of that shape says otherwise. The same ledger holds 「rate limit no-hit day」:
+  the hyphen is one of the marks that ends a negator's reach.
+- **A demoted verb is not a disclaimer.** `verbDemoted` answers "is this an assertion?" on both roads,
+  but the bare state word's question is "was it disclaimed?", and it is not: 「限流阈值超出可控范围」
+  lands (compound) while 「限流超出可控范围」 refuses (the state word stands). No live body of that
+  shape has said which reading a status endpoint means; measured 2026-12-29, rows on the lift side.
+- **The far side of the four-word reach is not pinned.** 「限流 is not a rule this gateway hit」 (four
+  words) excuses, and the row turns red at three; but every five-word sentence this review could write
+  is a denial, so a row there would pin a wrong refusal. The bound exists to stop runaway reach; its
+  far side stays a documented unknown (2026-12-29 review).
 - **The check-in's success path** is claimed by the desktop at 09:32:3x
   Beijing every morning, about three seconds after the window opens, so a
   run from here never sees it. Two consecutive `until` values were exactly
