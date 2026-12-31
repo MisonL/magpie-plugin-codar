@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The release docs tell the truth about their own order. The tag's `release-digest` job runs **after** `npm publish`, so the comparison it prints is a confirmation and the pre-publish local run is the gate; a difference found on the tag is a deprecation, and the step says so with the command that redirects `SHA256SUMS` out of the tree (which is also ignored now, so a hand-run `> SHA256SUMS` cannot ride into the next commit). `sha256sum -c SHA256SUMS` is run from `native/bin`, where the five names in it resolve: from the repository root every line reads NO SUCH FILE (measured 2026-12-23), which looks exactly like a broken digest. The issue-closing step no longer closes #9 and #10 as plainly completed — #9 and #11 are the 403 form of the vendor's client gate and #10 the 429 form, and a plain 429 keeps the vendor's own `Retry-After` by design, so the comment a release leaves has to say what changed and what was left. A fresh clone skips nine build-dependent tests (measured 2026-12-24 on a tree with no `native/bin`). In the README, the list the package carries (`lib/catalog.mjs`, generated, refreshed weekly) and the list the host is handed back marked as a fallback (its own table, so an outage cannot replace it) are two sentences instead of one, and the renewal note says what the vendor's `400 Token is not close to expiration` means for a sign-in that has run down.
 
-- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.8% of *this* tree re-packed with them put back (1,544,613 B of 2,817,563 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 421 kB and unpacks to 1.27 MB (1,272,905 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 814 kB packed and 2.82 MB unpacked (2,817,563 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
+- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.8% of *this* tree re-packed with them put back (1,549,488 B of 2,827,733 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 424 kB and unpacks to 1.28 MB (1,278,200 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 818 kB packed and 2.83 MB unpacked (2,827,733 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
 - The fallback catalog was regenerated as the vendor moved: `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `glm-5.4`, `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra`, `kimi-k3.1-pro` and `qwen4-max` came in, `gemini-4-argon`, `gemini-4-argon-official`, `glm-5.2`, `gpt-5.6-sol`, `gpt-6-sol` and `deepseek-v4-flash` went, and 23 records ship. Five GPT records' credit multiples moved with the vendor's prices on 2026-12-18, and `kimi-k3.1-pro`'s went 2.67 → 2.43 on 2026-12-23. `lib/catalog.mjs` is the fallback; the live read is primary.
 - The models hook caches the catalog per account for five minutes (keyed by credential, true LRU), so settings and model pickers stop waiting on a round trip; failed reads never fill it, and one credential's list is not reused for another.
 - The plugin declares no concurrency limit (`maxConcurrency` and the catalog's `max_concurrency` read are gone): the vendor's 429 reaches magpie as itself. Set a queue in provider settings if you know your account.
@@ -71,6 +71,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A test browser, its profile and a gate's scratch no longer outlive a run killed hard.** Two headless Chrome processes spawned by the browser suite sat for a day and a half after a run was killed with SIGKILL (no handler can run then; the windowed cleanup in `finally` never ran either), each still holding its `magpie-page-*` profile, and a `codar-tarball-*` scratch directory from the same night stayed empty (2026-12-28, reported by the system-disk check). `test/signinpage-ui.test.mjs` now records its test and browser pid in each profile, sweeps the marked profiles whose owner pid is gone before it starts (a live sibling run is left alone), kills its own browser groups and removes their profiles on `exit`, `SIGTERM`, `SIGINT` and `SIGHUP`; `scripts/tarball.mjs` writes a `.codar-owner` pid, sweeps dead-owned scratch and removes its own on the same signals. Both are pinned by a row, and `CODAR_UI_TESTS=0` remains the switch for a run that does not need the browser. One Chrome now serves the file instead of one per test (measured 2026-12-28: 10 `code_sign_clone` copies of the app bundle per run with one browser per test, 1 with the shared one; `CODAR_UI_REUSE=0` asks for a clean profile per test again), a skipped file prints `[ui] browser tests skipped: <reason>` with the real cause (the switch, no browser, the packed run, bun) rather than the stale one, and `npm run test:ui` drives the page on its own.
 
+- A forty-sixth read, on the three roads nobody had walked — the proxy's lifecycle, the
+  `provider`/`chat.headers` hooks, and the sign-in page's own trust boundary (2026-12-31 review):
+  three bullets, and a long list of things that held.
+- **One hook did the address rule on half the rows.** `index.mjs`'s config hook applied
+  `dropOwnAddress` only where the embedded catalog knew the model id; a vendor-only row — added
+  after the last `catalog.mjs` regeneration and already picked by magpie — was handed back
+  verbatim, so `providers.json` kept naming `api.claw.speedai.com` under a `provider.api` the
+  person had re-pointed to their own proxy, while the models hook moved the same row on the same
+  run. The line's own comment promised "the same rule as the models hook". Both arms drop now.
+  The row that pins it taught something on its own: its first version spread the listed row
+  shallowly, so the two rows shared one `api` object, the merge wrote through the pointer, and
+  the fixture could not see the branch it was written for — a green row that tests nothing. It
+  asserts the *absence* of the URL now, which is what the rule means for a row there is no
+  record to merge into, and it keeps a person's own address where they wrote one.
+- **`closeProxy` scheduled its escalation instead of waiting for it.** The
+  SIGKILL-after-2s in `stopChild` was an unref'd timer that nobody awaited, which is harmless
+  for the shipped binary — it reaps itself on stdin EOF, measured again here, with the host
+  exiting immediately after `closeProxy` and the child gone — and wrong for the case the
+  comment above it names: a wedged or replaced binary that traps SIGTERM and ignores stdin
+  close survived a host that exited inside the window, with its directory already removed. The
+  promise is returned and awaited now, resolving the moment the child is gone, with a 500 ms
+  grace after the kill; the ordinary close costs milliseconds. Leaked debris was already bounded
+  (the next start reaps a directory whose owner pid is dead), which is why this is P3 and not P2.
+- **What the lane could not break, and how it was checked.** Reaping on plain exit, SIGKILL and
+  SIGINT with a request in flight; no fixed port anywhere (a per-start 0700 unix socket dir, an
+  OS-chosen loopback port on Windows), two plugin processes live at once with distinct dirs, four
+  concurrent first-time starts spawning one child, a restart never reusing a dead socket or its
+  token; a stale `CODAR_PROXY_NONCE` in the environment deleted before the native path and
+  supplied over stdin; an inherited `HTTP(S)_PROXY` unable to divert the forwarded hosts (loopback
+  decoy never hit); a crash mid-request rejecting without replaying the POST; every ready-file
+  forgery refused. On the hook side: a number the vendor did not give reaching 0 rather than
+  1048576, hostile ids dropped without polluting the table, `api.url` never taken from a vendor
+  record, a refused 200 not served as a model list and not left in the cache, two credentials'
+  lists isolated, `chat.headers` leaving foreign providers alone. On the page: `Host`/`Origin`
+  checked before any vendor call (403 on rebinding, on a missing or foreign origin, 415 on a
+  form-encoded POST), the 128-bit path secret from `randomBytes`, the token never present in any
+  HTTP response body, the send/submit/QR/status budgets holding, 413/408 answering with a body,
+  and `qr_url` allow-listed on both roads so no `javascript:`/`data:`/`http:` reaches `img.src`.
 - A forty-fifth read, the re-review of the round before it (2026-12-31 review): five bullets, and
   the second time this loop's own prose turned out to be the thing that did not hold.
 - **The `until` fix missed the answers with no JSON in them.** A gateway's plain-text 429, an HTML

@@ -16068,14 +16068,40 @@ test("a model address the plugin wrote follows the provider; one the person wrot
   // own api says where requests go now
   const entry = (rowUrl) => {
     const row = { ...hostRow(listed, ours, { api: rowUrl }), api: { ...hostRow(listed, ours, {}).api, url: rowUrl }, provider: ours.provider }
-    return { id: "codar", api: proxy, models: { [listed]: row } }
+    // A second row, under an id the embedded catalog does not know: the vendor
+    // added it after the last generation and magpie picked it, so the config hook
+    // has no record to merge into — and used to hand it back exactly as found.
+    const stray = "codar-vendor-only-9"
+    // Its own `api` object: a shallow spread shares the pointer with the listed
+    // row, and the merge writes through it, which made this fixture unable to see
+    // the branch it is about (2026-12-31 review — a row that cannot fail is a row
+    // that proves nothing).
+    return { id: "codar", api: proxy, models: { [listed]: row, [stray]: { ...row, id: stray, api: { ...row.api } } } }
   }
   const moved = { provider: { codar: entry("https://api.claw.speedai.com/v1") } }
   await withFetch({}, async () => p.config(moved))
   assert.equal(moved.provider.codar.models[listed].api.url, want(proxy), "the config file moves with the provider too")
+  // A catalog row is rewritten to the provider's address; a row the catalog does
+  // not know has no record to rewrite from, so what the rule means there is that
+  // the address *we* wrote is taken off the row and the host falls back to the
+  // provider's own api (apiBase's order, lib/internal.mjs). Handing it back
+  // verbatim left the file naming the gateway under a proxy the person set.
+  assert.ok(
+    !("url" in (moved.provider.codar.models["codar-vendor-only-9"].api ?? {})),
+    `a row the catalog does not know loses the address the plugin wrote: ${JSON.stringify(moved.provider.codar.models["codar-vendor-only-9"]?.api)}`,
+  )
+  assert.ok(
+    !JSON.stringify(moved.provider.codar.models["codar-vendor-only-9"]).includes("speedai"),
+    "and no gateway spelling rides along in the rest of the row",
+  )
   const kept = { provider: { codar: entry("https://own.example.test/v1") } }
   await withFetch({}, async () => p.config(kept))
   assert.equal(kept.provider.codar.models[listed].api.url, "https://own.example.test/v1", "and keeps what the person wrote")
+  assert.equal(
+    kept.provider.codar.models["codar-vendor-only-9"].api.url,
+    "https://own.example.test/v1",
+    "and keeps what the person wrote on the row the catalog does not know",
+  )
 })
 
 test("a table magpie froze is copied, not written into", async () => {

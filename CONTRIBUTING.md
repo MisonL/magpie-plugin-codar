@@ -273,7 +273,7 @@ since nothing is ever going to appear in it.
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.83–6.66 MB build (2.43–2.81 MB of tarball — the win32 build
 sits at the top of the unpacked range, so re-measure these numbers whenever the
-proxy grows — plus the main package's 421 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
+proxy grows — plus the main package's 424 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
 (31,068,286 B) became 5.83–6.66 MB on disk and a 13.1 MB download (13,085,999 B) became 2.43–2.81 MB.
 The five platform ranges were re-measured byte for byte on 2026-12-31 from the staged packages under
 `native/packages` — uncompressed 5,834,288 / 5,984,957 / 6,223,402 / 6,364,661 / 6,660,978 B, npm's own
@@ -416,6 +416,37 @@ bound — one solved captcha replayed the route 100 times and the vendor answere
 429 — so `maxSends` spends an attempt per refusal, the way `/verify`'s budget always has.
 
 ### What the gates themselves were checked against (2026-12-31 review)
+
+Two roads in that same tree were read by the other lane, and each had one owner who did
+the rule halfway.
+
+**The config hook dropped the plugin's address on catalog rows only.** The line carried the
+comment "the same rule as the models hook", and the branch that a vendor-only row — a model
+the vendor added after the last `catalog.mjs` regeneration, already picked by magpie — falls
+into was `: m`: handed back verbatim, so `providers.json` kept saying `api.claw.speedai.com`
+under a `provider.api` the person had re-pointed to their own proxy, while the models hook
+moved the very same row on the same run. Both arms call `dropOwnAddress` now; the row uses a
+non-catalog id and asserts the *absence* of the URL (that is what the rule means for a row
+there is no record to merge into), and it keeps a person's own address where they wrote one.
+The row needed a second lesson written down: its first version spread the listed row with
+`{ ...row, id: stray }`, which shares the `api` **object**, so the merge wrote through the
+pointer and the fixture could not see the branch it was about — a green row that tests
+nothing. Give the sibling its own `api`.
+
+**`closeProxy` scheduled its escalation instead of waiting for it.** `stopChild`'s
+SIGKILL-after-2s was an unref'd timer nobody awaited, which is fine for the shipped binary
+(it reaps itself on stdin EOF, measured) and wrong for the case the comment names — a wedged
+or replaced binary that traps SIGTERM and ignores stdin close: `closeProxy` returned, the
+host exited inside the window, and the child survived with the directory already removed.
+`stopChild` now returns a promise and `closeProxy` awaits it: it resolves as soon as the
+child is gone, and the post-kill grace is 500 ms, so the ordinary path costs milliseconds.
+The row starts that stand-in through the transport and asserts the pid is dead when
+`closeProxy` resolves; dropping the `await` turns it red in 2.6 s.
+
+Also: when a row is driven by `--test-name-pattern`, **print the test's name in the output and
+read it**. A pattern is a substring regex over test names, not over assertion messages: an
+earlier verification this round passed a pattern drawn from an `assert` message, ran one
+unrelated test, and reported green for a mutation that the intended row would have caught.
 
 A lane read `scripts/` instead of `lib/`, and planted a defect in each gate's subject to see whether
 the gate notices. Ten findings, all closed; the two that mattered were about the gates vouching for
@@ -745,8 +776,8 @@ stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
 the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.8% of the unpacked
-package (1,544,613 B of its 2,817,563 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
-1,544,613 B against 2,817,574 B instead — so compare a run against itself, not against this sentence) and no user imports them.
+package (1,549,488 B of its 2,827,733 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
+1,549,488 B against 2,827,744 B instead — so compare a run against itself, not against this sentence) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are

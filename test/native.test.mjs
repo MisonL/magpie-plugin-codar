@@ -45,6 +45,15 @@ const headerFor = (os, arch) => {
 // Windows has no unix sockets to bind here (listen answers EACCES), and
 // these tests speak the proxy's unix transport. The loopback TCP transport
 // the proxy uses on Windows has its own test, which runs everywhere.
+const stubbornAlive = (pid) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
 const NO_UNIX = { skip: process.platform === "win32" }
 
 // listen answers every connection with handler(bytes, socket) and gives back
@@ -4200,6 +4209,41 @@ test("the stand-in proxies stop when their stdin closes, as the real one does", 
     proxy.stdin.end()
     const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r("still running"), 10_000))])
     assert.notEqual(code, "still running", "closing stdin did not stop the stand-in, so every run that starts one leaves it behind")
+
+    // The other direction: a child that answers *neither* goodbye, stopped through
+    // the transport's own close. `closeProxy` scheduled the SIGKILL escalation and
+    // returned; a host that exits within that window left the process running, with
+    // its directory already removed — unreachable and unreapable by that instance
+    // (2026-12-31 review). The real shipped binary self-reaps on stdin EOF, so this
+    // is the replaced-binary case the comment in stopChild names, not the ordinary one.
+    // Skipped where the transport is switched off: this half starts a child
+    // through `proxyFetch`, which is exactly what CODAR_PLUGIN_DISABLE_NATIVE
+    // routes around (the packed gate runs with it set, 2026-12-31 review).
+    if (process.env.CODAR_PLUGIN_DISABLE_NATIVE !== "1") {
+    const stubborn = join(dir, "stubborn.mjs")
+    writeFileSync(stubborn, stubbornProxy)
+    chmodSync(stubborn, 0o755)
+    const pidFile = join(dir, "stubborn.pid")
+    const savedBin = process.env.CODAR_PROXY_BIN
+    const savedPid = process.env.STUBBORN_PID_FILE
+    process.env.CODAR_PROXY_BIN = stubborn
+    process.env.STUBBORN_PID_FILE = pidFile
+    try {
+      await closeProxy()
+      await proxyFetch("https://api.claw.speedai.com/v1/codar/models").catch(() => null)
+      const pid = Number(readFileSync(pidFile, "utf8").trim())
+      assert.ok(pid > 0, "the stubborn stand-in started and recorded its pid")
+      assert.equal(stubbornAlive(pid), true, "it is alive before the close, or the row proves nothing")
+      await closeProxy()
+      assert.equal(stubbornAlive(pid), false, `closeProxy returned while pid ${pid} was still running`)
+    } finally {
+      if (savedBin === undefined) delete process.env.CODAR_PROXY_BIN
+      else process.env.CODAR_PROXY_BIN = savedBin
+      if (savedPid === undefined) delete process.env.STUBBORN_PID_FILE
+      else process.env.STUBBORN_PID_FILE = savedPid
+      await closeProxy()
+    }
+    }
   } finally {
     // A stand-in that ignores stdin keeps this process alive after the
     // assertion has already failed: measured 2026-12-11, the red test reported
@@ -4209,6 +4253,29 @@ test("the stand-in proxies stop when their stdin closes, as the real one does", 
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+const stubbornProxy = `#!/usr/bin/env node
+// A stand-in that answers neither goodbye: it traps SIGTERM and does not exit on
+// stdin close. The escalation in stopChild exists for exactly this shape (a wedged
+// or replaced binary), and it used to be only *scheduled* — a host that exited
+// inside the window left the child running with its directory already removed
+// (2026-12-31 review).
+process.on("SIGTERM", () => {})
+process.stdin.resume()
+import { createServer } from "node:net"
+import { rmSync, writeFileSync } from "node:fs"
+const argv = process.argv.slice(2)
+const arg = (n) => argv[argv.indexOf(n) + 1]
+const transport = arg("-listen")
+const address = arg("-address")
+const ready = arg("-ready")
+if (transport === "unix") rmSync(address, { force: true })
+const server = createServer((socket) => { socket.on("error", () => {}); socket.destroy() })
+server.listen(address, () => {
+  writeFileSync(ready, JSON.stringify({ transport, address, pid: String(process.pid), ...(process.env.CODAR_PROXY_NONCE ? { nonce: process.env.CODAR_PROXY_NONCE } : {}) }))
+  if (process.env.STUBBORN_PID_FILE) writeFileSync(process.env.STUBBORN_PID_FILE, String(process.pid))
+})
+`
 
 test("a started proxy does not keep the process alive", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: 60_000 }, async () => {
   // The child is unref'd, but its stderr pipe was not: a readable stream with

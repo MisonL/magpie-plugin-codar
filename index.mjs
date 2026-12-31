@@ -3246,7 +3246,15 @@ export async function CodarPlugin(input) {
         // because the user wrote the model they wanted.
         // the same rule as the models hook: an address the plugin wrote is not
         // the person's edit, so a re-pointed provider moves it (2026-12-22)
-        const entry = models[id] ? mergeModel(models[id], dropOwnAddress(m)) : m
+        // Both arms drop first. The vendor-only row — a model the vendor added
+        // after the last `catalog.mjs` regeneration, which magpie has already
+        // picked — has no record to merge into, and the first cut handed it back
+        // verbatim: the address on it is the one *this plugin* wrote on an
+        // earlier run, so the config file kept saying the gateway under a
+        // provider the person had re-pointed, while the models hook moved the
+        // very same row (2026-12-31 review — the comment above this line promises
+        // "the same rule as the models hook", and no row used a non-catalog id).
+        const entry = models[id] ? mergeModel(models[id], dropOwnAddress(m)) : dropOwnAddress(m)
         merged[id] = typeof entry?.id === "string" && entry.id.trim() ? entry : { ...entry, id }
       }
       try {
