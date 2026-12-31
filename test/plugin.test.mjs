@@ -12560,7 +12560,22 @@ test("a credential pasted into the config table is not served as a model", async
     assert.ok(!String(m?.name ?? "").includes("eyJhbGciOiJIUzI1NiIs"), `${k} carries a credential as its name`)
     assert.ok(!k.startsWith("sk-") && !k.includes("eyJ"), `${k} is a credential wearing a model id`)
   }
-  assert.ok(Object.keys(table).length >= 24, "and the catalog is still there: the file costs a model, not the provider")
+  assert.ok(Object.keys(table).length >= 24, "and the file costs a model, not the provider")
+
+  // The re-review walked the two doors the shape gate left. A credential parked past
+  // `catalogCredentialShaped`'s 8192-character reach is invisible to it — so the same
+  // row is dropped on length, which is also the only honest reading of a 9 KB "name".
+  const padded = "x".repeat(8300) + jwt
+  const paddedOut = await p.config({ provider: { codar: { models: { [padded]: { id: padded, name: "padded" } } } } })
+  assert.equal(paddedOut.provider.codar.models[padded], undefined, "a credential behind a wall of padding stayed served")
+  // And the door this hook cannot close is written down where it can be found: an
+  // *opaque* key has no shape, and the gate that could name it (`echoesKey` against the
+  // account's current token) has no token here — the credential lives in
+  // `plugin-auth.json`, which the host hands to the auth hooks, not to `config`.
+  const opaque = "abcdefghijklmnopqrstuvwxyz0123456789abcd"
+  const opaqueOut = await p.config({ provider: { codar: { models: { [opaque]: { id: opaque, name: "Opaque" } } } } })
+  assert.ok(opaqueOut.provider.codar.models[opaque], "the known limit is a row, not a surprise")
+  assert.equal(testables.catalogCredentialShaped(opaque), false, "because no shape in the file calls it a credential")
 })
 
 test("the shell guard is on the run path, not only on its helper", async () => {

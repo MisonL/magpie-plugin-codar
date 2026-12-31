@@ -1091,6 +1091,16 @@ test("the gate's own records cannot be reached through a link, and its writes st
       chmodSync(file, 0o755)
       recordBuild(dir, builtName(other), { sha256: sha256Of(file), goos: other.goos, goarch: other.arch })
     }
+    // The arm must not be asked of Windows, where libuv reports every writable file
+    // as 0o666 whatever `chmod` was asked for. Measured on the first CI run that
+    // carried the rule (2027-01-01): both Windows jobs went red, the refusal naming
+    // a mode that platform cannot express, and the assertion after it — the source
+    // freshness one — reported the wrong reason.
+    const win = join(dir, binaryFile("win32", "amd64"))
+    chmodSync(win, 0o666)
+    const windows = inspectTarget(dir, { os: "win32", arch: "amd64", goos: "windows" }, sourceHash())
+    assert.doesNotMatch(windows.reason ?? "", /writable by group or other/, "a Windows build was refused for a mode the platform cannot state")
+    chmodSync(win, 0o755)
     assert.deepEqual(writeSeal(dir), [], "sealing a directory whose manifest vouches for it")
     assert.equal(statSync(sealPath(dir)).mode & 0o777, 0o644, "the seal states its mode too")
     assert.deepEqual(sealProblems(dir), [], "and the committed seal reads clean")

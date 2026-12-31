@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The release docs tell the truth about their own order. The tag's `release-digest` job runs **after** `npm publish`, so the comparison it prints is a confirmation and the pre-publish local run is the gate; a difference found on the tag is a deprecation, and the step says so with the command that redirects `SHA256SUMS` out of the tree (which is also ignored now, so a hand-run `> SHA256SUMS` cannot ride into the next commit). `sha256sum -c SHA256SUMS` is run from `native/bin`, where the five names in it resolve: from the repository root every line reads NO SUCH FILE (measured 2026-12-23), which looks exactly like a broken digest. The issue-closing step no longer closes #9 and #10 as plainly completed — #9 and #11 are the 403 form of the vendor's client gate and #10 the 429 form, and a plain 429 keeps the vendor's own `Retry-After` by design, so the comment a release leaves has to say what changed and what was left. A fresh clone skips nine build-dependent tests (measured 2026-12-24 on a tree with no `native/bin`). In the README, the list the package carries (`lib/catalog.mjs`, generated, refreshed weekly) and the list the host is handed back marked as a fallback (its own table, so an outage cannot replace it) are two sentences instead of one, and the renewal note says what the vendor's `400 Token is not close to expiration` means for a sign-in that has run down.
 
-- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.3% of *this* tree re-packed with them put back (1,579,077 B of 2,906,677 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 441 kB and unpacks to 1.33 MB (1,327,555 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 845 kB packed and 2.91 MB unpacked (2,906,677 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
+- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.2% of *this* tree re-packed with them put back (1,581,060 B of 2,914,445 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 443 kB and unpacks to 1.33 MB (1,333,340 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 847 kB packed and 2.91 MB unpacked (2,914,445 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
 - The fallback catalog was regenerated as the vendor moved: `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `glm-5.4`, `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra`, `kimi-k3.1-pro` and `qwen4-max` came in, `gemini-4-argon`, `gemini-4-argon-official`, `glm-5.2`, `gpt-5.6-sol`, `gpt-6-sol` and `deepseek-v4-flash` went, and 23 records ship. Five GPT records' credit multiples moved with the vendor's prices on 2026-12-18, and `kimi-k3.1-pro`'s went 2.67 → 2.43 on 2026-12-23. `lib/catalog.mjs` is the fallback; the live read is primary.
 - The models hook caches the catalog per account for five minutes (keyed by credential, true LRU), so settings and model pickers stop waiting on a round trip; failed reads never fill it, and one credential's list is not reused for another.
 - The plugin declares no concurrency limit (`maxConcurrency` and the catalog's `max_concurrency` read are gone): the vendor's 429 reaches magpie as itself. Set a queue in provider settings if you know your account.
@@ -190,6 +190,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shape without writing; and the framing rule agrees with `http.ReadResponse` on all 21 shapes probed, the
   two remaining differences (`too many transfer encodings`, a truncated chunk stream) being words a person
   cannot reach — recorded, with two new rows for the empty-field and twice-sent shapes.
+
+- A fifty-second read (2027-01-01): the evidence lane came back with the previous commit's own regression,
+  found on CI rather than at the desk, plus three sentences to take back. Five bullets.
+- **`07d72c1` turned both Windows jobs red, and the mode rule it broke is the one that commit added.**
+  `if (self.mode & 0o022) → "writable by group or other"` looked harmless on a Unix gate, but libuv reports
+  *every* writable file on Windows as 0o666 whatever `chmod` asked for, so on that platform the arm refuses
+  every build the plugin ships — in CI and in a user's install alike. Worse than a red job: the row that
+  went red was not the mode row at all but the source-freshness assertion that runs after it
+  (`The input did not match /source cannot be read/, actual: "is mode 666, writable by group or other"`),
+  so the failure named the wrong thing while the real rule sat unreported. The arm now carries the same
+  platform guard the exec-bit arm beside it has had from the start (`t.goos !== "windows" &&
+  process.platform !== "win32"`), and the row chmods its own win32 fixture to 0666 and asserts the mode
+  sentence is *not* what comes back. Deleting that guard turns the row red in a second on this machine —
+  the first version of the fix had no such row and the mistake would have walked straight back out.
+  Two things this says about the loop: a rule about file modes is a rule about a platform, and a Unix-only
+  desk cannot see it; and a gate that fails *after* another assertion's message is a gate whose red is
+  somebody else's bug.
+- **A shipped absolute that a scanner had already disagreed with.** CONTRIBUTING's footprint list said
+  "nothing shipped today holds a credential-shaped string". `lib/internal.mjs` ships `KNOWN_JWT` — the
+  synthetic three-segment sentinel the scrub tests are built around — and this project's own key-independent
+  gate calls it credential-shaped, correctly. The sentence is now what is actually true: no shipped file
+  holds a *live* credential, and shapes are carried on purpose, which is the same reason magpie's panel
+  flagged the package in 2026-12-17 and the same reason the fixtures are not obfuscated to quiet it.
+- **One "measured" that was measured by hand and never pinned.** The same list claimed three concurrent
+  catalog generators converge leaving no temp file. It is true — the writer is `wx`+rename — but no row
+  runs three generators; the nearest rows are a single generator's temp-symlink case and this round's
+  three-way `recordBuild` race, which is a different file. The sentence now says who measured it and that
+  no row does, instead of leaving the next reader to look for one that does not exist.
+- **Two doors on the config gate, one closed and one written down.** The re-review probed shapes the new
+  `catalogCredentialShaped` call misses and found them: a credential parked behind 8,300 characters of
+  padding is past the gate's 8,192-character reach, and an opaque random key has no shape at all. The first
+  is closed on length — no model id or display name is anywhere near 512 characters, so the length that
+  hides a shape is itself the reason to drop the row — and is a row that turns red with the length check
+  removed. The second cannot be closed here and is now stated where it will be found: the gate that could
+  name an opaque token is `echoesKey` against the account's current key, and the `config` hook is not handed
+  that key (it lives in `plugin-auth.json`, which the host passes to the auth hooks), while the vendor road,
+  which does hold it, asks it. The row pins the limit as well as the fix, so the boundary is a test and not
+  a memory.
+- **And one thing the lane measured about this round's own lock row:** without `withLock` it goes red 2
+  times out of 3, because the race depends on when the three children read the manifest. It is a real
+  regression test with a flaky revert — which is the same shape as every other timing row in this file, and
+  is written here rather than claimed as a proof.
 
 - A fifty-first read (2027-01-01): the credential's life outside the process. No lane had read every byte
   the plugin writes and every string it lets out; this one came back with one P1, two P2 and four P3, and

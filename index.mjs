@@ -3319,7 +3319,27 @@ export async function CodarPlugin(input) {
       // One gate for both roads, and it costs the model, not the provider.
       for (const [k, m] of Object.entries(merged)) {
         const named = typeof m?.id === "string" && m.id.trim() ? m.id : k
-        if (catalogCredentialShaped(String(named)) || catalogCredentialShaped(String(m?.name ?? ""))) delete merged[k]
+        // Two questions, because a re-review (2027-01-01) walked the doors the shape
+        // gate alone left open. Length first: `catalogCredentialShaped` reads the
+        // first MAX_SCRUB_CHARS characters, so a credential parked behind a wall of
+        // padding was invisible to it — and no model id or display name is anywhere
+        // near 512 characters, so the length that hides the shape is itself the reason
+        // to drop the row.
+        // The door this cannot close is stated rather than guessed at: an *opaque*
+        // token pasted as a model id has no shape and no length that says so, and the
+        // one gate that could name it — `echoesKey` against the account's current key
+        // — has nothing to work from here, because the credential lives in
+        // `plugin-auth.json`, which the host passes to the auth hooks and not to
+        // `config`. The vendor road does have the key and asks it.
+        const nameText = String(m?.name ?? "")
+        if (
+          catalogCredentialShaped(String(named)) ||
+          catalogCredentialShaped(nameText) ||
+          String(named).length > 512 ||
+          nameText.length > 512
+        ) {
+          delete merged[k]
+        }
       }
       try {
         config.provider[ID] = {

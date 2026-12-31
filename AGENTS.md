@@ -392,10 +392,10 @@ which name a red row, 69 which do not** (398 s, 416 s and 555 s over three runs 
   no deletion can see and only reading the arms finds.
 - **A gate file behind a link is not a gate.** The seal and `builds.json` are refused as symlinks and
 written `wx`+rename at a stated mode: a pointer at the seal made `--check --strict` say `present` about
-swapped bytes and `--seal` wrote through it (2027-01-01; the binary path refused a pointer, the files that
-decide what the gate believes did not). `mkdirSync`/`writeFileSync` honour the umask — under `umask 000`
-the spawned binary arrived 0777 and the imported `lib/catalog.mjs` 0666 — so `--check` now refuses a build
-writable by group or other, writers state their mode, and `recordBuild` locks (three builds left one entry).
+swapped bytes and `--seal` wrote through it (2027-01-01). `mkdirSync`/`writeFileSync` honour the umask —
+under `umask 000` the spawned binary arrived 0777 and the imported `lib/catalog.mjs` 0666 — so `--check`
+refuses a build writable by group or other, *never on Windows* (libuv says 0666 for every writable file and
+the rule refused every shipped build, caught on CI), writers state their mode, and `recordBuild` locks.
 - **`cleanText` is not a credential scrubber.** It folds control characters and shortens; it knows no token.
 Roads that echo vendor prose use `scrubLine`/`cutProjected`/`scrubShapes` (measured 2026-12-31: `cleanText`
 alone leaves 「eyJhbGciOi JIUzI1NiIs…」 recognisable). No test can tell a future call site to reach for it. One such site existed and is fixed (2027-01-01): the proxy child's last
@@ -468,9 +468,8 @@ bug, and it says so now. The cut is not exact: a claimed answer carrying 25 or 2
 on, so a day that reopened up to two hours early can read 今天已领 until then. Delay, not loss — the
 reopened day stays askable for ~23 hours after — and no live body of that shape has been seen either.
 - **The plugin never reads the mode of the file it signs in from.** `~/.codar/config.json` is read-only for
-this package (it writes nothing), so a copy left 0644 by the desktop, a restore or an rsync is used without a
-word (measured 2027-01-01: 0600 here, and the directory is 0755). Chmodding someone else's file is not ours
-to do; saying so on the card was judged a fourth guess about who owns the mode.
+this package, so a copy left 0644 by a restore or an rsync is used without a word (0600 here). Chmodding a
+file that is not ours is wrong; a card sentence about it was judged a fourth guess.
 - **The check-in's success path** is claimed by the desktop at 09:32:3x Beijing, ~3 s after the window opens, so a run from here never sees it; two consecutive `until` values were exactly 24.00 h apart — a 24-hour clock, not a calendar day.
 - **`CODAR_OFFLINE=1` is a harness convention, not a runtime switch.** Nothing in `index.mjs` or `lib/` reads
 it; the guard lives in `withFetch` and in `style.test.mjs`'s check that CI and every script set it. Making the
@@ -497,8 +496,9 @@ gate refuses a 0 at every level, measured 2026-12-13) | sign in with a live cred
 
 Each one has already cost an afternoon; the rule is what to do next time.
 
-- **This file arrives cut.** It is injected under a byte budget shared with the profile's other
-  instruction files. One harness reported 65,528 B with 65,143 B kept; another prints the budget as 65,536 B and keeps the same 65,143 (measured 2026-12-31; under the budget is not whole). What a reader must not miss stays above the Known-unknowns heading; below it, treat a cut as likely.
+- **This file arrives cut.** It is injected under a byte budget shared with the profile's other instruction
+files: one harness reported 65,528 B with 65,143 kept, another prints the budget as 65,536 B and keeps the
+same 65,143 (under the budget is not whole). What a reader must not miss stays above Known-unknowns.
 
 - `magpie plugin list` can hang (host side, not this plugin): verify an install by importing the
   installed copy instead of asking the CLI.
@@ -558,8 +558,7 @@ real drift; the 2026-12-21 slot ran about seven hours late and passed. "No run" 
 broken trigger; check the next day, and run `node scripts/catalog.mjs --check` by hand before a release.
 - magpie's plugin panel flagged this package (2026-12-17). Every flag was a fixture: "向外发送数据" is
 `httptest.NewServer` on loopback in `main_test.go`, "隐藏文字" is the cleaner's own bidi and zero-width
-fixtures. Do not obfuscate fixtures to quiet a scanner; the shipped runtime carries none and ships no
-suite. "更新于 1985-10-26" is `npm pack`'s reproducibility timestamp.
+fixtures. Do not obfuscate fixtures to quiet a scanner; the shipped runtime carries none of those and ships no suite — though it does carry credential *shapes* on purpose (`KNOWN_JWT` and the scrub fixtures). "更新于 1985-10-26" is `npm pack`'s reproducibility timestamp.
 - An optimisation with no number behind it is a comment, not a change. The readings memo (2026-12-13)
 was dead code from the day it landed — the `return` sat above the assignment that stored the value — and
 stayed so for four days because no test read a number. A performance change wants a test that fails when
@@ -588,10 +587,9 @@ the change is undone.
   before writing "no row names this member", and re-run a BADCONTEXT by hand before writing "unmeasurable".
 - A convergence loop is not done when it prints `stable`: it names which files it rewrote, and the stage list
 has to match. `dd5357a` left `scripts/tarball.mjs` dirty for the follow-up `a108b02` for exactly this reason.
-- A figure a script measures goes stale the moment anything it counts is edited afterwards: `c9870e7`
-shipped 「1,422,275 B of 2,573,944 B」 while that commit's own test blobs were 1,422,348 B, because a
-comment landed after the convergence loop had stabilised (2026-12-29 — found by re-deriving the numbers,
-not by reading the prose). Re-run the measurement as the *last* step before `git add`.
+- A figure a script measures goes stale the moment anything it counts is edited afterwards: `c9870e7` shipped
+「1,422,275 B of 2,573,944 B」 while its own test blobs were 1,422,348 B, because a comment landed after the
+loop stabilised (2026-12-29, found by re-deriving). Re-run the measurement as the *last* step before `git add`.
 - A commit message or a doc line written through an **unquoted** heredoc runs its backticks before
   git ever sees them: `48f660a` lost a sentence that way (a `quota` invocation pasted its disk-usage
   table into the text, and a `LATIN_LABEL` reference vanished). Quote the delimiter (`<<'EOF'`) for
@@ -606,6 +604,9 @@ not by reading the prose). Re-run the measurement as the *last* step before `git
   (`python3 -c "import sys; d=open(sys.argv[1],encoding='utf-8').read(); print([c for c in d if ord(c)<9])" lib/internal.mjs`)
   before suspecting the logic — and when you sweep a site for a row, delete the whole alternation, not
   the line.
+- A file-mode rule is a platform rule, and this desk is Unix-only: ask it of the target's own platform, not
+this machine's. And a new arm placed *before* existing assertions makes their rows report your message — the
+red names the wrong bug (2027-01-01, CI).
 - A scripted doc edit that opens the file for writing **before** verifying its replacements can leave it
 empty: an assertion fired mid-script truncated CHANGELOG.md to 0 B out of 213,691 (2026-12-28, caught only
 because the pack figure dropped by 75 kB). Write `<name>.new`, assert its size, then rename.

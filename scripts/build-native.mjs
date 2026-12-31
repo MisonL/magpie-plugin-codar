@@ -269,7 +269,16 @@ export const inspectTarget = (dir, t, sourceMtime = 0, want = sourceHash()) => {
   // "who else can rewrite this file" is a gate question, not a packaging detail:
   // under a 000 umask the binary arrived 0777 and `--check` said `present`
   // (2027-01-01 review). 0755 is what a release builds at.
-  if (self.mode & 0o022) return { name, state: "broken", reason: `is mode ${(self.mode & 0o777).toString(8)}, writable by group or other` }
+  // Asked of the target's own platform and not this machine's, and never on
+  // Windows: libuv reports every writable file there as 0o666 whatever `chmod` was
+  // asked for, so the arm turned every Windows build — in CI and in an install —
+  // into a refusal, and shadowed the unrelated source-freshness assertion that ran
+  // after it (measured on the first CI run that carried it, 2027-01-01: the Windows
+  // jobs went red with `is mode 666, writable by group or other`). The exec-bit arm
+  // below has kept the same platform rule since the day it was written.
+  if (t.goos !== "windows" && process.platform !== "win32" && self.mode & 0o022) {
+    return { name, state: "broken", reason: `is mode ${(self.mode & 0o777).toString(8)}, writable by group or other` }
+  }
   if (stat.size < minBinaryBytes) return { name, state: "broken", reason: `only ${stat.size} bytes` }
   const head = Buffer.alloc(Math.min(headerBytes, stat.size))
   let read = 0
