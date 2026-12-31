@@ -4954,7 +4954,12 @@ test("the transport's own refusals reach the card as words, not as its error cod
   // colons — 「"don't: the api's key was rotated"」 lost forty characters of prose,
   // exactly the failure the rule must not cause. The scheme must now be followed by
   // `//` or be one of the four no-authority schemes (2026-12-31).
-  assert.equal(cutQuoted('say "don’t: the api’s key was rotated" loudly'), 'say "don’t: the api’s key was rotated" loudly', "a contraction is not a scheme")
+  assert.equal(
+    cutQuoted("say \"don't: the api's key was rotated\" loudly"),
+    "say \"don't: the api's key was rotated\" loudly",
+    "a contraction is not a scheme, in the spelling that opens a span",
+  )
+  assert.equal(cutQuoted('say \u201cdon\u2019t: the api\u2019s key was rotated\u201d loudly'), 'say \u201cdon\u2019t: the api\u2019s key was rotated\u201d loudly', "and the curly spelling stays too")
   assert.equal(cutQuoted("isn't: a good day for it's sake"), "isn't: a good day for it's sake", "nor is the same shape outside quotes")
   assert.equal(cutQuoted('"note: the daily cap applies" he said'), '"note: the daily cap applies" he said', "a quoted phrase that merely begins with a word and a colon stays")
   // Recorded as measured, not fixed: a quoted bare domain has no scheme and cannot
@@ -12501,6 +12506,26 @@ test("an expired second read is not the account's answer when the first read wor
   assert.equal(u.error, undefined, "the card is still drawn")
   assert.equal(u.signIn, undefined, "and does not claim the sign-in expired")
   assert.ok(u.windows.some((w) => w.name === "点数余额"), "the general balance is drawn")
+
+  // The same order with the sentence the 2026-12-31 re-review called the dangerous
+  // one: the agent endpoint naming the token as invalid and asking for a sign-in.
+  // Both balance roads send the same bearer to the same host, so a general read that
+  // just answered 200 with a figure contradicts it, and signing in again produces the
+  // same pair — the card keeps the number and does not claim the account is out. The
+  // reading was tried both ways; this is the one that survived, now pinned for both
+  // spellings of the refusal (a bare 401 above, the named-token sentence here).
+  const named = await withFetch(
+    {
+      "/v1/gettoken": { body: { code: 200, token: 300, agent_token: null } },
+      "/v1/agent/balance": () =>
+        new Response(JSON.stringify({ code: 401, message: "token_invalid, please sign in again" }), { status: 200 }),
+      "/v1/daily-sign/status": { body: { code: 200, data: { isSigned: true } } },
+      "/api/codar/activities/mine": { body: { code: 200, data: [] } },
+    },
+    async () => p.auth.usage(auth),
+  )
+  assert.equal(named.signIn, undefined, "the other road's words do not retire a credential this road just used")
+  assert.match(named.balance, /300 点/, "and the figure that arrived is still drawn")
 })
 
 test("the shell guard is on the run path, not only on its helper", async () => {
@@ -13406,6 +13431,21 @@ test("a policy sentence in a success answer is refused by every reader of it", a
   // round briefly made the two readers disagree (first-wins here, last-wins there), which is the
   // defect shape this file exists to catch (2026-12-31 review, corrected the same day)
   assert.equal(testables.modelsOf([{ id: "a", name: "first" }, { id: "a", name: "second" }], "k").a.name, "second", "the later record of a repeated id is the one served")
+  // The same reader, on the elements a damaged file can hold. `catalogOf` has
+  // dropped these since 2026-12-24; this is the reader fed by `lib/catalog.mjs`,
+  // the only model list that arrives through a file (2026-12-31 review).
+  const ragged = testables.modelsOf(
+    [null, "just-a-string", ["auto"], { name: "no id" }, { id: "", name: "blank" }, undefined, { id: "ok", name: "Ok" }],
+    "k",
+  )
+  assert.deepEqual(Object.keys(ragged), ["ok"], "only a record with a usable id becomes a model")
+  // A `lib/catalog.mjs` whose export is not a list at all still throws, and that is
+  // the right side: dropping the file's whole list silently would serve zero models
+  // from a broken artifact, where the loud failure says the provider is missing. What
+  // protects against that file is the gate that writes it — `catalog.mjs --check`
+  // refuses a list that is not a list — measured 2027-01-01, an earlier version of
+  // this row claimed the reader guarded it too and the claim was wrong.
+  assert.throws(() => testables.modelsOf(null, "k"), TypeError, "a file that is not a list is a broken artifact, not a damaged record")
   for (const [label, sentence, code, shown] of [
     ["the restriction", RESTRICTED, "account_restricted", /账号 API 访问受限/],
     ["the gate", GATED, "client_not_supported", /client_not_supported|科搭限制登录凭据/],

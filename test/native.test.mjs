@@ -1090,6 +1090,14 @@ test("a release refuses a package without every platform's build", { timeout: 12
     const absent = await run(join(full, "..", "no-such-build-dir"))
     assert.notEqual(absent.code, 0, "a tree with no build directory is refused")
     assert.match(absent.stdout, /no native\/bin here, so nothing was built in this tree/, "and says the reason, not only the count")
+    // …and the sentence has to send a person somewhere that exists. The first
+    // version told them to run `npm run native:build`, a script this package never
+    // had, so the one command offered as the way out of five `missing` lines was
+    // itself a dead end (2026-12-31 re-review).
+    const scripts = JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8")).scripts
+    const named = absent.stdout.match(/npm run ([a-z:-]+)/g) ?? []
+    assert.ok(named.length >= 1, "the sentence offers a command")
+    for (const phrase of named) assert.ok(phrase.replace("npm run ", "") in scripts, `${phrase} is not a script of this package`)
     // A build made before the source it claims to be: the header, size and
     // mode are a real build's, so only the clock can say it predates main.go.
     // The suite's own fixtures get their freshness from the source's time.

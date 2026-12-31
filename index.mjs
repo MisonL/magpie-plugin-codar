@@ -2528,15 +2528,18 @@ export async function CodarPlugin(input) {
           // a restriction on the second read is the account's answer even when
           // the first read worked; an expiry there is not (the token was just
           // accepted), so the agent figure is simply left unspecified. The
-          // re-review read the remaining difference as another of the two-readers
-          // shape — a 401 on the general read with a live agent figure marks
-          // `signIn: "expired"` while this order marks nothing — and the answer is
-          // that the two roads are not the same witness: the general read is the
-          // account's own credential, and a 401 there says the sign-in died, while
-          // a 401 on the agent read says the *agent* token is not usable and the
-          // account's token was just accepted (the 2026-12-22 reading, re-measured
-          // and kept on 2026-12-31). The figure is drawn either way, which was the
-          // finding; the mark stays with the road that can make it.
+          // re-review read the remaining difference — a 401 on the general read
+          // with a live agent figure marks `signIn: "expired"`, this order marks
+          // nothing — as the two-readers shape again, and asked what happens when
+          // the agent endpoint 401s because the *account* died. Both balance roads
+          // send the same bearer to the same host (measured 2026-12-31: two
+          // `request(ACCOUNT…)` calls with one token), so an endpoint saying
+          // "token_invalid, please sign in again" beside a general read that just
+          // answered 200 with a figure is a contradiction this plugin cannot resolve
+          // by asking the person to sign in — a fresh sign-in produces the same
+          // pair. The mark stays with the road whose own answer says the credential
+          // died, which is the 2026-12-22 reading, kept and pinned for both body
+          // spellings (a bare 401 and the named-token sentence).
           if (agentR.status === "rejected" && restrictedError(agentR.reason))
             return { error: ACCOUNT_RESTRICTED, signIn: "" }
           if (agentR.status === "rejected" && gatedError(agentR.reason))

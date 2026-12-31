@@ -771,7 +771,7 @@ function build(argv) {
     // package is not a broken build, it is a tree that never had one — npm ships no
     // `native/bin`, and nothing here can tell the person which of the two they are
     // looking at (2026-12-31 review).
-    if (!existsSync(out)) console.log("build-native: there is no native/bin here, so nothing was built in this tree; a checkout makes one with `npm run native:build`")
+    if (!existsSync(out)) console.log("build-native: there is no native/bin here, so nothing was built in this tree; a checkout makes one with `npm run native` (every platform: `npm run native:all`)")
     for (const n of strays) console.log(`unknown ${n}: not one of this tree's targets; remove it`)
     const bad = rows.filter((r) => r.state !== "present")
     if (bad.length || strays.length) {
