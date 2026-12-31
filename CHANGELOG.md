@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The release docs tell the truth about their own order. The tag's `release-digest` job runs **after** `npm publish`, so the comparison it prints is a confirmation and the pre-publish local run is the gate; a difference found on the tag is a deprecation, and the step says so with the command that redirects `SHA256SUMS` out of the tree (which is also ignored now, so a hand-run `> SHA256SUMS` cannot ride into the next commit). `sha256sum -c SHA256SUMS` is run from `native/bin`, where the five names in it resolve: from the repository root every line reads NO SUCH FILE (measured 2026-12-23), which looks exactly like a broken digest. The issue-closing step no longer closes #9 and #10 as plainly completed — #9 and #11 are the 403 form of the vendor's client gate and #10 the 429 form, and a plain 429 keeps the vendor's own `Retry-After` by design, so the comment a release leaves has to say what changed and what was left. A fresh clone skips nine build-dependent tests (measured 2026-12-24 on a tree with no `native/bin`). In the README, the list the package carries (`lib/catalog.mjs`, generated, refreshed weekly) and the list the host is handed back marked as a fallback (its own table, so an outage cannot replace it) are two sentences instead of one, and the renewal note says what the vendor's `400 Token is not close to expiration` means for a sign-in that has run down.
 
-- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 55.1% of *this* tree re-packed with them put back (1,429,641 B of 2,596,850 B, measured 2026-12-29) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 385 kB and unpacks to 1.17 MB (1,167,153 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 749 kB packed and 2.60 MB unpacked (2,596,850 B; all measured 2026-12-29 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
+- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.9% of *this* tree re-packed with them put back (1,433,255 B of 2,609,296 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 388 kB and unpacks to 1.18 MB (1,175,985 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 753 kB packed and 2.61 MB unpacked (2,609,296 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
 - The fallback catalog was regenerated as the vendor moved: `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `glm-5.4`, `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra`, `kimi-k3.1-pro` and `qwen4-max` came in, `gemini-4-argon`, `gemini-4-argon-official`, `glm-5.2`, `gpt-5.6-sol`, `gpt-6-sol` and `deepseek-v4-flash` went, and 23 records ship. Five GPT records' credit multiples moved with the vendor's prices on 2026-12-18, and `kimi-k3.1-pro`'s went 2.67 → 2.43 on 2026-12-23. `lib/catalog.mjs` is the fallback; the live read is primary.
 - The models hook caches the catalog per account for five minutes (keyed by credential, true LRU), so settings and model pickers stop waiting on a round trip; failed reads never fill it, and one credential's list is not reused for another.
 - The plugin declares no concurrency limit (`maxConcurrency` and the catalog's `max_concurrency` read are gone): the vendor's 429 reaches magpie as itself. Set a queue in provider settings if you know your account.
@@ -70,6 +70,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A test browser, its profile and a gate's scratch no longer outlive a run killed hard.** Two headless Chrome processes spawned by the browser suite sat for a day and a half after a run was killed with SIGKILL (no handler can run then; the windowed cleanup in `finally` never ran either), each still holding its `magpie-page-*` profile, and a `codar-tarball-*` scratch directory from the same night stayed empty (2026-12-28, reported by the system-disk check). `test/signinpage-ui.test.mjs` now records its test and browser pid in each profile, sweeps the marked profiles whose owner pid is gone before it starts (a live sibling run is left alone), kills its own browser groups and removes their profiles on `exit`, `SIGTERM`, `SIGINT` and `SIGHUP`; `scripts/tarball.mjs` writes a `.codar-owner` pid, sweeps dead-owned scratch and removes its own on the same signals. Both are pinned by a row, and `CODAR_UI_TESTS=0` remains the switch for a run that does not need the browser. One Chrome now serves the file instead of one per test (measured 2026-12-28: 10 `code_sign_clone` copies of the app bundle per run with one browser per test, 1 with the shared one; `CODAR_UI_REUSE=0` asks for a clean profile per test again), a skipped file prints `[ui] browser tests skipped: <reason>` with the real cause (the switch, no browser, the packed run, bun) rather than the stale one, and `npm run test:ui` drives the page on its own.
+
+- A thirty-fifth read, on what the re-review of f734f9d found (2026-12-29 review, finished
+  2026-12-31): eight bullets — a machinery gate that mistook a reference back for another subject,
+  one missing -ing, a demotion guard that swallowed its own breach, a disclaimer scoped to somebody
+  else, a double negation, a degree word and its neighbours, a neither pair about nothing, and a
+  record whose row count and guard were one step out of date.
+
+- **The machinery gate took back what the sentence itself had lifted.** The 34th read's gate asked
+  whether the breach verb's own clause named the machinery, and so landed 「限流已解除，然后超出了」,
+  「…又被击穿」, 「…超出阈值」 and 「Rate limit lifted, exceeded again」 where the clause before it had
+  named the limit and the second clause had no subject of its own — the expensive direction, with
+  「汇率超标」 and 「the fuse exceeded its rating」 still landing as the gate intended. Anaphora
+  (`breachAnaphora`) now lets a subjectless breach clause refer back to the sentence's machinery,
+  and the state word is threaded into `assertedTail` so the bracket road reads the same sentence.
+  The gate also gained `BREACH_EN` in the previous commit: its Han half had not reached the English
+  verbs at all (「the fuse exceeded its rating」 refused while 「汇率超标」 landed).
+
+- **One -ing decided the day.** `REFUSAL_STATE` knew `rate limit`, `rate limits`, `rate limited`, not
+  `rate limiting`, so 「Triggered rate limiting outside the normal range」 landed where
+  「Triggered rate limit outside the normal range」 refused — and where the Han twin 「触发正常范围
+  之外的限流」 refused. The list now allows `-ing` too.
+
+- **A demotion guard swallowed its own breach.** The 34th read unified `verbDemoted` on both roads
+  and pinned 「限流已解除，阈值超出可控范围」 as a measure. The re-review read that sentence, and
+  「限流阈值超出正常范围」, as a breach: 可控/正常/良好 followed by 范围/区间 state that the bound was
+  crossed, not that the error was harmless. The guard now excludes that complement; the rows that
+  pinned the old reading are flipped, and the genuinely demoted spelling (「错误率 100% 可控」) stays
+  landed. What the guard does *not* settle stays recorded: a demoted verb is not a disclaimer, so
+  the bare state word still refuses.
+
+- **A disclaimer scoped to somebody else implies this account is still in it.** 「限流 is not in
+  effect for other users」 and its bracket twin landed while 「限流（其他用户未触发）」 refused — the
+  Han arm has read another subject's denial as a refusal since 2026-12-27, and the Latin arm never
+  did. `OTHER_SCOPED` now withholds the disclaimer for other/another/free/premium/new/vip users while
+  「for this account」 still excuses; the 24-character qualifier cap that had decided 「D4」 is no
+  longer the only guard.
+
+- **Two negators cancel, even when one is far from the verb.** 「It is not true that the rate limit
+  was not hit」 landed because `englishExcused` took the last negator and excused the verb beside it,
+  and the Latin disclaimer arm read the same clause as a lift. Counting negation *starts* (with
+  `nor` excluded — it continues the denial it follows) now refuses that sentence while keeping
+  「neither hit nor exceeded」 a denial; both the excuse and the disclaimer arms take the check.
+
+- **A degree word borrowed the negation.** 「The rate limit is not always in effect」 landed: `not
+  always` is not `not`, and `always`, `usually`, `often`, `consistently` joined the scope veto so it
+  cannot settle a day. In the same clause `nor` joined the negator list, so
+  「The rate limit was not hit, nor was the quota exceeded」 lands again; the distributed denial
+  under `or` (「No timeout or rate limit was hit today」) still refuses — the cheap side, now a row
+  rather than an untested compromise.
+
+- **A neither pair about nothing.** 「限流（neither tested nor verified）」 landed under the 34th
+  read's `neither [a-z]+ nor [a-z]+` arm, whose two words could be anything. The arm now requires the
+  second conjunct to carry this condition's verb, so 「neither hit nor exceeded」 still excuses and
+  「neither tested nor verified」 refuses.
+
+- **One record kept two promises it had not checked.** The previous commit message said "eighteen
+  more" rows when `git show` had 17, and claimed `verbDemoted` was one function both roads read
+  while `actedIn` still carried an inline copy of the same two regexes. The eighteenth row now exists
+  (and exposed the English half of the machinery gate), and `actedIn` calls `verbDemoted` — one
+  spelling in one place. Every mutation in this read (anaphora, -ing, range complement, other-users
+  guard, both sides of the cancel check, degree words, `nor`, the bracket neither arm) turns a named
+  row red.
 
 - A thirty-fourth read, on what the re-review of 9eb8ffc found (2026-12-29 review): eight bullets — a
   conjunction that was not a veto word, a reach that answered for another thought's negator, a breach

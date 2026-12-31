@@ -8017,9 +8017,37 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // account's breach (2026-12-29 review)
     ["a breach of somebody else's number", { code: 200, message: "签到成功，限流已解除，汇率超标" }, "claimed"],
     ["another bill exceeding its budget", { code: 200, message: "签到成功，限流已解除，今日费用超出预算" }, "claimed"],
-    // the demotion guard is one guard on both roads now: the compound road had read 「超出可控」 as a
-    // measure since 2026-12-25 while the assertion road refused the same predicate
-    ["a measure behind a lift", { code: 200, message: "签到成功，限流已解除，阈值超出可控范围" }, "claimed"],
+    // the demotion guard is one guard on both roads now, and 可控/正常/良好 stop being demotions
+    // when a range follows: 「超出可控范围」 and 「超出正常范围」 say the bound was crossed, which is
+    // the breach itself (2026-12-29 review — the previous round had pinned this as a measure; the
+    // re-review read both spellings as refusals, and the assertion road now agrees with the
+    // compound road at 超标, not at 范围)
+    ["a range the threshold crossed", { code: 200, message: "签到成功，限流已解除，阈值超出可控范围" }, "failed"],
+    ["the same breach without a lift", { code: 200, message: "签到成功，限流阈值超出正常范围" }, "failed"],
+    ["the measure the guard still reads", { code: 200, message: "签到成功，限流已解除，错误率 100% 可控" }, "claimed"],
+    // a breach clause with no subject of its own speaks of the lifted limit; a clause that names
+    // its own subject is somebody else's number (2026-12-29 review)
+    ["a breach that refers back", { code: 200, message: "签到成功，限流已解除，然后超出了" }, "failed"],
+    ["a breach that refers back once more", { code: 200, message: "签到成功，限流已解除，又被击穿" }, "failed"],
+    ["a breach with no subject at all", { code: 200, message: "签到成功，限流已解除，超出阈值" }, "failed"],
+    ["the same referral in English", { code: 200, message: "签到成功，Rate limit lifted, exceeded again" }, "failed"],
+    // rate limiting is a state word like rate limit: one -ing decided the day (2026-12-29 review)
+    ["a state word the list had no -ing for", { code: 200, message: "签到成功，Triggered rate limiting outside the normal range" }, "failed"],
+    // a disclaimer scoped to somebody else implies this account is still in it; the same words
+    // about this account are the denial itself (2026-12-29 review)
+    ["a disclaimer scoped to other users", { code: 200, message: "签到成功，限流 is not in effect for other users" }, "failed"],
+    ["a disclaimer scoped to this account", { code: 200, message: "签到成功，限流 is not in effect for this account" }, "claimed"],
+    // two negators in one clause cancel each other (2026-12-29 review)
+    ["a denial that is itself denied", { code: 200, message: "签到成功，It is not true that the rate limit was not hit" }, "failed"],
+    // a degree word borrows the negation: not always is not never (2026-12-29 review)
+    ["a degree word in front of the verb", { code: 200, message: "签到成功，The rate limit is not always in effect" }, "failed"],
+    // nor continues the denial it follows (2026-12-29 review)
+    ["nor continues the denial", { code: 200, message: "签到成功，The rate limit was not hit, nor was the quota exceeded" }, "claimed"],
+    // the documented misfire of the or veto: a denial spread over both conjuncts still refuses.
+    // cheap side, pinned so a change has to face it (2026-12-29 review)
+    ["the or veto's distributed denial", { code: 200, message: "签到成功，No timeout or rate limit was hit today" }, "failed"],
+    // a neither pair about something else is not a denial of this condition (2026-12-29 review)
+    ["a neither pair about something else", { code: 200, message: "签到成功，限流（neither tested nor verified）" }, "failed"],
     // a contraction reaches the same arms its spelled-out twin does (2026-12-29 review)
     ["a contraction in the bracket", { code: 200, message: "签到成功，限流（isn't in effect）" }, "claimed"],
     ["a contraction on the clause road", { code: 200, message: "签到成功，限流 isn't in effect" }, "claimed"],
@@ -8037,6 +8065,11 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // measured gaps, pinned so a change has to face them (2026-12-29 review)
     ["a negator after the verb", { code: 200, message: "签到成功，rate limit hit? no" }, "failed"],
     ["a hyphenated denial", { code: 200, message: "签到成功，rate limit no-hit day" }, "failed"],
+    // the machinery gate reads the English breach verbs too: without BREACH_EN in the gate
+    // 「限流已解除，the fuse exceeded its rating」 refused while 「限流已解除，汇率超标」 landed —
+    // the gate's Han half did not reach the alphabet the verbs were added in (2026-12-29 review;
+    // this is also the eighteenth row, which is what the previous commit message said there were)
+    ["a breach in somebody else's parts", { code: 200, message: "签到成功，限流已解除，the fuse exceeded its rating" }, "claimed"],
     ["a degree with no count, bracketed", { code: 200, message: "签到成功，频繁（已解除）" }, "failed"],
     // a space is not an edge in the lift head; a newline still is (2026-12-28 re-review)
     ["a window across a newline", { code: 200, message: "签到成功，限流冷却\n已过" }, "failed"],

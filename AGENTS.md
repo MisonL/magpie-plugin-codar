@@ -288,6 +288,11 @@ the unconditional outcome words, not the condition-tier prose, so 「限流已�
 (measured 2026-12-28, both trees — the row follows the vendor's own boolean, which is the shape
 AGENTS.md's order says a code-stated claim has). Whether that is the right split for a status
 endpoint has not been answered by a live body of that shape, so it stays a reading, not a bug.
+- **A distributed denial under `or` still refuses.** 「No timeout or rate limit was hit today」
+  refuses because `or` is in the scope veto along with `and`/`so` (the veto needed to stop
+  「is not in effect and triggered」 from landing); the sentence denies both conjuncts, and the
+  cheap-side reading is pinned by a row, not claimed to be solved (2026-12-29 review, completed
+  2026-12-31).
 - **An English measure with no noun after it is still read as an assertion.** The veto now reads a
 measure noun in either alphabet (「触发次数已回落」, 「hit ratio 已回落」, 「the hit counter reset」 land — rows
 since 2026-12-29), but a bare count has no noun to read: 「限流正常，hits 0」 refuses, and so does an
@@ -299,10 +304,14 @@ live English body of either shape has been seen; a wider veto is what risks the 
   「hit, not the counter」 makes dangerous — the negator there belongs to another subject — so it stays
   unread until a live body of that shape says otherwise. The same ledger holds 「rate limit no-hit day」:
   the hyphen is one of the marks that ends a negator's reach.
-- **A demoted verb is not a disclaimer.** `verbDemoted` answers "is this an assertion?" on both roads,
-  but the bare state word's question is "was it disclaimed?", and it is not: 「限流阈值超出可控范围」
-  lands (compound) while 「限流超出可控范围」 refuses (the state word stands). No live body of that
-  shape has said which reading a status endpoint means; measured 2026-12-29, rows on the lift side.
+- **A demoted verb is not a disclaimer, and 范围 is not a demotion.** `verbDemoted` is one
+  function read by both roads, with 可控/正常/良好 excluded when a 范围/区间 follows them, so
+  「限流已解除，阈值超出可控范围」 and 「限流阈值超出正常范围」 refuse as breaches while
+  「错误率 100% 可控」 lands. A breach clause with no subject of its own can refer back to the
+  sentence's machinery (「限流已解除，然后超出了」 refuses), while one naming its own subject
+  (「汇率超标」, 「the fuse exceeded its rating」) lands. What is still unsettled is the bare state
+  word beside a demoted verb: 「限流超出可控范围」 refuses where the compound road landed
+  「限流阈值超出可控范围」 (2026-12-29 review).
 - **The far side of the four-word reach is not pinned.** 「限流 is not a rule this gateway hit」 (four
   words) excuses, and the row turns red at three; but every five-word sentence this review could write
   is a denial, so a row there would pin a wrong refusal. The bound exists to stop runaway reach; its
