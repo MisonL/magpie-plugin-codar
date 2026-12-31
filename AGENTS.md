@@ -237,16 +237,27 @@ rule settles an attempt yet says nothing about whether today landed, which the r
 Inside the hook the order is one's own too: a claim stated in words, then a claim stated by code,
 then the day stated open, then a bare cap — 「今日未签到，每日仅可领取一次」 is an open day, a negated
 cap ahead of 「今日已领」 is a claimed one, and a rule stated in the negative alone (「不能重复领取」) is
-still a cap rather than a denial. A reader that *lands* something has to read the sentence too. `refusalWithin` walks the wrapper chain for
-codes and the unconditional outcome words, and three roads that used only it were landing what the prose
-denied: the QR poll finished a sign-in and saved a token beside a body whose `message` or `data.msg` said
-「登录失败」; the model catalog published a list the answer had just refused and cached it for five minutes, which
+still a cap rather than a denial. A reader that *lands* something has to read the sentence too — and the list of those roads is longer than
+the first round thought. `refusalWithin` walks the wrapper chain for codes and the unconditional outcome
+words, and five roads that used only it were landing what the prose denied: the QR poll finished a sign-in and
+saved a token beside a body whose `message` or `data.msg` said 「登录失败」, and so did `login` and
+`refreshToken`, which are the two roads that write that credential to `plugin-auth.json`; `wechatQrOf` drew
+and polled a code whose own answer said 「二维码生成失败」; `freeModelOf` named a campaign an answer had
+refused and so spent the write below it; `claimFreeModel` reported 「已领取免费模型」 over 「领取失败」 and
+latched the campaign, so no later check-in tried again; the model catalog published a list the answer had just refused and cached it for five minutes, which
 hides the refusal from the next read; the activities endpoint listed a campaign it had refused. The public
 catalog body carries no wrapper at all (measured 2026-12-20), so on that endpoint the sentence is the *only*
 channel a refusal has, while every gate above it read a field the vendor does not send. One walk, `proseRefusal`,
 now asks each node of the chain — the body, its `data`, its `error`/`detail` — whether that node's own sentence
 reads as a refusal, because `saidBy` stops at the first non-blank string and 「查询成功」 outside a `data.msg`
-denial is not the answer (2026-12-31 review). The day row's silence about the prose stays deliberate — a
+denial is not the answer (2026-12-31 review). It reaches nine wrappers because the walk that *finds the
+payload* — `unwrapped` — reaches eight: a lane wrapped a 「登录失败」 leaf in four to eight
+`{code:200,message:"查询成功"}` layers and the poll answered `done` with the token, because the gate stopped at
+four while the payload walk carried on. The first version of this entry claimed the deep miss was harmless
+because "the QR poll answers `error` past the readers' reach"; that was measured on the catalog and never on
+the poll, and it was wrong — the sentence was taken out of the entry the same day it was disproved. The gate
+also returns the *refusing sentence* now, so the person is told 「登录失败」 rather than the envelope's
+「登录成功」. The day row's silence about the prose stays deliberate — a
 status endpoint's boolean is the vendor's own claim — but a saved credential, a served catalog and a written
 claim are not a row on a card.
 A balance is the same kind of question: `pointsOf` read `errorCodeOf` and nothing else, so a 200 whose
@@ -255,8 +266,13 @@ sentence said 「quota exceeded」 — or whose `msg` held the code word `quota_
 受限 and for the client gate in 2026-12-22 and still asked the sentence of the *code* field only). Both balance
 roads now ask `refusalSaid` of the body's sentence with its underscores opened, since that is how a code word
 arrives in prose; the day readers keep the letter boundary they were built with. And a figure is read as a
-figure: `balanceOf` folds full-width digits and refuses `0x10`, because `Number` swallows either and one road
-used to throw on a full-width balance while the other answered null. The shape scrub is credential-only, so a
+figure: a string has to *say* a decimal. `balanceOf` learned it first (folding full-width digits, refusing
+`0x10`) because one road threw on a full-width balance while the other answered null; the rule now sits in
+`numOf`, which is where the wait and the size roads get their numbers, because "0x48C20" as `retry_after`
+settled the day for 3 days 10 hours — a window this endpoint's own answers never produce (measured
+≈ 23 h) — and "0x100000" as `context_window` wrote 1048576 into the host's model list. The same sweep found
+the two model readers disagreeing about a repeated id (first-wins in one, last-wins in the other, the second
+of them documented in a row) and they keep the later record now, as a keyed run does (2026-12-31 review). The shape scrub is credential-only, so a
 phone number and an identity number reached the card whole inside the vendor's own SMS sentence; both are
 masked now with enough left to say which number is meant, and a figure that is nobody's number is untouched
 (2026-12-31 review). A card that reads one balance and not
@@ -372,36 +388,38 @@ plans」 — which is the cost the entry used to cite for *not* adding the word.
 **as measured, not as correct**: 「This limit is not enforced…」 lands, and no live English body of
 either shape has been seen.
 - **Some list members have no sentence that names them.** `npm run sweep:members` asks whether a row
-names each member; `npm run sweep:members -- --audit` asks the question the driver could not ask
-itself — which branches of a list nobody declared as a member (green today: 24 groups, 281 members,
-0 holes, 2026-12-31). The full run on this commit: **298 cases, 172 of which name a red row, 126
-which do not** (437 s). The silent ones are two different things and the difference is the point.
-  - *Alias*: some other arm or road answers the same sentence, so no deletion changes an answer.
-    `黑名单` sits behind `名单`, which matches inside it; `用尽` in the quota tails behind the
-    standalone `用尽`; `耗尽`/`超限` in `BREACH_HAN` behind the quota tail of the same spelling;
-    `restrictions?` in the cap phrase behind that phrase's noun-first arm; `no one` behind its own
-    `no`, read as a negator first; `without` behind the shape that reaches the verb another way;
-    `服务器错误` behind `错误` in the same alternation — arm-shadowed, invisible to a deletion test and
-    found only by reading the arms; the widened quota reach, which is silent *by design* because
-    every sentence past eight characters this loop can write is a denial; and the send road as a
-    whole (53 silent members in its own scope list, the shared-list call unwired, and 3 of the 4
-    words that say a code was sent) because the page's whole-body road claims those bodies before
-    the veto or the claim is asked — three rows were written 2026-12-31 for 发送成功/成功发送/`sent`, and they answer 200 with
-    the member deleted, which is the mask showing and not coverage.
-  - *Redundant*: the word is not what decides the answer. 40 of `NOT_CLAIMED`'s 42 class modifiers
-    and 15 of `LIMIT_NOUNS`' 30 nouns are like this — the sentences that read as a class or a scoped
-    noun fail the *subject* test for another reason, so deleting the modifier answers the same.
-    That is harmless weight, not a missing row: an unanswered sentence would have no row for its
-    answer either, and these have one. It is recorded rather than tidied, because trimming a list
-    to what is pinned is how a reader loses a word the vendor does use.
-  The remaining three are the driver's own tighten/widen cases. Four members this entry used to call
-  aliases were not (风控, 频率, 限频 and the cap phrase's `hit`) and have rows now. Four more things
-  were found by enumerating the lists rather than trusting this entry: `polic(?:y|ies)`, a branch the
-  driver had never been told about; `limits?` in the cap phrase's verb-first arm, which turned out to
-  be a gap and not an alias; the four negators that had no sentence of their own (never, without,
-  unable, cannot — three now have rows, `without` is an alias); and `下线`, which the lift head's
-  clause arm knew and `LIFT_VERBS` did not, so the word came *out* of the arm rather than into the
-  list, because 「网关已下线」 is the outage and not its end (2026-12-31 reviews and sweeps).
+names each member. `npm run sweep:members -- --audit` asks the question the driver could not ask
+itself — which branch of a list has no member — and since a lane planted a word in `REFUSAL_STATE`
+and watched the first version of it stay green, it reads the source file too: an anchor that no
+longer occurs in the file is `DRIFT`, a member the anchor does not contain is `PHANTOM`, a
+structural case with no alternation is `SKIPPED` and never counted as covered, and the run exits
+nonzero on any of them (today: 0 holes over 19 parsed groups of 24 declared, 295 members).
+The full run on this tree: **298 cases (295 members + the driver's 3 tighten/widen cases), 228 of
+which name a red row, 70 which do not** (about seven minutes). The first version of this entry called the silent
+ones aliases; a lane deleted 40 of `NOT_CLAIMED`'s class modifiers, saw every row answer the same,
+and was right about the rows and wrong about the reason — and the reason was the interesting part.
+The rows stood where the class gate is never asked: 「所有用户还没有签到」 names no day, so the modifier
+is not consulted; with the day named, 「所有用户今天还没有签到」 turns on the word (proved by hand, then
+by rows). 61 rows later, class modifiers, the bracket lift head's nouns, five lift verbs and the
+two machinery-breach shapes are pinned, and 56 members moved from silent to red. What is left has
+a mechanism, not an adjective:
+  - the send road (53 scope members, the shared-list call, and 3 of the 4 words that say a code
+    was sent) — the page's whole-body road claims those bodies before the veto or the claim is
+    asked, so the words are masked rather than unused; three rows written for 发送成功/成功发送/`sent`
+    answer 200 with the member deleted, which is the mask showing;
+  - substring aliases, where the list keeps a longer branch that contains the deleted one:
+    `每个`/`每位`/`各类`/`各个` behind `每`/`各`, `黑名单` behind `名单`, the quota tail `用尽` behind the
+    standalone `用尽`, `no one` behind its own `no` (read as a negator first);
+  - arm shadows, where a different arm answers first: `restrictions?` in the cap phrase behind the
+    state tier's own `restriction(s)` (the entry used to credit the phrase's noun-first arm, which
+    is not what catches it), `拦截` behind the bare-verb veto AGENTS.md documents above, and
+    `balanceOf`'s own decimal guard behind the shared `numOf` rule since the same day moved it
+    there — the hex row still pins the answer, it simply no longer names that guard, which is the
+    expected cost of moving a rule onto a shared road and is said out loud rather than hidden;
+  - one honest blind spot: `without` in the negator list. Both lanes tried to write a sentence
+    where deleting it changes the answer and neither found one. It is not claimed to matter.
+  `服务器错误` is in none of these counts: it is a branch shadowed inside its own alternation, which
+  no deletion can see and only reading the arms finds.
 - **`cleanText` is not a credential scrubber.** It folds control characters and shortens; it does not know
 a token. The roads that echo a vendor sentence use `scrubLine`/`cutProjected`/`scrubShapes`, which do, and the
 id road wraps `cleanText` in exactly that guard (`echoesKey || decodedCarriesKey || scrubShapes(…)`), so a
@@ -409,6 +427,10 @@ credential split by zero-width characters is caught where it matters (measured 2
 leaves 「eyJhbGciOi JIUzI1NiIs…」 recognisable). A new sink that prints vendor prose must reach for `scrubLine`,
 not for `cleanText`; nothing in the suite can say so for you, because the rule is about a call site that does
 not exist yet.
+- **A 19-digit run is not masked.** The shape scrub masks a mobile number and an identity number, which is
+what the vendor's own SMS sentence names; a bank-card-shaped run reaches the card whole (measured
+2026-12-31, on both the balance and the check-in road). Nothing of that shape has been seen from the vendor,
+and guessing at a fourth mask is how a real figure gets eaten — so it is recorded, not fixed.
 - **A renamed activity field is indistinguishable from an absent one.** `remaining_quota` missing reads as
 「免费使用中（不限量）」 — today's production shape, stated in the hook — so a vendor that renames the field is answered
 the same way as one that omits it, and the card claims an unlimited pool. Nothing in the tree can tell the two

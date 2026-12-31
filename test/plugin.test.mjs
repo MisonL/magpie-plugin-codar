@@ -3524,6 +3524,33 @@ test("a wait the daily window cannot produce gets the trust floor, not a time ha
   assert.ok(near.until >= before + 6 * 24 * 3600 * 1000 && near.until <= Date.now() + 6 * 24 * 3600 * 1000, "six days is a wait a daily window can name")
   assert.match(near.message, /6 天后可再领/)
 
+  // …and a wait spelled as a JS literal is not a wait the vendor stated. `Number` reads
+  // "0x48C20" as 298016 — 3 days 10 hours, a window this endpoint's own answers never produce
+  // (measured retry_after ≈ 23 h) — and magpie then holds the day until then; "0b11111111" and
+  // "1e5" are the same shape. The balance road has refused these spellings since the same day it
+  // found full-width digits; this road read them straight through (2026-12-31 review).
+  for (const spelling of ["0x48C20", "0b11111111", "1e5", "Infinity", "1_000", "  -82800  "]) {
+    const odd = await withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 500, agent_token: 0 } },
+        "/v1/daily-sign": { body: { code: 400, message: "24小时内仅可领取一次", data: { retry_after: spelling } } },
+      },
+      async () => p.auth.checkin(auth),
+    )
+    assert.equal(odd.outcome, "done", `${spelling}: the day is still claimed`)
+    assert.doesNotMatch(odd.message, /天后可再领|小时后可再领|分钟后可再领/, `${spelling}: no wait is invented out of a JS literal`)
+  }
+  // full-width digits are the same number written another way: the balance road folds them, and
+  // the wait road folds them now instead of reading no wait at all
+  const wide = await withFetch(
+    {
+      "/v1/gettoken": { body: { code: 200, token: 500, agent_token: 0 } },
+      "/v1/daily-sign": { body: { code: 400, message: "24小时内仅可领取一次", data: { retry_after: "８２８００" } } },
+    },
+    async () => p.auth.checkin(auth),
+  )
+  assert.match(wide.message, /23 小时后可再领/, "a full-width wait is the wait it says")
+
   // a vendor number that is not finite at all still yields a usable answer
   const inf = await withFetch(
     {
@@ -7306,6 +7333,15 @@ test("the catalog generator builds its records with the plugin's own rules", asy
   assert.deepEqual([...byId.keys()].sort(), ["ctrl", "dup", "strsizes"], "an uncleanable id, a magic id and a non-record are left out")
   assert.equal(byId.get("strsizes").context, 1000000, "a size the vendor spells as a string is a size")
   assert.equal(byId.get("strsizes").maxOutput, 131072, "and so is its reply ceiling")
+  // …but a size has to be *said* as a decimal, not as any string `Number` can swallow:
+  // "0x100000" is 1048576 to `Number`, and the host would draw a context window the vendor
+  // never stated. The balance road refuses these spellings; the size road must not be the one
+  // road that trusts them (2026-12-31 review).
+  const hexRows = await recordsOf({ data: [{ id: "hex", display_name: "Hex", context_window: "0x100000", request_schema: { properties: { max_tokens: { maximum: "0b10000" } } } }] })
+  const hex = hexRows.find((r) => r.id === "hex")
+  assert.ok(!Number.isFinite(hex.context) || hex.context <= 0, "a hex context is not a context window")
+  assert.ok(!Number.isFinite(hex.maxOutput) || hex.maxOutput <= 0, "nor a hex reply ceiling")
+  assert.ok((await recordsOf({ data: [{ id: "wide", display_name: "Wide", context_window: "１００００００" }] })).find((r) => r.id === "wide").context === 1000000, "a full-width size is the size it says")
   assert.equal(byId.get("dup").name, "Second", "a repeated id keeps the later record, as the run's map does")
   assert.equal(byId.get("ctrl").name, "ctrl", "a name carrying an invisible separator falls back to its id, as the keyed reader names it")
   assert.equal(await recordsOf({ code: 200, data: "nope" }), null, "an answer naming no list is no rows, not an empty list")
@@ -8613,6 +8649,83 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // these two red, which is the difference between a row and an alias (2026-12-31, by hand)
     ["the limits exceeded, said after the verb", { code: 200, message: "签到成功，exceeded the limits" }, "failed"],
     ["the limits hit today", { code: 200, message: "签到成功，we hit the limits today" }, "failed"],
+    // A lane deleted 40 of this list's 42 modifiers and every row answered the same — and it
+    // was right that the rows do not need them, and wrong to conclude the words do not decide
+    // anything: the existing row 「所有用户还没有签到」 names no day, so the class gate is never
+    // asked. With the day named, 「所有用户今天还没有签到」 turns on the word (proved by hand
+    // 2026-12-31: delete 所有 and these two rows answer `failed`). One row per modifier, so the
+    // sweep can no longer call an unexercised word a harmless one.
+    ["class 新 before the day", { code: 200, message: "新用户今天还没有签到" }, "claimed"],
+    ["class 老 before the day", { code: 200, message: "老用户今天还没有签到" }, "claimed"],
+    ["class 各 before the day", { code: 200, message: "各用户今天还没有签到" }, "claimed"],
+    ["class 每 before the day", { code: 200, message: "每用户今天还没有签到" }, "claimed"],
+    ["class 全 before the day", { code: 200, message: "全用户今天还没有签到" }, "claimed"],
+    ["class 任何 before the day", { code: 200, message: "任何用户今天还没有签到" }, "claimed"],
+    ["class 任一 before the day", { code: 200, message: "任一用户今天还没有签到" }, "claimed"],
+    ["class 任意 before the day", { code: 200, message: "任意用户今天还没有签到" }, "claimed"],
+    ["class 一些 before the day", { code: 200, message: "一些用户今天还没有签到" }, "claimed"],
+    ["class 有的 before the day", { code: 200, message: "有的用户今天还没有签到" }, "claimed"],
+    ["class 个别 before the day", { code: 200, message: "个别用户今天还没有签到" }, "claimed"],
+    ["class 其余 before the day", { code: 200, message: "其余用户今天还没有签到" }, "claimed"],
+    ["class 若干 before the day", { code: 200, message: "若干用户今天还没有签到" }, "claimed"],
+    ["class 他人 before the day", { code: 200, message: "他人用户今天还没有签到" }, "claimed"],
+    ["class 别人 before the day", { code: 200, message: "别人用户今天还没有签到" }, "claimed"],
+    ["class 某些 before the day", { code: 200, message: "某些用户今天还没有签到" }, "claimed"],
+    ["class 其他 before the day", { code: 200, message: "其他用户今天还没有签到" }, "claimed"],
+    ["class 别的 before the day", { code: 200, message: "别的用户今天还没有签到" }, "claimed"],
+    ["class 其它 before the day", { code: 200, message: "其它用户今天还没有签到" }, "claimed"],
+    ["class 每个 before the day", { code: 200, message: "每个用户今天还没有签到" }, "claimed"],
+    ["class 每位 before the day", { code: 200, message: "每位用户今天还没有签到" }, "claimed"],
+    ["class 每一位 before the day", { code: 200, message: "每一位用户今天还没有签到" }, "claimed"],
+    ["class 任何一位 before the day", { code: 200, message: "任何一位用户今天还没有签到" }, "claimed"],
+    ["class 各类 before the day", { code: 200, message: "各类用户今天还没有签到" }, "claimed"],
+    ["class 各种 before the day", { code: 200, message: "各种用户今天还没有签到" }, "claimed"],
+    ["class 各个 before the day", { code: 200, message: "各个用户今天还没有签到" }, "claimed"],
+    ["class 某个 before the day", { code: 200, message: "某个用户今天还没有签到" }, "claimed"],
+    ["class 那个 before the day", { code: 200, message: "那个用户今天还没有签到" }, "claimed"],
+    ["class 这些 before the day", { code: 200, message: "这些用户今天还没有签到" }, "claimed"],
+    ["class 那些 before the day", { code: 200, message: "那些用户今天还没有签到" }, "claimed"],
+    ["class 大量 before the day", { code: 200, message: "大量用户今天还没有签到" }, "claimed"],
+    ["class 多数 before the day", { code: 200, message: "多数用户今天还没有签到" }, "claimed"],
+    ["class 少数 before the day", { code: 200, message: "少数用户今天还没有签到" }, "claimed"],
+    ["class 多个 before the day", { code: 200, message: "多个用户今天还没有签到" }, "claimed"],
+    ["class 一个 before the day", { code: 200, message: "一个用户今天还没有签到" }, "claimed"],
+    ["class 两个 before the day", { code: 200, message: "两个用户今天还没有签到" }, "claimed"],
+    ["class 几个 before the day", { code: 200, message: "几个用户今天还没有签到" }, "claimed"],
+    ["class 普通 before the day", { code: 200, message: "普通用户今天还没有签到" }, "claimed"],
+    ["class 所有 before the day", { code: 200, message: "所有用户今天还没有签到" }, "claimed"],
+    ["class 全部 before the day", { code: 200, message: "全部用户今天还没有签到" }, "claimed"],
+    ["class 全体 before the day", { code: 200, message: "全体用户今天还没有签到" }, "claimed"],
+    ["class 部分 before the day", { code: 200, message: "部分用户今天还没有签到" }, "claimed"],
+    // the same for the bracket lift head's nouns and the lift verbs: silent in the sweep
+    // because no sentence in the table stood where the word is asked (2026-12-31 review).
+    // 拦截 is the documented exception: a lift verb after a bare 拦截 is read as the assertion
+    // until a noun of the machinery follows it, so this row pins the veto, not a lift
+    ["lift named by 拦截 in a bracket", { code: 200, message: "限流（拦截已恢复正常）" }, "failed"],
+    ["lift named by 防护 in a bracket", { code: 200, message: "限流（防护已恢复正常）" }, "claimed"],
+    ["lift named by 阈值 in a bracket", { code: 200, message: "限流（阈值已恢复正常）" }, "claimed"],
+    ["lift named by 规则 in a bracket", { code: 200, message: "限流（规则已恢复正常）" }, "claimed"],
+    ["lift named by 用量 in a bracket", { code: 200, message: "限流（用量已恢复正常）" }, "claimed"],
+    ["lift named by 服务 in a bracket", { code: 200, message: "限流（服务已恢复正常）" }, "claimed"],
+    ["lift named by 系统 in a bracket", { code: 200, message: "限流（系统已恢复正常）" }, "claimed"],
+    ["lift named by 流程 in a bracket", { code: 200, message: "限流（流程已恢复正常）" }, "claimed"],
+    ["lift named by 平台 in a bracket", { code: 200, message: "限流（平台已恢复正常）" }, "claimed"],
+    ["lift named by 功能 in a bracket", { code: 200, message: "限流（功能已恢复正常）" }, "claimed"],
+    ["lift named by 请求 in a bracket", { code: 200, message: "限流（请求已恢复正常）" }, "claimed"],
+    ["lift named by 接口 in a bracket", { code: 200, message: "限流（接口已恢复正常）" }, "claimed"],
+    ["lift named by 次数 in a bracket", { code: 200, message: "限流（次数已恢复正常）" }, "claimed"],
+    ["lift named by 调用 in a bracket", { code: 200, message: "限流（调用已恢复正常）" }, "claimed"],
+    ["lift named by 访问 in a bracket", { code: 200, message: "限流（访问已恢复正常）" }, "claimed"],
+    ["lift verb 跳过 inside a bracket", { code: 200, message: "限流（已跳过）" }, "claimed"],
+    ["lift verb 处理 inside a bracket", { code: 200, message: "限流（已处理）" }, "claimed"],
+    ["lift verb 解决 inside a bracket", { code: 200, message: "限流（已解决）" }, "claimed"],
+    ["lift verb 剔除 inside a bracket", { code: 200, message: "限流（已剔除）" }, "claimed"],
+    ["lift verb 排除 inside a bracket", { code: 200, message: "限流（已排除）" }, "claimed"],
+    // a breach verb beside a machinery noun that is not a quota noun: 「耗尽」 is not only a
+    // quota-tail word, and the tail arm cannot see this sentence
+    ["a machinery threshold exhausted", { code: 200, message: "签到成功，限流已解除，阈值被耗尽" }, "failed"],
+    ["a machinery threshold overrun", { code: 200, message: "签到成功，限流已解除，阈值被超限" }, "failed"],
+
     // four members the last round wrote off as aliases are not aliases: the
     // anaphora route needs the *noun*, so each of these goes red when the word is
     // deleted from MACHINERY even though the word is also a state word on its own
@@ -12849,10 +12962,14 @@ test("a policy sentence in a success answer is refused by every reader of it", a
     )
   }
   assert.equal(catalogOf({ code: 200, message: "success", data: [catRecord] }, "").length, 1, "and a success sentence still serves the list")
-  // a repeated id is one model, wearing the first record's name: the hook keeps the order it is
-  // given, so a merge where the last write won put one record's name on another's id
-  // (2026-12-31 review)
-  assert.equal(testables.modelsOf([{ id: "a", name: "first" }, { id: "a", name: "second" }], "k").a.name, "first", "the first record of an id is the one served")
+  // deeper than this is not a shape any of these readers parses, prose or code: an eight-level
+  // wrapper body answers the catalog with `null` and the QR poll with `error` (probed
+  // 2026-12-31), so the miss lands on the safe side and no row claims to pin what cannot be read.
+  // a repeated id is one model, wearing the *later* record's name — the same answer
+  // `recordsOf` gives in its own row, and the same answer a keyed run of the list gives. This
+  // round briefly made the two readers disagree (first-wins here, last-wins there), which is the
+  // defect shape this file exists to catch (2026-12-31 review, corrected the same day)
+  assert.equal(testables.modelsOf([{ id: "a", name: "first" }, { id: "a", name: "second" }], "k").a.name, "second", "the later record of a repeated id is the one served")
   for (const [label, sentence, code, shown] of [
     ["the restriction", RESTRICTED, "account_restricted", /账号 API 访问受限/],
     ["the gate", GATED, "client_not_supported", /client_not_supported|科搭限制登录凭据/],
@@ -12884,6 +13001,53 @@ test("a policy sentence in a success answer is refused by every reader of it", a
       async () => assert.equal(await claimFreeModel(TOKEN, { claimed: () => false }), null, `${label}: a refused claim is no claim`),
     )
   }
+  // …and an ordinary refusal sentence in the same places. The two policy sentences above travel
+  // through gates of their own, which is why the prose tier could be wired to the poll, the
+  // catalog and the campaign list while the two roads that *save this credential* and the claim
+  // that latches went without it: `{code:200,message:"登录成功",data:{msg:"登录失败",token}}` handed the
+  // host a finished sign-in and wrote it to plugin-auth.json (2026-12-31 review).
+  for (const sentence of ["登录失败", "账号或密码错误", "系统繁忙，请稍后再试"]) {
+    const body = wrap(sentence, { token: TOKEN, username: "user_1" })
+    await withFetch(
+      { "POST /v1/login": { body } },
+      () =>
+        assert.rejects(
+          login("user_1", "pw"),
+          (e) => {
+            assert.match(String(e.message), /登录失败|账号或密码错误|系统繁忙/, `${sentence}: login names the sentence`)
+            return true
+          },
+          `${sentence}: a credential the body denied is not saved`,
+        ),
+    )
+    await withFetch(
+      { "POST /v1/token/refresh": { body } },
+      () => assert.rejects(refreshToken(TOKEN, {}), () => true, `${sentence}: the renewal refuses the same body`),
+    )
+    assert.equal(
+      wechatQrOf({ code: 200, message: sentence, data: { scene: "s1", qr_url: "https://mp.weixin.qq.com/cgi-bin/showqrcode?ticket=x" } }),
+      null,
+      `${sentence}: no code is drawn for a refused scene`,
+    )
+    assert.equal(
+      freeModelOf({ code: 200, message: sentence, data: { status: "available", activity_id: "a1", free_until: 4102444800 } }),
+      null,
+      `${sentence}: no campaign is named`,
+    )
+    await withFetch(
+      {
+        "/api/codar/activities/free-model": { body: { code: 200, data: { status: "available", activity_id: "a1", free_until: 4102444800 } } },
+        "/api/codar/activities/free-model/claim": { body: { code: 200, message: sentence } },
+      },
+      async () => assert.equal(await claimFreeModel(TOKEN, { claimed: () => false }), null, `${sentence}: a refused claim is no claim`),
+    )
+  }
+  // the poll's payload walk reaches eight wrappers, so the sentence walk reaches nine: a leaf
+  // 「登录失败」 six layers down used to answer `done` with the token, because the gate stopped at
+  // four while `unwrapped` carried on looking (2026-12-31 review)
+  let wrappedLeaf = { msg: "登录失败", status: "SUCCESS", token: TOKEN, username: "user_1" }
+  for (let level = 0; level < 6; level++) wrappedLeaf = { code: 200, message: "查询成功", data: wrappedLeaf }
+  assert.equal(wechatStatusOf(wrappedLeaf).state, "error", "a denial six wrappers out is not a sign-in")
   // a word-code policy beside a success word is named by the policy's sentence,
   // not by the envelope's success word
   const { refusalOf } = testables

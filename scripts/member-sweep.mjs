@@ -367,12 +367,42 @@ function alternatives(body) {
   return out.map((x) => x.trim()).filter(Boolean)
 }
 if (argv.includes("--audit")) {
+  // The first version of this mode compared the driver's own snapshot strings and printed
+  // "0 holes" forever, even when the reader gained a word the snapshots had never heard of
+  // (2026-12-31 review, the lane that added 落空 to `REFUSAL_STATE` and watched --audit stay
+  // green). So it now reads the file: an anchor that no longer occurs in the source is DRIFT,
+  // a member the anchor does not contain is PHANTOM, and a branch no member names is
+  // UNDECLARED. Anything it cannot parse is counted as unparsed, not as covered.
+  const files = new Map()
+  for (const g of GROUPS) if (!files.has(g.file)) files.set(g.file, readFileSync(g.file, "utf8"))
   let holes = 0
+  let parsed = 0
   for (const g of GROUPS) {
     const literal = typeof g.anchor === "function" ? g.anchor(g.members[0]) : null
-    if (!literal || !literal.includes("|")) continue
+    const text = files.get(g.file)
+    if (!literal) {
+      // a structural case (a character class, a call rewired) has no alternation to audit;
+      // the full run still measures it, so it is skipped rather than counted as a hole
+      console.log("SKIPPED  ", g.name.padEnd(22), "no whole-literal alternation to audit")
+      continue
+    }
+    if (!text.includes(literal)) {
+      holes++
+      console.log("DRIFT    ", g.name.padEnd(22), "its anchor is not in the file any more")
+      continue
+    }
+    const phantom = g.members.filter((m) => !literal.includes(m))
+    if (phantom.length) {
+      holes += phantom.length
+      console.log("PHANTOM  ", g.name.padEnd(22), phantom.join("  ").slice(0, 200))
+    }
     const list = alternatives(firstGroupBody(literal))
-    if (list.length < 2) continue
+    if (list.length < 2) {
+      holes++
+      console.log("UNPARSED ", g.name.padEnd(22), "its alternation could not be split")
+      continue
+    }
+    parsed++
     const named = declared.get(g.name)
     const missing = list.filter((b) => b && !b.includes("(?:") && !named.has(b) && !named.has(`|${b}`) && !named.has(`${b}?`))
     if (missing.length) {
@@ -380,11 +410,10 @@ if (argv.includes("--audit")) {
       console.log("UNDECLARED", g.name.padEnd(22), `${missing.length}/${list.length}`, missing.join("  ").slice(0, 300))
     } else console.log("covered  ", g.name.padEnd(22), list.length)
   }
-  console.log("audit holes", holes, "over", GROUPS.length, "groups")
-  process.exit(0)
+  console.log(`audit holes ${holes} over ${parsed} parsed groups (${GROUPS.length} declared)`)
+  process.exit(holes ? 1 : 0)
 }
 
-const declared2 = declared
 const dir = scratch()
 const started = Date.now()
 const tally = {}

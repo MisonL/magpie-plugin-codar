@@ -273,13 +273,14 @@ since nothing is ever going to appear in it.
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.83–6.66 MB build (2.43–2.81 MB of tarball — the win32 build
 sits at the top of the unpacked range, so re-measure these numbers whenever the
-proxy grows — plus the main package's 405 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
+proxy grows — plus the main package's 407 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
 (31,064,190 B) became 5.83–6.66 MB on disk and a 13.1 MB download (13,084,672 B) became 2.43–2.81 MB.
 The five platform ranges were re-measured byte for byte on 2026-12-31 from the staged packages under
 `native/packages` — uncompressed 5,834,288 / 5,984,957 / 6,219,306 / 6,364,661 / 6,660,978 B, npm's own
-tarball sizes 2,429,394 / 2,517,658 / 2,644,813 / 2,686,359 / 2,806,448 B. The 13.1 MB is the vendor's
-desktop installer as measured in 2026-11: nothing in this tree can re-derive it, so treat it as a dated
-figure rather than a checked one, and expect it to move when the vendor ships. The `cpu` field is
+tarball sizes 2,429,394 / 2,517,658 / 2,644,813 / 2,686,359 / 2,806,448 B — and the two totals are sums of
+those five, not separate measurements: 31,064,190 B unpacked and 13,084,672 B of tarball. (This entry once
+called the 13.1 MB the vendor's desktop installer; that is a different artifact, the app archive quoted in
+the sidecar section below, and a lane that added the five numbers caught the mix-up.) The `cpu` field is
 npm's spelling — `x64`, never Go's `amd64`, which npm refuses outright with
 `EBADPLATFORM` — while the binary inside keeps the Go-flavoured file name
 (`codar-proxy-darwin-amd64`), which is the name the plugin looks for.
@@ -589,9 +590,9 @@ its generator, the tarball gate, the build script and the platform-package
 stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
-the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.8% of the unpacked
-package (1,483,839 B of its 2,707,635 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
-1,483,839 B against 2,707,646 B instead — so compare a run against itself, not against this sentence) and no user imports them.
+the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.9% of the unpacked
+package (1,497,779 B of its 2,728,450 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
+1,497,779 B against 2,728,461 B instead — so compare a run against itself, not against this sentence) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are
