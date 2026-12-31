@@ -472,6 +472,11 @@ Each one has already cost an afternoon; the rule is what to do next time.
   convergence loop had stabilised (2026-12-29 review — found by re-deriving the numbers, not by
   reading the prose). Re-run the measurement as the last step before `git add`, and let nothing else
   touch a counted file after it.
+- A commit message or a doc line written through an **unquoted** heredoc runs its backticks before
+  git ever sees them: `48f660a` lost a sentence that way (a `quota` invocation pasted its disk-usage
+  table into the text, and a `LATIN_LABEL` reference vanished). Quote the delimiter (`<<'EOF'`) for
+  any text holding code spans, and read back `git log -1 --format=%B` before pushing — a pushed
+  message cannot be fixed without rewriting history, which this branch does not do.
 - A regex source built as a **string** needs its backslashes doubled: `"\b"` in a JS string is a
   backspace, so `new RegExp` compiles a pattern that matches nothing. This bit twice in one week — a
   negator list and the machinery list — and both times the symptom was a reader answering as if a whole
