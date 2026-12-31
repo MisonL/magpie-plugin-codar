@@ -649,6 +649,14 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	if req.URL.User != nil {
 		return errors.New("codar-proxy: redirect names a user")
 	}
+	// A Location that names the address the request was just sent to is not a hop
+	// forward: the chain would ask that endpoint again, with the same credential,
+	// until the length cap refused — five vendor requests for one answer, where the
+	// JS fallback's hopOf stops at the first (the two roads decided a
+	// self-referential redirect differently; 2026-12-31 review).
+	if n := len(via); n > 0 && via[n-1].URL.String() == req.URL.String() {
+		return errors.New("codar-proxy: redirect returns to the same address")
+	}
 	// The first request is checked portless (officialURL), and a redirect that
 	// keeps the host name but not the port is a different service.
 	if req.URL.Port() != "" {
@@ -815,10 +823,20 @@ func pidNamespaceID() string {
 // (2026-12-05 review). The inner error says the same thing without it.
 func proxyErrorText(err error) string {
 	var uerr *url.Error
+	text := err.Error()
 	if errors.As(err, &uerr) && uerr.Err != nil {
-		return uerr.Err.Error()
+		text = uerr.Err.Error()
 	}
-	return err.Error()
+	// A quoted span in one of these sentences is whatever the wire said: the
+	// Location header net/url could not parse, an address, a one-time code inside
+	// a query. The rule that refused is the useful half; what it quoted belongs to
+	// the vendor's wire and would land on a card in words the person cannot act on.
+	// 2026-11-29 made the same call about a refused redirect's URL, and this is the
+	// same text reaching the same place by another arm (2026-12-31 review).
+	if i := strings.Index(text, "\""); i >= 0 {
+		text = text[:i] + "…"
+	}
+	return text
 }
 
 // maxInFlight bounds the handlers running at once. The transport's own

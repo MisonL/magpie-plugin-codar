@@ -822,6 +822,70 @@ test("a bodiless status is complete at the head, and a bad length fails fast", N
   } finally {
     await bad.close()
   }
+
+  // Only 100–199 are interim. A status below 100 used to be skipped like a 1xx,
+  // which ate the real head that followed and reported the socket as closed
+  // (2026-12-31 review).
+  const low = await listen((r, socket) => {
+    socket.on("error", () => {})
+    socket.write("HTTP/1.1 099 weird\r\nContent-Length: 7\r\n\r\n{\"a\":1}")
+  })
+  try {
+    const e = await request(low.path, { timeoutMs: 500 }).catch((x) => x)
+    assert.equal(e?.message, "codar-proxy: bad response status", `a status below 100 is not an interim head: ${e}`)
+  } finally {
+    await low.close()
+  }
+
+  // Transfer-Encoding is a list of codings and only *chunked* as the last one
+  // frames the body: a substring test took "xchunked" for chunked, dropped the
+  // Content-Length beside it and read the answer as a chunk stream that is not
+  // one (2026-12-31 review; net/http's readTransfer is the rule being mirrored).
+  const te = await listen((r, socket) => {
+    socket.on("error", () => {})
+    socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: xchunked\r\nContent-Length: 7\r\n\r\n{\"a\":1}")
+  })
+  try {
+    const ans = await request(te.path, { timeoutMs: 500 })
+    assert.equal(await ans.text(), "{\"a\":1}", "a coding that is not chunked leaves the length in charge")
+  } finally {
+    await te.close()
+  }
+  const teLast = await listen((r, socket) => {
+    socket.on("error", () => {})
+    socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
+  })
+  try {
+    const ans = await request(teLast.path, { timeoutMs: 500 })
+    assert.equal(await ans.text(), "hello", "chunked last in the list frames the body")
+  } finally {
+    await teLast.close()
+  }
+
+  // The same length written twice is one length, which is what Go's readTransfer
+  // accepts; two different values are no length at all. The head parser joins
+  // duplicates into one comma string, so both shapes arrive here the same way
+  // (2026-12-31 review — the two roads had answered "7, 7" as a refusal).
+  const twice = await listen((r, socket) => {
+    socket.on("error", () => {})
+    socket.write("HTTP/1.1 200 OK\r\nContent-Length: 7\r\nContent-Length: 7\r\n\r\n{\"a\":1}")
+  })
+  try {
+    const ans = await request(twice.path, { timeoutMs: 500 })
+    assert.equal(await ans.text(), "{\"a\":1}", "a length stated twice, alike, is still a length")
+  } finally {
+    await twice.close()
+  }
+  const twiceBad = await listen((r, socket) => {
+    socket.on("error", () => {})
+    socket.write("HTTP/1.1 200 OK\r\nContent-Length: 7\r\nContent-Length: 8\r\n\r\n{\"a\":1}")
+  })
+  try {
+    const e = await request(twiceBad.path, { timeoutMs: 500 }).catch((x) => x)
+    assert.equal(e?.message, "codar-proxy: bad content-length", `two different lengths frame nothing: ${e}`)
+  } finally {
+    await twiceBad.close()
+  }
 })
 
 test("a bodiless answer is complete at its head, whatever its headers say", NO_UNIX, async () => {

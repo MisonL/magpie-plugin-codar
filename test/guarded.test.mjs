@@ -170,7 +170,9 @@ test("fetch's own method rules decide what a redirect asks for", async () => {
   // A 303 asks for a GET unless the request was a GET or a HEAD; a 301/302
   // does that only after a POST (a PUT stays a PUT); 307/308 keep everything.
   // The hop to a GET carries none of the headers the body brought.
-  const hop = async (method, status) => {
+  // `final` is the status the caller should see: 200 when the hop was taken, the
+  // redirect itself when the rule stops at it (a 307 that would replay a body).
+  const hop = async (method, status, final = 200) => {
     const seen = []
     const transport = async (url, init) => {
       const headers = new Headers(init.headers ?? {})
@@ -179,7 +181,7 @@ test("fetch's own method rules decide what a redirect asks for", async () => {
     }
     const body = method === "GET" || method === "HEAD" ? undefined : "{}"
     const res = await guardedFetch(`${vendor}/start`, { method, headers: { "content-type": "application/json", "x-keep": "1" }, ...(body === undefined ? {} : { body }) }, { transport })
-    assert.equal(res.status, 200)
+    assert.equal(res.status, final)
     return seen
   }
   assert.deepEqual((await hop("POST", 303)).map((s) => [s.method, s.type]), [["POST", "application/json"], ["GET", null]], "a 303 after a POST is a GET with no body headers")
@@ -195,7 +197,27 @@ test("fetch's own method rules decide what a redirect asks for", async () => {
   assert.deepEqual((await hop("HEAD", 303)).map((s) => s.method), ["HEAD", "HEAD"], "a 303 after a HEAD stays a HEAD")
   assert.deepEqual((await hop("PUT", 301)).map((s) => s.method), ["PUT", "PUT"], "a 301 after a PUT stays a PUT")
   assert.deepEqual((await hop("PUT", 302)).map((s) => s.method), ["PUT", "PUT"], "a 302 after a PUT stays a PUT")
-  assert.deepEqual((await hop("POST", 307)).map((s) => [s.method, s.body]), [["POST", "{}"], ["POST", "{}"]], "a 307 re-sends the POST")
+  // A 307 asks for the body again, and the transport this module mirrors cannot
+  // replay one: the proxy's request body is an io.NopCloser with no GetBody, so Go
+  // stops and hands the 307 back. The fallback used to re-send a string body and
+  // follow, which made one vendor answer two requests — and the note in
+  // lib/guarded.mjs asserted the two roads agreed, which measured false: a 307 off
+  // /v1/login whose Location answers 200 gave `login` a token on this road while
+  // the native road answered a refusal (2026-12-31 review).
+  assert.deepEqual((await hop("POST", 307, 307)).map((x) => [x.method, x.body]), [["POST", "{}"]], "a 307 does not replay the body")
+  assert.deepEqual((await hop("POST", 308, 308)).map((x) => [x.method, x.body]), [["POST", "{}"]], "nor does a 308")
+  // The stop is about the replay, not the status: a 307 on a request with no body
+  // is one Go's client follows, so this road follows it too.
+  const open307 = []
+  const follow307 = (url, init) => {
+    open307.push(String(url))
+    return Promise.resolve(open307.length === 1
+      ? new Response(null, { status: 307, headers: { location: `${vendor}/again` } })
+      : new Response("ok"))
+  }
+  const got307 = await guardedFetch(`${vendor}/start`, { method: "GET" }, { transport: follow307 })
+  assert.equal(got307.status, 200, "a bodiless 307 still follows, as Go's client does")
+  assert.deepEqual(open307, [`${vendor}/start`, `${vendor}/again`])
 })
 
 test("a Request handed to guardedFetch is sent with what it holds, and the init's where it states it", async () => {
@@ -220,12 +242,17 @@ test("a bytes body is sent as it was when the call began", async () => {
   const body = new Uint8Array([123, 125])
   const sent = []
   const transport = (url, init) => {
-    sent.push([...init.body])
+    // Mutating the caller's array first and reading what the transport was handed
+    // afterwards is what pins the snapshot: a body that shared the caller's memory
+    // would arrive changed. (This row used to read the same bytes a second time,
+    // after a 307 replay — the divergence removed on 2026-12-31, so one send now
+    // carries the whole assertion.)
     body[0] = 91
+    sent.push([...init.body])
     return Promise.resolve(new Response(null, { status: 307, headers: { location: `${vendor}/next` } }))
   }
   await guardedFetch(`${vendor}/start`, { method: "POST", body }, { transport })
-  assert.deepEqual(sent, [[123, 125], [123, 125]])
+  assert.deepEqual(sent, [[123, 125]], "a byte body is the call's own copy, and a 307 does not ask for it again")
 })
 
 test("a Request handed in is sent as it was written", async () => {
@@ -254,17 +281,19 @@ test("every byte body is copied, and a DataView is one", async () => {
   // fetch accepts. Each is read once, at the call.
   const sent = []
   const transport = (url, init) => {
-    sent.push([...new Uint8Array(init.body instanceof DataView ? init.body.buffer : init.body)])
+    // Same ordering as the row above: mutate the caller's memory, then read what
+    // the transport holds, so one send is enough to show the copy is the call's.
     if (init.body instanceof DataView) new Uint8Array(init.body.buffer)[0] = 9
     if (Buffer.isBuffer(init.body)) init.body[0] = 9
+    sent.push([...new Uint8Array(init.body instanceof DataView ? init.body.buffer : init.body)])
     return Promise.resolve(new Response(null, { status: 307, headers: { location: `${vendor}/next` } }))
   }
   const view = new DataView(new Uint8Array([1, 2]).buffer)
   await guardedFetch(`${vendor}/a`, { method: "POST", body: view }, { transport })
-  assert.deepEqual(sent, [[1, 2], [1, 2]], "a DataView body is sent, and its bytes are the call's")
+  assert.deepEqual(sent, [[1, 2]], "a DataView body is sent, and its bytes are the call's")
   sent.length = 0
   await guardedFetch(`${vendor}/a`, { method: "POST", body: Buffer.from([1, 2]) }, { transport })
-  assert.deepEqual(sent, [[1, 2], [1, 2]], "a Buffer body is sent, and its bytes are the call's")
+  assert.deepEqual(sent, [[1, 2]], "a Buffer body is sent, and its bytes are the call's")
 })
 
 test("a 303 asks for the location with a GET, as fetch does", async () => {
@@ -288,7 +317,7 @@ test("a 303 asks for the location with a GET, as fetch does", async () => {
   ])
 })
 
-test("a 307 keeps the method and the body", async () => {
+test("a 307 stops rather than send the body a second time", async () => {
   const seen = []
   const transport = async (url, init) => {
     const body = init?.body === undefined ? "none" : await new Response(init.body).text()
@@ -296,10 +325,9 @@ test("a 307 keeps the method and the body", async () => {
     return seen.length === 1 ? new Response(null, { status: 307, headers: { location: "/next" } }) : new Response("ok")
   }
   await guardedFetch(`${vendor}/submit`, { method: "POST", body: "{}" }, { transport })
-  assert.deepEqual(seen, [
-    { url: `${vendor}/submit`, method: "POST", body: "{}" },
-    { url: `${vendor}/next`, method: "POST", body: "{}" },
-  ])
+  // The answer is the redirect itself, which every caller reads as a refusal — the
+  // same answer the native road gives, which is the whole point of this file.
+  assert.deepEqual(seen, [{ url: `${vendor}/submit`, method: "POST", body: "{}" }])
 })
 
 test("a 3xx Go does not follow is the answer here too", async () => {
@@ -319,7 +347,7 @@ test("a 3xx Go does not follow is the answer here too", async () => {
   assert.deepEqual(seen, [`${vendor}/start`, `${vendor}/start`], "no second request either")
 })
 
-test("a Location that names a user in its authority is not a hop", () => {
+test("a Location the two parsers do not read alike is not a hop", () => {
   // The origin ignores userinfo: "https://evil.example@vendor" is the vendor
   // to the URL parser, and following it would hand whatever the client puts
   // in its own cookies to the vendor under another name. The vendor's own
@@ -332,6 +360,25 @@ test("a Location that names a user in its authority is not a hop", () => {
   // one refused hops the proxy takes (2026-12-22 re-review)
   assert.equal(hopOf(vendor, at, "https://api.claw.speedai.com/v1/y@x"), vendor + "/v1/y@x")
   assert.equal(hopOf(vendor, at, "https://api.claw.speedai.com/v1/y?u=a@b"), vendor + "/v1/y?u=a@b")
+  // The fallback asks the platform's URL parser and Go asks net/url, and they are
+  // not the same parser: WHATWG deletes a tab or a newline standing inside an
+  // address and folds a full-width letter into its ASCII form, while net/url
+  // refuses the first and dials the second as a name it cannot resolve. One
+  // `Location` header therefore meant a hop that landed a 200 on this road and a
+  // 502 on the proxy's (2026-12-31 review, measured against main.go's own
+  // checkRedirect). The raw header is what carries the control character, so it
+  // is read before parsing — after parsing the tab is gone.
+  // (the `at` above is the same address this second half reads)
+  assert.equal(hopOf(vendor, at, "https://api.claw.speedai.com\t/next"), null, "a tab inside the address")
+  assert.equal(hopOf(vendor, at, "ht\ttps://api.claw.speedai.com/next"), null, "a tab inside the scheme")
+  assert.equal(hopOf(vendor, at, "/next\u0000"), null, "a NUL at the end")
+  assert.equal(hopOf(vendor, at, "/a\n/b"), null, "a newline in the middle")
+  assert.equal(hopOf(vendor, at, "https://api.co\u200bm/next"), null, "an ignorable code point in the host")
+  assert.equal(hopOf(vendor, at, "https://ａpi.claw.speedai.com/next"), null, "a full-width letter mapped onto the vendor's name")
+  // A path is not an authority: Go escapes those and follows, and the vendor's
+  // own answers carry Chinese paths, so refusing them would be an over-refusal.
+  assert.equal(hopOf(vendor, at, "/\u4e0b\u4e00"), vendor + "/%E4%B8%8B%E4%B8%80", "a non-ASCII path is still a hop")
+  assert.equal(hopOf(vendor, at, "/a%20b"), vendor + "/a%20b", "and so is a percent-spaced one")
 })
 
 test("a hop after a trailing-dot spelling of the vendor's host is still on its origin", () => {

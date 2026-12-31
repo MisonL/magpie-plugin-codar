@@ -102,10 +102,9 @@ The quota match inside the state tier reads a space of either width and up to *e
 of adverb — 「配额 不足」 and 「配额到今天已经全部不足」 are the same sentence said with a breath in it — and it cuts on
 the marks every other window cuts on, because the width of a mark and the length of an adverb had both been
 deciding the day (2026-12-31 review); past eight characters the gap is another clause's business and unpinned.
-The state-tier windows stop at a comma either width, a full stop either width,
-a colon, a semicolon, an exclamation, a question mark, an ideographic comma, a newline and an
-opening bracket, because a window that crossed them let some *other* clause lend the verb
-(2026-12-26 and 2026-12-27 reviews). The negation walk stops at the same edges *and* at an
+The state-tier windows stop at any clause mark of either width (comma, full stop, colon, semicolon,
+exclamation, question mark), the ideographic comma, a newline and an opening bracket, because a window
+that crossed them let some *other* clause lend the verb (2026-12-26 and -27 reviews). The negation walk stops at the same edges *and* at an
 opening bracket (the denial 「未（今日已签到）」 belongs to the bracket, not to the claim), while the
 acted rule's clause walk stops only between clauses — the bracket is what the state word sits
 inside, and 「限流阈值（已触发）」 must refuse — a period is an edge only when no digit stands on either side of it in the windows and the
@@ -133,10 +132,10 @@ subject of its own or the sentence goes on to assert the verb; a bracket that sa
 this condition did not apply — 「限流（未触发）」, 「限流（暂未触发）」, 「限流（未触发、未命中）」,
 「限流（限流未触发）」, 「限流（未触发,限流正常）」, 「限流（未影响数据）」 — is the aside, however its
 denial is worded: the bracket may name the thing it denies, hold spaces, a version or a lift
-beside the denial. What it may not do is deny something else, or reassure about another noun:
-「（其他系统未开启）」, 「（客户端未设置）」, 「（网络状态良好）」, 「（该账号未开启）」, 「（他人未触发）」,
-「系统繁忙（未发生数据丢失）」, 「限流（未影响用户）」 all still refuse, and a *negated* lift is the
-condition standing (「限流（故障未解除）」, 「（并不正常）」) (2026-12-27 reviews). A negator
+beside the denial. What it may not do is deny something else or reassure about another noun: 「（其他系统未开启）」,
+「（客户端未设置）」, 「（网络状态良好）」, 「（该账号未开启）」, 「（他人未触发）」, 「系统繁忙（未发生数据丢失）」,
+「限流（未影响用户）」 still refuse, and a *negated* lift is the condition standing (「限流（故障未解除）」,
+「（并不正常）」) (2026-12-27 reviews). A negator
 silences the verb it governs (a contiguous 「不会被触发」), not any negator standing earlier in the
 same clause, or 「限流阈值不低但已触发」 reads as a landed day — and a lift (正常/可控/已解除) only
 silences while it names this condition's own nouns and a later clause does not say it fired
@@ -253,11 +252,10 @@ reads as a refusal, because `saidBy` stops at the first non-blank string and 「
 denial is not the answer (2026-12-31 review). It reaches nine wrappers because the walk that *finds the
 payload* — `unwrapped` — reaches eight: a lane wrapped a 「登录失败」 leaf in four to eight
 `{code:200,message:"查询成功"}` layers and the poll answered `done` with the token, because the gate stopped at
-four while the payload walk carried on. The first version of this entry claimed the deep miss was harmless
-because "the QR poll answers `error` past the readers' reach"; that was measured on the catalog and never on
-the poll, and it was wrong — the sentence was taken out of the entry the same day it was disproved. The gate
-also returns the *refusing sentence* now, so the person is told 「登录失败」 rather than the envelope's
-「登录成功」. The day row's silence about the prose stays deliberate — a
+four while the payload walk carried on. (A sentence this file wrote the same morning — that a miss past the
+reach was harmless "because the QR poll answers `error`" — had been measured only on the catalog and was
+removed when the poll disproved it.) The gate also returns the *refusing sentence* now, so the person is
+told 「登录失败」 rather than the envelope's 「登录成功」. The day row's silence about the prose stays deliberate — a
 status endpoint's boolean is the vendor's own claim — but a saved credential, a served catalog and a written
 claim are not a row on a card.
 A balance is the same kind of question: `pointsOf` read `errorCodeOf` and nothing else, so a 200 whose
@@ -266,13 +264,13 @@ sentence said 「quota exceeded」 — or whose `msg` held the code word `quota_
 受限 and for the client gate in 2026-12-22 and still asked the sentence of the *code* field only). Both balance
 roads now ask `refusalSaid` of the body's sentence with its underscores opened, since that is how a code word
 arrives in prose; the day readers keep the letter boundary they were built with. And a figure is read as a
-figure: a string has to *say* a decimal. `balanceOf` learned it first (folding full-width digits, refusing
-`0x10`) because one road threw on a full-width balance while the other answered null; the rule now sits in
-`numOf`, which is where the wait and the size roads get their numbers, because "0x48C20" as `retry_after`
-settled the day for 3 days 10 hours — a window this endpoint's own answers never produce (measured
-≈ 23 h) — and "0x100000" as `context_window` wrote 1048576 into the host's model list. The same sweep found
-the two model readers disagreeing about a repeated id (first-wins in one, last-wins in the other, the second
-of them documented in a row) and they keep the later record now, as a keyed run does (2026-12-31 review). The shape scrub is credential-only, so a
+figure: a string has to *say* a decimal. The rule sits in `numOf`, where the wait and the size roads get their
+numbers (`balanceOf` learned it first, because one road threw on a full-width balance while the other answered
+null): "0x48C20" as `retry_after` had settled the day for 3 days 10 hours — a window this endpoint never
+produces (measured ≈ 23 h) — and "0x100000" as `context_window` wrote 1048576 into the host's model list. The
+same sweep found the two model readers disagreeing about a repeated id (first-wins in one, last-wins in the
+other, the second documented in a row) and they keep the later record now, as a keyed run does (2026-12-31
+review). The shape scrub is credential-only, so a
 phone number and an identity number reached the card whole inside the vendor's own SMS sentence; both are
 masked now with enough left to say which number is meant, and a figure that is nobody's number is untouched
 (2026-12-31 review). A card that reads one balance and not
@@ -301,6 +299,16 @@ the card's row said 今天已领 (2026-12-25 reviews). When adding a word to the
 what a sentence saying that condition *did not apply* looks like, what a
 sentence naming some other thing with the same noun looks like, and whether the send road's scope list can see
 the word at all — the machinery half of it is shared now, the bare state words are not.
+
+There are two transports, and they are the same drift waiting to happen: the Go proxy is the road
+magpie takes, `lib/guarded.mjs` the road a machine with no build takes. A lane that read them side by
+side (2026-12-31 review) found four answers that meant two things — a
+`307` the fallback replayed a body onto (a login saved a token where the proxy refused), a `Location`
+WHATWG can read and net/url cannot (a tab, a full-width host), a self-referential `Location` the
+proxy asked five times, and framing (`xchunked`, a duplicated `Content-Length`, a status below 100).
+All four agree with the proxy now, from both sides; the long form (with the proxy's own sentences on
+the card and the page's `maxSends` bound) is in CONTRIBUTING.md, "What the request itself looks
+like".
 
 ## Vendor facts worth not re-deriving
 
@@ -332,16 +340,15 @@ Measured gaps, not open bugs. Do not "fix" them by guessing:
   invalidate the first, and the status poll answers `waiting` for both. The
   page drops a replaced scene's answer anyway — that guard is about showing
   the right code.
-- **Which reading of the sidecar's proxy branch is historic.** The 2026-12-24
-  re-read against 0.3.27 corrected `native/cmd/codar-proxy/main.go`: the branch that
-  zeroes `Proxy` is `CODAR_MODE != "desktop" && requiresDirect(base)`, and the
-  function ends by wrapping the transport in cloudnet's scoped transport on both
-  platforms. The 0.3.13 and 0.3.21 packages were not kept, so whether the vendor
-  changed it or the first read mis-said it is unknown. Settled either way, and by
-  the 2026-12-25 read: a desktop-mode request reaches every one of the four forwarded
-  hosts directly (the scoped transport routes the official set to a manager transport
-  whose `Proxy` is nil), so `applyProxyPolicy` decides off `officialHosts` rather than
-  off the mode and the gateway host alone.
+- **Which reading of the sidecar's proxy branch is historic.** The 2026-12-24 re-read
+  against 0.3.27 corrected `main.go`: the branch that zeroes `Proxy` is
+  `CODAR_MODE != "desktop" && requiresDirect(base)`, and the function ends by wrapping the
+  transport in cloudnet's scoped transport on both platforms. The 0.3.13 and 0.3.21 packages
+  were not kept, so whether the vendor changed it or the first read mis-said it is unknown.
+  Settled either way by the 2026-12-25 read: a desktop-mode request reaches all four
+  forwarded hosts directly (the scoped transport routes the official set to a manager
+  transport whose `Proxy` is nil), so `applyProxyPolicy` decides off `officialHosts` and the
+  gateway host, not off the mode.
 - **The write paths**, measured 2026-12-07 with a real credential: the
   check-in's "already claimed" road is real (settled `done` with the
   vendor's own retry time); chat answers `403 account_restricted` and login
@@ -370,13 +377,9 @@ Measured gaps, not open bugs. Do not "fix" them by guessing:
   2026-12-26). The send road's tail veto is read from the vetoed clause *onward*, not one comma
   segment at a time: 「验证码已发送，限流已解除，阈值已触发」 lifts the state in one clause and asserts
   it in the next, which is the sentence the check-in calls a refusal (2026-12-27 re-review).
-A lift that a *later* bracket or clause takes back is not seen as taken back: 「限流冷却已过（未解除）」,
-「限流已解除，未解除」 and 「限流（冷却已过）（未解除）」 read as landed on every tree measured (the later-assertion
-walk knows the firing verbs, not a negated lift). Likewise a verb that is not a lift verb, or a noun head
-the clause road reads as a compound, still disagrees with its bracket: 「限流解除中」 and 「限流名单已发布」
-claim while 「限流（解除中）」 and 「限流（名单已发布）」 refuse (measured 2026-12-28; a live sentence of that
-shape has not been seen).
-A sentence denying that a failure happened is still a failure sentence when an outcome word is in it: 「未发生失败」 and 「限流未发生失败」 refuse because 失败 is the unconditional outcome tier, not because the state arm read it (measured 2026-12-28). The send road splits a sentence on a period only when no digit stands on either side of it, like
+A lift a *later* bracket or clause takes back is not seen as taken back (「限流冷却已过（未解除）」 lands), and a
+verb that is not a lift verb still disagrees with its bracket: 「限流解除中」 claims while 「限流（解除中）」 refuses
+(measured 2026-12-28, no live sentence of that shape). See "A negated outcome noun" for 「未发生失败」. The send road splits a sentence on a period only when no digit stands on either side of it, like
 every window there: 「验证码已发送，限流阈值1.已触发」 is one clause about a numbered limit and answers
 429, where the split on a bare `.` cut the compound noun from its verb and answered 200
 (2026-12-28 re-review). Two questions, not one; a body of that shape has not been seen either.
@@ -403,14 +406,13 @@ for. A word added outside every anchored alternation — a new bare state word i
 invisible to the audit *and* to the sweep, because both are driven by declared lists; that hole is closed
 by the review loop, not by the tool.
 The full run on this tree: **298 cases (295 members + the driver's 3 tighten/widen cases), 228 of
-which name a red row, 70 which do not** (about seven minutes). The first version of this entry called the silent
-ones aliases; a lane deleted 40 of `NOT_CLAIMED`'s class modifiers, saw every row answer the same,
-and was right about the rows and wrong about the reason — and the reason was the interesting part.
-The rows stood where the class gate is never asked: 「所有用户还没有签到」 names no day, so the modifier
-is not consulted; with the day named, 「所有用户今天还没有签到」 turns on the word (proved by hand, then
-by rows). 61 rows later, class modifiers, the bracket lift head's nouns, five lift verbs and the
-two machinery-breach shapes are pinned, and 56 members moved from silent to red. What is left has
-a mechanism, not an adjective:
+which name a red row, 70 which do not** (about seven minutes). This entry first called the silent ones
+aliases; a lane deleted 40 of `NOT_CLAIMED`'s class modifiers, saw every row answer the same, and was right
+about the rows and wrong about the reason — the rows stood where the class gate is never asked: 「所有用户还没有签到」
+names no day, so the modifier is not consulted, while 「所有用户今天还没有签到」 turns on it (proved by hand, then
+by rows). 61 rows later, class modifiers, the bracket lift head's nouns, five lift verbs and the two
+machinery-breach shapes are pinned, and 56 members moved from silent to red. What is left has a mechanism,
+not an adjective:
   - the send road (54 scope members, the shared-list call, and 3 of the 4 words that say a code
     was sent) — the page's whole-body road claims those bodies before the veto or the claim is
     asked, so the words are masked rather than unused; three rows written for 发送成功/成功发送/`sent`
@@ -428,20 +430,18 @@ a mechanism, not an adjective:
     where deleting it changes the answer and neither found one. It is not claimed to matter.
   `服务器错误` is in none of these counts: it is a branch shadowed inside its own alternation, which
   no deletion can see and only reading the arms finds.
-- **`cleanText` is not a credential scrubber.** It folds control characters and shortens; it does not know
-a token. The roads that echo a vendor sentence use `scrubLine`/`cutProjected`/`scrubShapes`, which do, and the
-id road wraps `cleanText` in exactly that guard (`echoesKey || decodedCarriesKey || scrubShapes(…)`), so a
-credential split by zero-width characters is caught where it matters (measured 2026-12-31: `cleanText` alone
-leaves 「eyJhbGciOi JIUzI1NiIs…」 recognisable). A new sink that prints vendor prose must reach for `scrubLine`,
-not for `cleanText`; nothing in the suite can say so for you, because the rule is about a call site that does
-not exist yet.
-- **A negated outcome noun still reads as a refusal.** 「签到成功，没有失败」 and 「签到成功，无失败」 refuse, and so
-does 「未发生失败」 / 「限流未发生失败」 — the last pair is what this file has claimed since 2026-12-28 (an outcome
-word is unconditional) without any row naming it until 2026-12-31. 「token 即将失效」 refuses for the same
-reason: 失效 lives in the unconditional tier because the SMS endpoint uses that word for a code that has
-already gone, not for one about to go. Adding 无 to the Han negator class was tried first and changed
-nothing — those arms deny *phrases* (未发生错误, 未影响数据), not a negator beside a bare noun — so the class was
-left alone and the answers became rows: cheap side, pinned as measured, no live body of that shape seen.
+- **`cleanText` is not a credential scrubber.** It folds control characters and shortens; it does not know a
+token. The roads that echo a vendor sentence use `scrubLine`/`cutProjected`/`scrubShapes`, and the id road
+wraps `cleanText` in exactly that guard, so a credential split by zero-width characters is caught where it
+matters (measured 2026-12-31: `cleanText` alone leaves 「eyJhbGciOi JIUzI1NiIs…」 recognisable). A new sink
+that prints vendor prose must reach for `scrubLine`; no test can say so for you, because the rule is about a
+call site that does not exist yet.
+- **A negated outcome noun still reads as a refusal.** 「签到成功，没有失败」, 「签到成功，无失败」, 「未发生失败」 and
+「限流未发生失败」 all refuse (rows since 2026-12-31; the file had claimed this since 2026-12-28 with nothing
+naming it), and 「token 即将失效」 refuses because 失效 lives in the unconditional tier — the SMS endpoint uses
+that word for a code that has already gone. Adding 无 to the Han negator class was tried and changed
+nothing: those arms deny *phrases* (未发生错误, 未影响数据), not a negator beside a bare noun. Cheap side, pinned
+as measured, no live body of that shape seen.
 - **A 19-digit run is not masked.** The shape scrub masks a mobile number and an identity number, which is
 what the vendor's own SMS sentence names; a bank-card-shaped run reaches the card whole (measured
 2026-12-31, on both the balance and the check-in road). Nothing of that shape has been seen from the vendor,
@@ -567,6 +567,10 @@ Each one has already cost an afternoon; the rule is what to do next time.
   2026-12-24 in a detached worktree: copied builds stamped 2026-12-20, checkout
   stamped 2026-12-24). `touch native/bin/*` in the copy before running the build
   gates there, or read their logic instead of their output.
+- A `withFetch` route whose answer is `{ status, body: "text" }` is **JSON-stringified**, so a
+  plain-text body arrives as a quoted JSON string — which parses, which makes the refusal site take
+  the JSON branch and answer `HTTP 502` instead of the sentence under test (2026-12-31). Hand the
+  route a `Response` when the body is not JSON.
 - A `bun (macos-latest)` job cancelled with **zero steps** and no log never got
   a runner: the check-run annotations say "The job was not acquired by Runner of
   type hosted even after multiple attempts" (2026-12-10, 2026-12-17, 2026-12-18
@@ -590,14 +594,11 @@ Each one has already cost an afternoon; the rule is what to do next time.
   about seven hours late, and passed. "No run" at the slot is not a broken
   trigger; check the next day, and run `node scripts/catalog.mjs --check` by
   hand before a release.
-- magpie's plugin panel scans the installed plugin and flagged this package
-  (2026-12-17). Every flag was a fixture: the "向外发送数据" lines are
-  `httptest.NewServer` on loopback in `main_test.go`, the "隐藏文字" lines are
-  the cleaner's own bidi/zero-width fixtures in `test/plugin.test.mjs`. Do not
-  obfuscate fixtures to quiet the scanner — the shipped runtime carries none,
-  and the package no longer ships the suite. The "更新于 1985-10-26" date is
-  `npm pack`'s reproducibility timestamp; touching the installed copy changes
-  the display and nothing else.
+- magpie's plugin panel flagged this package (2026-12-17). Every flag was a fixture: "向外发送数据"
+  is `httptest.NewServer` on loopback in `main_test.go`, "隐藏文字" is the cleaner's own bidi and
+  zero-width fixtures. Do not obfuscate fixtures to quiet a scanner — the shipped runtime carries
+  none, and the package no longer ships the suite. "更新于 1985-10-26" is `npm pack`'s
+  reproducibility timestamp; touching the copy changes the display and nothing else.
 - An optimisation with no number behind it is a comment, not a change. The
   readings memo (2026-12-13) was dead code from the day it landed — the
   `return` sat above the assignment that stored the value — and stayed so for
@@ -619,14 +620,12 @@ Each one has already cost an afternoon; the rule is what to do next time.
   test failed for the machine (2026-12-25). Ask until the observable changes, with a
   bound; and when a test pins a pair of changes, say which revert turns it red
   (reverting either half of f1bac65 alone kept that test green).
-- The row loops collect their misses: the reader table's four and both of the send road's. Until 2026-12-31 they
-  asserted row by row, so a mutation that broke four rows **reported one** and the reviewer read the other three as
-  unpinned (that is how one lane concluded a new row proved nothing while the same mutation flipped it two lines
-  later in the same array; the send loops were the last holdout, and the claim that all four collected was wrong
-  until a second lane counted them: `misses`, `openDayMisses`, `notOpenMisses`, `undisclaimedMisses` in
-  the reader table and `sentMisses`, `okMisses` on the send road — five are spelled `Misses = []` and one
-  `const misses = []`, so grep the six names rather than the pattern). If a mutation names one row, say which; if it names
-  none, the site is not pinned — *unless the sweep itself was wrong*. Three ways that has happened: a search string
+- The row loops collect their misses: the reader table's four (`misses`, `openDayMisses`, `notOpenMisses`,
+  `undisclaimedMisses`) and both of the send road's (`sentMisses`, `okMisses`) — five are spelled
+  `Misses = []` and one `const misses = []`, so grep the six names rather than a pattern. Until 2026-12-31
+  they asserted row by row, so a mutation that broke four rows **reported one** and the reviewer read the
+  other three as unpinned. If a mutation names one row, say which; if it names none, the site is not
+  pinned — *unless the sweep itself was wrong*. Three ways that has happened: a search string
   that did not occur in the file; an operator that cannot bite, since deleting the member of `(?:范围|区间)内?` is the
   identity and only tightening `内?` to `内` turns the two containment rows red (`scripts/member-sweep.mjs` carries
   both operators now); and a driver that leaves the mutant in the file, which turns every following member into a

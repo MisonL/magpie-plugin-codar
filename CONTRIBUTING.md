@@ -273,12 +273,15 @@ since nothing is ever going to appear in it.
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.83–6.66 MB build (2.43–2.81 MB of tarball — the win32 build
 sits at the top of the unpacked range, so re-measure these numbers whenever the
-proxy grows — plus the main package's 408 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
-(31,064,190 B) became 5.83–6.66 MB on disk and a 13.1 MB download (13,084,672 B) became 2.43–2.81 MB.
+proxy grows — plus the main package's 412 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
+(31,068,286 B) became 5.83–6.66 MB on disk and a 13.1 MB download (13,085,999 B) became 2.43–2.81 MB.
 The five platform ranges were re-measured byte for byte on 2026-12-31 from the staged packages under
-`native/packages` — uncompressed 5,834,288 / 5,984,957 / 6,219,306 / 6,364,661 / 6,660,978 B, npm's own
-tarball sizes 2,429,394 / 2,517,658 / 2,644,813 / 2,686,359 / 2,806,448 B — and the two totals are sums of
-those five, not separate measurements: 31,064,190 B unpacked and 13,084,672 B of tarball. (This entry once
+`native/packages` — uncompressed 5,834,288 / 5,984,957 / 6,223,402 / 6,364,661 / 6,660,978 B, npm's own
+tarball sizes 2,429,715 / 2,517,693 / 2,645,111 / 2,686,824 / 2,806,656 B — and the two totals are sums of
+those five, not separate measurements: 31,068,286 B unpacked and 13,085,999 B of tarball. (The linux-x64
+build moved 4 kB the same day the redirect rules in `main.go` changed, which is exactly the case this
+sentence exists to catch: `native-packages --stage` re-stages, so every number here is re-read after a
+Go change, never carried over.) (This entry once
 called the 13.1 MB the vendor's desktop installer; that is a different artifact, the app archive quoted in
 the sidecar section below, and a lane that added the five numbers caught the mix-up.) The `cpu` field is
 npm's spelling — `x64`, never Go's `amd64`, which npm refuses outright with
@@ -346,6 +349,45 @@ makes (`Go-http-client/1.1` where the server selects http/1.1, as
 silence rather than total length, so a long answer is not cut at a deadline
 meant for short ones. `chat.headers` still sets the Go client's `User-Agent`
 for the host's own outbound requests, which is a separate path.
+
+### Where the two transports had drifted (2026-12-31 review)
+
+`lib/guarded.mjs` is written as "fetch with the proxy's rule", so a machine with no build for its
+platform and a machine with one are supposed to answer a vendor the same way. A lane that read the
+two side by side — driving `main.go`'s real `ServeHTTP`/`clientFor`/`checkRedirect` through
+`httptest.NewTLSServer` next to `guardedFetch` with a scripted transport — found four answers that
+meant two things, each landing on the expensive side from the JS road:
+
+- **A `307` whose Location answers 200.** The proxy stops: its outgoing body is an `io.NopCloser`
+  with no `GetBody`, so net/http cannot replay it, and the 307 is the answer. The fallback re-sent a
+  string body and followed, which handed `login` a token and sent the write twice. Two rows pinned
+  the divergent half, and the note in `guarded.mjs` asserted the two agreed. The fallback now stops
+  at a 307/308 that would replay a body and follows a bodiless one, as Go's client does;
+  `main_test.go` pins the proxy's stop (giving the request a `GetBody` turns it red).
+- **A `Location` only one parser can read.** WHATWG deletes a tab standing inside an address and
+  folds a full-width letter into the ASCII host; `net/url` refuses both. One header meant a hop that
+  landed 200 here and a 502 there. `hopOf` refuses a control character in the raw value and an
+  authority the platform mapped (`mapsAuthority`); a non-ASCII *path* still hops, because Go escapes
+  those and the vendor's own answers carry Chinese paths.
+- **A self-referential `Location`.** The proxy asked the same endpoint five times with the same
+  credential before its own hop cap refused, where `hopOf` stopped at the first. `checkRedirect`
+  refuses a hop back to the address just sent, and a Go test counts the upstream hits.
+- **Framing.** `Transfer-Encoding` was a substring test, so `xchunked` chose chunk framing and
+  dropped the `Content-Length` beside it; a `Content-Length` written twice with the same value was
+  refused where net/http's `readTransfer` accepts it; and a status below 100 was skipped as if
+  interim, which ate the real head and then reported the socket as closed. All three read the way Go
+  does now (`chunkFramed`, `contentLengthOf`, a `bad response status` refusal).
+
+The proxy's own sentences reach the card as well. `proxyErrorText` passed net/http's quoted echo of
+an unparseable Location through, which printed a one-time code and an address as the plugin's error
+text; it cuts the quoted span now, and the plain-text body at the refusal site goes through
+`scrubLine` like every other echoed sentence. `scrub` maps our *connection-class* vocabulary
+(`read ECONNRESET`, `codar-proxy: connection closed before the answer`) to 「和科搭的连接中断了，请重试」 and
+nothing else: the proxy's gate sentences (`host not allowed`) stay, because 2026-11-29 kept them for
+naming which rule answered, and `scrub` serves three roads, so it makes no claim about the day.
+Finally, the sign-in page's `/send` had a cooldown that a vendor refusal gave back and no lifetime
+bound — one solved captcha replayed the route 100 times and the vendor answered 100 times, with no
+429 — so `maxSends` spends an attempt per refusal, the way `/verify`'s budget always has.
 
 ## After a release
 Two things a user can meet that the suite cannot see, because both are about a
@@ -590,9 +632,9 @@ its generator, the tarball gate, the build script and the platform-package
 stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
-the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.9% of the unpacked
-package (1,503,222 B of its 2,736,755 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
-1,503,222 B against 2,736,766 B instead — so compare a run against itself, not against this sentence) and no user imports them.
+the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 55.0% of the unpacked
+package (1,519,152 B of its 2,763,435 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
+1,519,152 B against 2,763,446 B instead — so compare a run against itself, not against this sentence) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are

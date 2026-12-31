@@ -1170,7 +1170,7 @@ test("the cooldown is taken before the vendor is asked, and given back when the 
   }
 })
 
-test("a page stops trading codes after its submit budget, refusals included", async () => {
+test("a page stops trading codes after its budgets, refusals included", async () => {
   // A wrong code costs an attempt: five of them end the page's code trading
   // at the listener, before the vendor is asked again.
   const { startSignIn } = await import("../lib/signinpage.mjs")
@@ -1190,6 +1190,30 @@ test("a page stops trading codes after its submit budget, refusals included", as
     assert.equal(spent.status, 429, "the budget is spent before the correct code could be asked")
     assert.match((await spent.json()).error, /尝试次数过多/)
     assert.equal(asked.length, 2, "a spent page never reaches the vendor again")
+
+    // The send route carries the same bound, and it needs its own: its cooldown is
+    // given back when the vendor refuses, so the countdown never accumulates and a
+    // page holding one solved captcha could replay /send as often as it liked —
+    // measured 2026-12-31 at 100 POSTs, 100 vendor sends, no 429 ever. A refused
+    // send spends an attempt, because what it proved is that the captcha works.
+    const sent = []
+    const again = await startSignIn({
+      sendCode: async () => { sent.push(1); throw new Error("验证码发送失败") },
+      verifyCode: async () => ({ token: TOKEN }),
+      maxSends: 3,
+    })
+    const send = { phone: "13800138000", captcha: { lot_number: "lot", captcha_output: "out", pass_token: "pass", gen_time: "now" } }
+    const ask = () => pageFetch(`${again.url}send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(send) })
+    try {
+      const out = []
+      for (let i = 0; i < 5; i += 1) out.push((await ask()).status)
+      assert.deepEqual(out, [400, 400, 400, 429, 429], "three refusals spend the budget, the fourth never leaves")
+      assert.equal(sent.length, 3, "the vendor was asked three times and no more")
+      const said = await ask().then((r) => r.json())
+      assert.match(String(said.error), /次数过多/, "and it says what to do about it")
+    } finally {
+      again.close()
+    }
   } finally {
     sms.close()
   }
@@ -4756,6 +4780,46 @@ test("the transport's own refusals reach the card as words, not as its error cod
     (e) => /host not allowed/.test(e.message),
     "a proxy's plain-text refusal was thrown away for a bare HTTP code",
   )
+
+  // The other half of the vocabulary: a socket sentence that names no rule and no
+  // action. "read ECONNRESET" on a Chinese card says nothing a person can do, and
+  // the check-in's failure line is where it landed (2026-12-31 review). The proxy's
+  // *gate* sentences stay above — 2026-11-29 kept those because they say which
+  // rule answered — so this is about the connection class only, and both of its
+  // roads: the sentence this repository writes and the errno the runtime hands it.
+  const p = await CodarPlugin()
+  const link = await withFetch(
+    {
+      "/v1/gettoken": { body: { code: 200, token: 9, agent_token: 0 } },
+      "/v1/daily-sign": () => { throw Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }) },
+    },
+    async () => p.auth.checkin(auth),
+  )
+  assert.equal(link.outcome, "failed", "a broken link is a failed check-in, not a silent one")
+  assert.match(link.message, /和科搭的连接中断了/, `the socket errno was printed as itself: ${link.message}`)
+  assert.doesNotMatch(link.message, /ECONNRESET/, "the person is not asked to read an errno")
+
+  const closed = await withFetch(
+    {
+      "/v1/gettoken": { body: { code: 200, token: 9, agent_token: 0 } },
+      // A Response, not a body object: the proxy answers a 502 as plain text, and
+      // withFetch would otherwise JSON-stringify the sentence into a quoted
+      // *string*, which parses, which makes the answer carry JSON after all.
+      "/v1/daily-sign": new Response("codar-proxy: connection closed before the answer", { status: 502, headers: { "content-type": "text/plain" } }),
+    },
+    async () => p.auth.checkin(auth),
+  )
+  assert.match(closed.message, /和科搭的连接中断了/, `the proxy's connection sentence was printed as itself: ${closed.message}`)
+  assert.doesNotMatch(closed.message, /codar-proxy/, "and our own internal prefix is not the card's language")
+
+  const gated = await withFetch(
+    {
+      "/v1/gettoken": { body: { code: 200, token: 9, agent_token: 0 } },
+      "/v1/daily-sign": new Response("codar-proxy: host not allowed", { status: 502, headers: { "content-type": "text/plain" } }),
+    },
+    async () => p.auth.checkin(auth),
+  )
+  assert.match(gated.message, /host not allowed/, "a gate sentence still names the gate that refused")
 })
 
 test("the plugin's timeouts land before magpie's own deadlines", () => {

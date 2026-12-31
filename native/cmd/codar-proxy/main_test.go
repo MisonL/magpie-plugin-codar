@@ -449,6 +449,154 @@ func TestForwarderDoesNotFollowARedirectOffTheOfficialHosts(t *testing.T) {
 	}
 }
 
+// TestForwarderStopsAtASelfReferentialRedirect pins the same rule on the road the
+// plugin actually walks: a Location that names the address just asked must not be
+// sent again with the credential on it.
+func TestForwarderStopsAtASelfReferentialRedirect(t *testing.T) {
+	var mu sync.Mutex
+	var hits int
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		http.Redirect(w, r, "https://api.claw.speedai.com/start", http.StatusFound)
+	}))
+	defer upstream.Close()
+
+	f := &forwarder{}
+	client := f.clientFor("api.claw.speedai.com")
+	tr := client.Transport.(*http.Transport)
+	tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := net.Dial("tcp", strings.TrimPrefix(upstream.URL, "https://"))
+		if err != nil {
+			return nil, err
+		}
+		tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"http/1.1"}})
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			conn.Close()
+			return nil, err
+		}
+		return tlsConn, nil
+	}
+	req := httptest.NewRequest("GET", "http://api.claw.speedai.com/start", nil)
+	req.Host = "api.claw.speedai.com"
+	req.Header.Set(tokenHeader, "t")
+	rec := httptest.NewRecorder()
+	f.ServeHTTP(rec, req)
+
+	mu.Lock()
+	seen := hits
+	mu.Unlock()
+	if seen != 1 {
+		t.Fatalf("the same address was asked %d times, want 1", seen)
+	}
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("a refused hop answered %d, want 502 from the proxy", rec.Code)
+	}
+}
+
+// TestProxyErrorTextKeepsItsOwnWords checks what the proxy is allowed to say about
+// a transport failure. net/http quotes the thing it could not read — a Location
+// header, and through it an address and a one-time code the vendor put in a query —
+// and that sentence goes straight onto the card as the plugin's error text
+// (2026-12-31 review: the proxy's own note says the address inside it is not the
+// plugin's to read, and this is the same text arriving by another arm).
+func TestProxyErrorTextKeepsItsOwnWords(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"quoted location", errors.New(`failed to parse Location header "https://api.kuaipaper.com/x?code=4/9SENTINEL-ONETIME" : invalid control character in URL`), "failed to parse Location header …"},
+		{"no quote", errors.New("dial tcp: lookup api.claw.speedai.com: no such host"), "dial tcp: lookup api.claw.speedai.com: no such host"},
+		{
+			"url error unwrapped",
+			&url.Error{Op: "Get", URL: "https://api.claw.speedai.com/leak", Err: errors.New(`redirect missing Location header "leak-value"`)},
+			"redirect missing Location header …",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := proxyErrorText(tc.err); got != tc.want {
+				t.Fatalf("proxyErrorText = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestForwarderStopsAtARedirectItCannotReplay pins the half of the redirect
+// contract the JS fallback is written against. A 307 asks for the method and the
+// body again, and the outgoing request this proxy builds has an io.NopCloser body
+// with no GetBody, so net/http stops and hands the 307 back rather than sending
+// the write twice. That behaviour is what lib/guarded.mjs mirrors; the fallback
+// used to replay a string body and land a 200 where the proxy refused, and no row
+// anywhere named this side (2026-12-31 review). Giving the request a GetBody turns
+// the POST case red, which is the pin.
+func TestForwarderStopsAtARedirectItCannotReplay(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		method string
+		body   string
+		want   int // requests upstream should see
+	}{
+		{"post with a body", http.MethodPost, `{"a":1}`, 1},
+		{"get with none", http.MethodGet, "", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var seen []string
+			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				seen = append(seen, r.Method+" "+r.URL.Path)
+				mu.Unlock()
+				if r.URL.Path == "/start" {
+					http.Redirect(w, r, "https://api.claw.speedai.com/again", http.StatusTemporaryRedirect)
+					return
+				}
+				_, _ = w.Write([]byte(`{"ok":true}`))
+			}))
+			defer upstream.Close()
+
+			f := &forwarder{}
+			client := f.clientFor("api.claw.speedai.com")
+			tr := client.Transport.(*http.Transport)
+			tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				conn, err := net.Dial("tcp", strings.TrimPrefix(upstream.URL, "https://"))
+				if err != nil {
+					return nil, err
+				}
+				tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"http/1.1"}})
+				if err := tlsConn.HandshakeContext(ctx); err != nil {
+					conn.Close()
+					return nil, err
+				}
+				return tlsConn, nil
+			}
+
+			var body io.Reader
+			if tc.body != "" {
+				body = strings.NewReader(tc.body)
+			}
+			req := httptest.NewRequest(tc.method, "http://api.claw.speedai.com/start", body)
+			req.Host = "api.claw.speedai.com"
+			rec := httptest.NewRecorder()
+			f.ServeHTTP(rec, req)
+
+			mu.Lock()
+			got := append([]string(nil), seen...)
+			mu.Unlock()
+			if len(got) != tc.want {
+				t.Fatalf("upstream saw %v, want %d request(s)", got, tc.want)
+			}
+			if tc.want == 1 && rec.Code != http.StatusTemporaryRedirect {
+				t.Fatalf("the stopped redirect answered %d, want the 307 back", rec.Code)
+			}
+			if tc.want == 2 && rec.Code != http.StatusOK {
+				t.Fatalf("a bodiless 307 answered %d, want the followed 200", rec.Code)
+			}
+		})
+	}
+}
+
 // TestCheckRedirectKeepsTheAllowance checks that a redirect cannot leave the
 // official hosts or https, the two things the first request was checked for.
 func TestCheckRedirectKeepsTheAllowance(t *testing.T) {
