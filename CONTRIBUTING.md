@@ -439,7 +439,13 @@ SIGKILL-after-2s was an unref'd timer nobody awaited, which is fine for the ship
 or replaced binary that traps SIGTERM and ignores stdin close: `closeProxy` returned, the
 host exited inside the window, and the child survived with the directory already removed.
 `stopChild` now returns a promise and `closeProxy` awaits it: it resolves as soon as the
-child is gone, and the post-kill grace is 500 ms, so the ordinary path costs milliseconds.
+child is gone, and the post-kill grace is 500 ms, so the ordinary path costs milliseconds. That grace
+timer is kept **ref'd**, which is the part a machine had to teach: after the kill the child handle is
+unref'd and the grace timer was the only handle left, so on a loaded Linux runner the process decided the
+loop was empty before the child's `exit` event arrived, and Node 22's test runner reported every remaining
+test in the file as cancelled — "Promise resolution is still pending but the event loop has already
+resolved" (CI run 53010009758, 2026-12-31; it passed locally on macOS under Node 22 and only showed up on
+the runner, which is why the fix came with a comment rather than a theory).
 The row starts that stand-in through the transport and asserts the pid is dead when
 `closeProxy` resolves; dropping the `await` turns it red in 2.6 s.
 
@@ -776,8 +782,8 @@ stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
 the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.8% of the unpacked
-package (1,549,488 B of its 2,827,733 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
-1,549,488 B against 2,827,744 B instead — so compare a run against itself, not against this sentence) and no user imports them.
+package (1,549,488 B of its 2,828,757 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
+1,549,488 B against 2,828,768 B instead — so compare a run against itself, not against this sentence) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are
