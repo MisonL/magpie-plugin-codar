@@ -167,9 +167,14 @@ the compound road since 2026-12-25 and were unknown to the later-assertion road,
 「限流已解除，阈值被突破」 landed there while its bracket twin refused, and both roads now read
 `BREACH_HAN` + `FIRED_SHARED`
 with the English `trip/exceed/breach/exhaust/reached` forms beside them — and a breach verb has to
-stand beside this condition's machinery (`MACHINERY`: 阈值/限流/风控/配额/名单/规则…, threshold/limit/
-rate/quota/rule/policy…), or 「限流已解除，汇率超标」 reads somebody else's number as this breach
-(2026-12-29 review). The noun-head veto takes 次 as well as 数 (`触发次数已回落` is a measure), its
+stand beside this condition's machinery **in the same clause** — the noun may sit on either side of
+the verb, since 「限流已解除，请求超出阈值」 names the quota as the thing crossed — and `MACHINERY`
+shares its nouns with the lift roads (配额/用量/额度/上限/请求/调用/访问/接口 were in one list and not the
+other) and spells each Latin noun as a whole word **with its plurals**: an unanchored `rate` matched
+「generated」, and a singular-only `quota` missed 「quotas exceeded」 (2026-12-31 reviews). A clause
+whose own subject names another thing (汇率, the fuse, a rating) is not this account's breach even when
+its object is a threshold (`FOREIGN_SUBJECT`), while a clause with no subject of its own refers back
+to the sentence's machinery: 「限流已解除，然后超出了」 refuses, 「限流已解除，汇率超标」 lands. The noun-head veto takes 次 as well as 数 (`触发次数已回落` is a measure), its
 English twin reads `hit ratio`, `trigger count`, `the hit counter` the way 「命中率」 reads (the Han veto
 could not see those because the English verbs are read on the spaced text and the character after the
 verb there is always a space), and both roads now read one demotion guard (`verbDemoted`: 的/以内/以下/不超过, plus
@@ -186,7 +191,9 @@ marker of another subject, a possibility or the past (「其他请求可能触�
 does not — but 之后 and 以后 are not such markers: 「限流（未触发）之后阈值已触发」 refuses, because the
 assertion it introduces is later in this sentence rather than in another time, while 今后 stayed with
 将来 and 明天, which name a time the sentence has not reached (2026-12-28 re-review)
-— and 「无需」 says the lift is not needed rather than that it did not happen
+— and the assertion look runs **both ways** from the state word, so 「阈值已触发，限流已解除」 answers the
+same as 「限流已解除，阈值已触发」: reading only what follows let the order of two clauses decide the day
+(2026-12-31 review) — and 「无需」 says the lift is not needed rather than that it did not happen
 (「无需解除限流」 stays an aside) — and 会/能 excuse only as the modal standing right before the verb, not inside a noun
 (「限流已解除，会触发」 aside, 「…智能拦截已开启」 refusal) (2026-12-27 re-review). 「才怪」 is itself an
 assertion token: 「限流不触发才怪」, 「限流不触发，才怪」, 「限流正常，才怪」 refuse, while
@@ -289,12 +296,24 @@ A sentence denying that a failure happened is still a failure sentence when an o
 every window there: 「验证码已发送，限流阈值1.已触发」 is one clause about a numbered limit and answers
 429, where the split on a bare `.` cut the compound noun from its verb and answered 200
 (2026-12-28 re-review). Two questions, not one; a body of that shape has not been seen either.
+- **A bare `limit` names no condition.** The state tier answers to `rate limit(s)`, `quota(s)`,
+`throttled`, and since 2026-12-31 to `limiting`, `cap(s)` and `restriction(s)` — not to the bare word:
+「This limit is not enforced…」 is read as no condition at all and lands (a row pins it **as measured,
+not as correct**: adding bare `limit` would also refuse 「the daily limit is 100 requests」 and every
+informational body naming a cap, and no live English body has been seen saying it).
+- **A containment beside a bare state word reads as a refusal.** 「限流在可控范围内」 and
+「限流超出可控范围」 refuse on every tree measured (rows since 2026-12-31), because a containment is not
+one of the disclaimer arms; whether the first should be an aside is a reading, not a bug, until a live
+body says it.
 - **Whether the status road should read the state tier.** `refusalWithin` reads a node's codes and
 the unconditional outcome words, not the condition-tier prose, so 「限流已解除，阈值已触发」 beside
 `isSigned:true` shows 今天已领 on the card while the check-in answers failed for the same words
 (measured 2026-12-28, both trees — the row follows the vendor's own boolean, which is the shape
 AGENTS.md's order says a code-stated claim has). Whether that is the right split for a status
-endpoint has not been answered by a live body of that shape, so it stays a reading, not a bug.
+endpoint has not been answered by a live body of that shape, so it stays a reading, not a bug. What the
+2026-12-31 re-review added is the shape of that silence: the prose is muted **both ways** — the same
+bodies with `isSigned:false` never flip to 已领 — and with no boolean at all the row is simply absent
+(93 sentences, 93 `no-row`), so the row can correct a claim the vendor made, never invent one.
 - **A distributed denial under `or` still refuses.** 「No timeout or rate limit was hit today」
   refuses because `or` is in the scope veto along with `and`/`so` (the veto needed to stop
   「is not in effect and triggered」 from landing); the sentence denies both conjuncts, and the
@@ -319,8 +338,6 @@ live English body of either shape has been seen; a wider veto is what risks the 
   naming its own subject (「汇率超标」, 「the fuse exceeded its rating」) lands. Both roads refuse
   「限流阈值超出可控范围」 and 「限流超出可控范围」 alike since 2026-12-31 — the earlier note that the
   compound road landed the first of them was overtaken by the complement rule, and is corrected here.
-  What is unsettled is the bare state word beside a *containment* (「限流在可控范围内」): measured as a
-  refusal on both trees, and no live body of that shape has said whether it should be an aside.
 - **The far side of the four-word reach is not pinned.** 「限流 is not a rule this gateway hit」 (four
   words) excuses, and the row turns red at three; but every five-word sentence this review could write
   is a denial, so a row there would pin a wrong refusal. The bound exists to stop runaway reach; its
@@ -455,6 +472,11 @@ Each one has already cost an afternoon; the rule is what to do next time.
   convergence loop had stabilised (2026-12-29 review — found by re-deriving the numbers, not by
   reading the prose). Re-run the measurement as the last step before `git add`, and let nothing else
   touch a counted file after it.
+- A regex source built as a **string** needs its backslashes doubled: `"\b"` in a JS string is a
+  backspace, so `new RegExp` compiles a pattern that matches nothing. This bit twice in one week — a
+  negator list and the machinery list — and both times the symptom was a reader answering as if a whole
+  entry were missing while the file's text looked right. Print `regex.source` and look for control
+  characters before suspecting the logic.
 - A scripted doc edit that opens the file for writing **before** it has verified its
   replacements can leave the file empty: an assertion that fired mid-script truncated
   CHANGELOG.md to 0 B out of 213,691 (2026-12-28, caught only because the pack figure

@@ -8079,6 +8079,48 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // a range named *inside* a containment verb is the measure again: 「100% 在可控范围内」 is the
     // same statement as 「100% 可控」, and only the spelling differed (2026-12-31 review)
     ["a range named inside a containment", { code: 200, message: "签到成功，错误率 100% 在可控范围内" }, "claimed"],
+    // the quota words matched with an adverb between the noun and the state, because that is how
+    // the answer is written: 「配额已耗尽」 landed while 「配额耗尽」 refused, and `quota exceeded`
+    // refused while `quotas exceeded` landed (2026-12-31 review)
+    ["a quota with an adverb between", { code: 200, message: "签到成功，配额已耗尽" }, "failed"],
+    ["a usage counted today", { code: 200, message: "签到成功，今日用量超出" }, "failed"],
+    ["the breach written before the quota", { code: 200, message: "签到成功，超出配额" }, "failed"],
+    ["a plural quota", { code: 200, message: "签到成功，限流已解除，quotas exceeded" }, "failed"],
+    // the traffic the limit exists to stop is this account's machinery (LIMIT_NOUNS had the word,
+    // the breach gate did not)
+    ["the traffic this limit stops", { code: 200, message: "签到成功，限流已解除，请求超出" }, "failed"],
+    // the look behind the state word, so the order of two clauses cannot decide the day
+    ["an assertion written before the lift", { code: 200, message: "签到成功，阈值已触发，限流已解除" }, "failed"],
+    // a containment can be named from outside it, or denied inside it; both are the breach, and
+    // only 「超出 + 范围」 used to read as one (2026-12-31 review)
+    ["a containment named outside", { code: 200, message: "签到成功，限流已解除，用量在可控范围外" }, "failed"],
+    ["a containment denied", { code: 200, message: "签到成功，限流已解除，用量不在可控范围内" }, "failed"],
+    ["a containment kept inside", { code: 200, message: "签到成功，限流已解除，用量在可控范围内" }, "claimed"],
+    ["a lead verb inside the range", { code: 200, message: "签到成功，错误率 100% 处于可控范围内" }, "claimed"],
+    ["the bare word beside a containment", { code: 200, message: "签到成功，限流在可控范围内" }, "failed"],
+    ["the bare word beside a crossed range", { code: 200, message: "签到成功，限流超出可控范围" }, "failed"],
+    ["a range left outside, with a lead verb", { code: 200, message: "签到成功，限流处于正常范围之外" }, "failed"],
+    // machinery in the object does not make somebody else's number this account's breach
+    ["a foreign subject with a machinery object", { code: 200, message: "签到成功，限流已解除，汇率超出预期阈值" }, "claimed"],
+    // the scope rule reads the clause, whichever preposition carries it and whichever side of the
+    // word the negator stands on (2026-12-31 review)
+    ["scoped by against", { code: 200, message: "签到成功，限流 is not enforced against other users" }, "failed"],
+    ["scoped by among", { code: 200, message: "签到成功，the restriction is not in effect among other services" }, "failed"],
+    ["scoped by to, in front of the word", { code: 200, message: "签到成功，no such restriction applies to other tenants" }, "failed"],
+    // the head count is bounded by its clause: an earlier clause's 「no」 is not this clause's
+    // second negator, so the denial still excuses the word (2026-12-31 review)
+    ["the head count bounded by its clause", { code: 200, message: "签到成功，没有报错，限流 has not been triggered" }, "claimed"],
+    // the new English nouns of the same condition
+    ["a cap that was exceeded", { code: 200, message: "签到成功，cap exceeded today" }, "failed"],
+    // and the gap they still leave: a bare `limit` is not a state word, so a sentence naming only
+    // 「this limit」 is read as no condition at all. Pinned as measured, not as correct
+    // (2026-12-31 review)
+    ["a bare limit names no condition", { code: 200, message: "签到成功，This limit is not enforced against other users" }, "claimed"],
+    // the scope rule also reads the segment between the negator and the verb: 「for other users it
+    // is not hit」 denies the hit for the others, which leaves this account hit, while the same
+    // sentence about 「this user」 is the plain denial (2026-12-31 review)
+    ["the scope read between negator and verb", { code: 200, message: "签到成功，限流已解除，for other users it is not hit" }, "failed"],
+    ["the same sentence about this account", { code: 200, message: "签到成功，限流已解除，for this user it is not hit" }, "claimed"],
     // a contraction reaches the same arms its spelled-out twin does (2026-12-29 review)
     ["a contraction in the bracket", { code: 200, message: "签到成功，限流（isn't in effect）" }, "claimed"],
     ["a contraction on the clause road", { code: 200, message: "签到成功，限流 isn't in effect" }, "claimed"],
