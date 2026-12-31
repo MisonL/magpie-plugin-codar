@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The release docs tell the truth about their own order. The tag's `release-digest` job runs **after** `npm publish`, so the comparison it prints is a confirmation and the pre-publish local run is the gate; a difference found on the tag is a deprecation, and the step says so with the command that redirects `SHA256SUMS` out of the tree (which is also ignored now, so a hand-run `> SHA256SUMS` cannot ride into the next commit). `sha256sum -c SHA256SUMS` is run from `native/bin`, where the five names in it resolve: from the repository root every line reads NO SUCH FILE (measured 2026-12-23), which looks exactly like a broken digest. The issue-closing step no longer closes #9 and #10 as plainly completed — #9 and #11 are the 403 form of the vendor's client gate and #10 the 429 form, and a plain 429 keeps the vendor's own `Retry-After` by design, so the comment a release leaves has to say what changed and what was left. A fresh clone skips nine build-dependent tests (measured 2026-12-24 on a tree with no `native/bin`). In the README, the list the package carries (`lib/catalog.mjs`, generated, refreshed weekly) and the list the host is handed back marked as a fallback (its own table, so an outage cannot replace it) are two sentences instead of one, and the renewal note says what the vendor's `400 Token is not close to expiration` means for a sign-in that has run down.
 
-- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.9% of *this* tree re-packed with them put back (1,474,983 B of 2,689,067 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 401 kB and unpacks to 1.21 MB (1,214,039 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 776 kB packed and 2.69 MB unpacked (2,689,067 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
+- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.8% of *this* tree re-packed with them put back (1,483,839 B of 2,707,635 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 405 kB and unpacks to 1.22 MB (1,223,751 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 782 kB packed and 2.71 MB unpacked (2,707,635 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
 - The fallback catalog was regenerated as the vendor moved: `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `glm-5.4`, `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra`, `kimi-k3.1-pro` and `qwen4-max` came in, `gemini-4-argon`, `gemini-4-argon-official`, `glm-5.2`, `gpt-5.6-sol`, `gpt-6-sol` and `deepseek-v4-flash` went, and 23 records ship. Five GPT records' credit multiples moved with the vendor's prices on 2026-12-18, and `kimi-k3.1-pro`'s went 2.67 → 2.43 on 2026-12-23. `lib/catalog.mjs` is the fallback; the live read is primary.
 - The models hook caches the catalog per account for five minutes (keyed by credential, true LRU), so settings and model pickers stop waiting on a round trip; failed reads never fill it, and one credential's list is not reused for another.
 - The plugin declares no concurrency limit (`maxConcurrency` and the catalog's `max_concurrency` read are gone): the vendor's 429 reaches magpie as itself. Set a queue in provider settings if you know your account.
@@ -71,6 +71,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A test browser, its profile and a gate's scratch no longer outlive a run killed hard.** Two headless Chrome processes spawned by the browser suite sat for a day and a half after a run was killed with SIGKILL (no handler can run then; the windowed cleanup in `finally` never ran either), each still holding its `magpie-page-*` profile, and a `codar-tarball-*` scratch directory from the same night stayed empty (2026-12-28, reported by the system-disk check). `test/signinpage-ui.test.mjs` now records its test and browser pid in each profile, sweeps the marked profiles whose owner pid is gone before it starts (a live sibling run is left alone), kills its own browser groups and removes their profiles on `exit`, `SIGTERM`, `SIGINT` and `SIGHUP`; `scripts/tarball.mjs` writes a `.codar-owner` pid, sweeps dead-owned scratch and removes its own on the same signals. Both are pinned by a row, and `CODAR_UI_TESTS=0` remains the switch for a run that does not need the browser. One Chrome now serves the file instead of one per test (measured 2026-12-28: 10 `code_sign_clone` copies of the app bundle per run with one browser per test, 1 with the shared one; `CODAR_UI_REUSE=0` asks for a clean profile per test again), a skipped file prints `[ui] browser tests skipped: <reason>` with the real cause (the switch, no browser, the packed run, bun) rather than the stale one, and `npm run test:ui` drives the page on its own.
 
+- A forty-first read, on what the two lanes found at 74a0a30 (2026-12-31 review): six bullets —
+  two about readers that never asked the body's sentence, three about this loop's own
+  instruments (including a row this loop wrote the day before that a lane correctly called a
+  pinned bug), and one about the claims the code disproved.
+- **Three roads landed what the prose denied, because they read codes and only codes.** The QR
+  poll finished a sign-in and saved the token beside a body whose `message`, `msg` or
+  `data.msg` said 「登录失败」; the model catalog published a vendor-denied list and then held it in
+  the five-minute cache, which hides the refusal from the next read; the activities endpoint
+  listed a campaign it had refused. The public catalog answer carries no wrapper at all
+  (measured 2026-12-20), so on that endpoint the sentence is the *only* channel a refusal has,
+  and every gate above it read a field the vendor does not send. One walk, `proseRefusal`, asks
+  each node of the chain whether that node's own sentence refuses — `saidBy` stops at the first
+  non-blank string, so reading it alone left 「查询成功」 answering for a denial under `data.msg`
+  (four rows, and the day row's deliberate silence about prose is unchanged: a boolean the
+  vendor states is the vendor's claim, a token this plugin saves is not).
+- **The balance road's sentence fix was one field short of the same shape elsewhere** — the
+  lane that read the 2026-12-22 note about 受限 and the client gate found its third and fourth
+  instances in the same file, which is what "ask what the other readers of that shape do" is
+  for. The phone number and identity number that reached the card whole inside the vendor's own
+  SMS sentence belong to the same family: the shape scrub was credential-only, so both are
+  masked now, with enough left to say which number the sentence means and with a row that a
+  figure which is nobody's number is not touched.
+- **A row can pin an over-refusal, and one did.** Last round's quota tense went into the window
+  and not into the assertion look, so 「配额下周才耗尽」 — a forecast beside a day that had already
+  landed — was written into the table as `failed`, with a sentence in AGENTS.md explaining the
+  asymmetry as if it were the design. The look's list gained 后天/下周/下月/明年 (the words it
+  already had for 明天), `test/token-rules.test.mjs` now holds the two alternations against each
+  other by naming which words belong to both, which to the window alone and which to the look
+  alone, and the row reads `claimed`. What is left is stated rather than smoothed: the tense
+  list is read where an *assertion* is judged, so 「限流阈值下周触发」 — the state word's own
+  compound clause — still refuses, as its own row.
+- **The sweep could not see its own coverage, so it was told to.** The lane that audited it
+  found `LATIN_MACHINERY` carrying nine branches against eight declared members (`polic(?:y|ies)`
+  was never swept), ten lists the readers consult with no group at all, and — for the second
+  time — an alias written where a gap existed: `limits?` in the cap phrase's verb-first arm,
+  whose deletion answers 「exceeded the limits」 with a landed day, now pinned by two rows
+  instead of by a paragraph. `--audit` splits each declared literal at its top level and prints
+  every branch no member names; it is green today because the lists were filled in (24 groups,
+  281 members), which is the only way this entry can stay true. The run it now reports — 298 cases,
+  172 naming a red row, 126 not — splits those 126 into the ones another arm or road answers and the
+  ones that turn out not to decide anything at all, which is a different admission and is written
+  down as the two things instead of one word.
+- **Two more single-spelling slips, one avoided.** The lift head's clause arm knew 下线 and
+  `LIFT_VERBS` did not. Adding the word there would have let a busy system's noun take it as a
+  lift — 「网关已下线」 is the outage, not its end — so it came out of the arm instead and both
+  roads now read the same eleven-plus-one list and refuse; the choice a live sentence would
+  settle is left to that sentence. The quota markers, meanwhile, were spelled twice again by
+  this very round's first cut, and one of the two is a character class, so the guard is the
+  set relation above rather than a shared constant the regex literals cannot read.
+- **A lane's claims that the code disproved, kept as evidence rather than edited away.**
+  An absent `remaining_quota` is not a renamed one — nothing in the tree can tell them apart,
+  and 「不限量」 is what today's production answer means (the endpoint has never returned a live
+  activity), so the entry is a known unknown, not a fix. And the loader, the config hook, the
+  QR scene and image gates, the header road, the wrapper depths, the boolean spellings and the
+  day row's two-way silence were driven again on this commit and answered alike: a 200 with a
+  refusal under `data.data` is refused, a token-shaped name is cut, `context:"9"` is not read as
+  a number, and no prose invents 今天已领.
 - A fortieth read, on what the two lanes found at 9ec1c8c (2026-12-31 review): eight
   bullets, two of which are this loop's own evidence failing rather than the code, and one
   where both lanes' mechanism was wrong while their sentence was right.

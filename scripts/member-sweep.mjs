@@ -62,7 +62,7 @@ const GROUPS = [
     name: "LATIN_MACHINERY",
     file: INTERNAL,
     pattern: TABLE,
-    members: ["thresholds?", "limits?", "rates?", "quotas?", "rules?", "windows?", "counters?", "lists?"],
+    members: ["thresholds?", "limits?", "rates?", "quotas?", "rules?", "polic(?:y|ies)", "windows?", "counters?", "lists?"],
     anchor: () => LATIN_LIST,
   },
   { name: "NOMINAL_HEAD", file: INTERNAL, pattern: TABLE, members: ["规", "则", "头", "者", "员", "机", "名", "率", "数", "段", "位", "单", "表", "次", "器"], anchor: () => null },
@@ -109,19 +109,66 @@ const GROUPS = [
     name: "LIMIT_NOUNS",
     file: INTERNAL,
     pattern: TABLE,
-    members: ["触发器", "拦截", "防护", "风险", "期限", "通道"],
+    members: ["限流", "风控", "限制", "拦截", "防护", "风险", "阈值", "规则", "策略", "冷却", "时间", "窗口", "期限", "有效", "配额", "用量", "触发器", "黑名单", "名单", "通道", "服务", "系统", "流程", "平台", "功能", "请求", "接口", "次数", "调用", "访问"],
     anchor: () => LIMIT_LIST,
   },
   {
     name: "send.SEND_SCOPED",
     file: INDEX,
     pattern: SEND,
-    members: ["耗尽", "用尽", "不足", "超限", "超标", "突破", "击穿", "余额", "金额", "点数", "错误", "系统", "服务"],
+    members: ["发送", "短信", "验证码", "号码", "手机号", "频率", "频繁", "限流", "风控", "维护", "繁忙", "超时", "不可用", "拒绝", "错误", "异常", "系统", "服务", "网关", "通道", "用完", "冻结", "封禁", "拥堵", "限频", "不存在", "未注册", "无效", "失效", "耗尽", "用尽", "不足", "超限", "超标", "突破", "击穿", "余额", "金额", "点数", "send", "sms", "delivery", "rate", "too many", "gateway", "daily limit", "maintenance", "busy", "unavailable", "system error", "invalid", "not registered", "frozen", "blocked", "quota", "limit", "throttl", "cap", "restrict"],
     anchor: () => SEND_LIST,
   },
   { name: "send.machinery", file: INDEX, pattern: SEND, members: ["no-shared-list"], anchor: () => null },
   { name: "balance.prose", file: INTERNAL, pattern: BALANCE, members: ["points-road", "agent-road", "digit-fold", "decimal-shape"], anchor: () => null },
-  { name: "tokenOf.encoded", file: INTERNAL, pattern: "only a key made of visible ASCII", members: ["encoded-run"], anchor: () => null },
+  {
+    name: "LIFT_VERBS",
+    file: INTERNAL,
+    pattern: TABLE,
+    members: ["完成", "结束", "恢复", "修复", "解除", "取消", "关闭", "跳过", "处理", "解决", "剔除", "清理", "排除", "移除"],
+    anchor: () => '"完成|结束|恢复|修复|解除|取消|关闭|跳过|处理|解决|剔除|清理|排除|移除"',
+  },
+  {
+    name: "NEGATORS",
+    file: INTERNAL,
+    pattern: TABLE,
+    members: [String.raw`\\w+n['\u2019]t`, "not", "never", "no", "neither", "nor", "without", "unable", "cannot"],
+    // the file spells the right-quote mark as `\u2019` inside a string literal, so the
+    // anchor has to spell it that way too — the character itself matches nothing here
+    anchor: () => String.raw`\\b(?:\\w+n['\u2019]t|not|never|no|neither|nor|without|unable|cannot)\\b`,
+  },
+  {
+    name: "LATIN_LABEL",
+    file: INTERNAL,
+    pattern: TABLE,
+    members: ["rate[ _-]?limits?", "rates?", "limits?", "quotas?", "frequenc(?:y|ies)"],
+    anchor: () => '"rate[ _-]?limits?|rates?|limits?|quotas?|frequenc(?:y|ies)"',
+  },
+  {
+    name: "FOREIGN_SUBJECT.latin",
+    file: INTERNAL,
+    pattern: TABLE,
+    members: ["rating", "price", "cost", "budget", "exchange", "invoice"],
+    anchor: () => "(?:rating|price|cost|budget|exchange|invoice)",
+  },
+  {
+    name: "NOT_CLAIMED.class",
+    file: INTERNAL,
+    pattern: TABLE,
+    members: ["新", "老", "各", "每", "全", "任何", "任一", "任意", "一些", "有的", "个别", "其余", "若干", "他人", "别人", "某些", "其他", "别的", "其它", "每个", "每位", "每一位", "任何一位", "各类", "各种", "各个", "某个", "那个", "这些", "那些", "大量", "多数", "少数", "多个", "一个", "两个", "几个", "普通", "所有", "全部", "全体", "部分"],
+    anchor: () => "(?:新|老|各|每|全|任何|任一|任意|一些|有的|个别|其余|若干|他人|别人|某些|其他|别的|其它|每个|每位|每一位|任何一位|各类|各种|各个|某个|那个|这些|那些|大量|多数|少数|多个|一个|两个|几个|普通|所有|全部|全体|部分)",
+    // the class words reach the card through the open-day list, which is the table's own
+    // `undisclaimed` loop — same pattern, different rows
+  },
+  { name: "tokenOf.entity", file: INTERNAL, pattern: "only a key made of visible ASCII", members: ["entity-run"], anchor: () => null },
+  { name: "tokenOf.percent", file: INTERNAL, pattern: "only a key made of visible ASCII", members: ["percent-run"], anchor: () => null },
+  {
+    name: "send.claimsSent",
+    file: INDEX,
+    pattern: SEND,
+    members: ["已发送", "发送成功", "成功发送", String.raw`\bsent\b`],
+    anchor: () => "/已发送|发送成功|成功发送|" + String.raw`\bsent\b` + "/i",
+  },
 ]
 
 // Mutations that are not deletions, spelled one at a time because an operator over a
@@ -187,12 +234,12 @@ function runCase(dir, file, mutate, pattern) {
   if (after === null) return { status: "BADCONTEXT", named: [] }
   if (after === before) return { status: "NO-OP", named: [] }
   writeFileSync(path, after)
+  let r
   try {
     execFileSync("node", ["--check", file], { cwd: dir, stdio: "pipe" })
   } catch (e) {
     return { status: "SYNTAX", named: [String(e.stderr).slice(0, 120)] }
   }
-  let r
   try {
     r = spawnSync("node", ["--test", `--test-name-pattern=${pattern}`, "test/plugin.test.mjs"], {
       cwd: dir,
@@ -202,7 +249,8 @@ function runCase(dir, file, mutate, pattern) {
     })
   } finally {
     // the next case reads the file again: leaving the mutant in place turns every
-    // later anchor into a false BADCONTEXT (measured on the first run of this driver)
+    // later anchor into a false BADCONTEXT (measured on the first run of this driver, and
+    // again when a `--check` failure returned around this block and left one behind)
     writeFileSync(path, before)
   }
   if (r.error) return { status: "TIMEOUT", named: [String(r.error.message).slice(0, 80)] }
@@ -229,7 +277,18 @@ function mutation(group, member) {
     if (member === "decimal-shape") return (t) => (t.split("&& (typeof raw !== \"string\" || /^\\+?\\d+(?:\\.0+)?$/.test(raw))").length === 2 ? t.replace("&& (typeof raw !== \"string\" || /^\\+?\\d+(?:\\.0+)?$/.test(raw))", "") : null)
     return null
   }
-  if (group.name === "tokenOf.encoded") return (t) => (t.split("!encodedRun.test(token)").length === 2 ? t.replace("&& !encodedRun.test(token)", "") : null)
+  if (group.name === "NEGATORS" || group.name === "send.claimsSent") {
+    const literal = group.anchor(member)
+    const cut = member.startsWith("|") ? member : member.endsWith("|") ? member : `|${member}`
+    const slim = literal.includes(cut)
+      ? literal.replace(cut, "")
+      : literal.replace(member, "").replace("||", "|")
+    return (t) => (t.split(literal).length === 2 ? t.replace(literal, slim) : null)
+  }
+  if (group.name === "tokenOf.entity")
+    return (t) => (t.split("^(?:&#[xX]?[0-9a-fA-F]+;)+$").length === 2 ? t.replace("^(?:&#[xX]?[0-9a-fA-F]+;)+$|", "") : null)
+  if (group.name === "tokenOf.percent")
+    return (t) => (t.split("^(?:%[0-9a-fA-F]{2}){3,}$").length === 2 ? t.replace("|^(?:%[0-9a-fA-F]{2}){3,}$", "") : null)
   const list = group.anchor(member)
   // a member is cut with the separator that stands beside it: the first and last
   // alternatives have one each, and a driver that only tried `|member` reported
@@ -250,6 +309,82 @@ if (list) {
   process.exit(0)
 }
 
+// branches() splits an alternation at its top level, so `polic(?:y|ies)` is one branch and not
+// three. `--audit` answers the question the first version of this driver could not: which words
+// of a list nobody declared as a member (2026-12-31 review, asked by the lane that counted nine
+// branches against eight members).
+// `--audit` answers the question the first version of this driver could not: which branches of
+// a list nobody declared as a member? (2026-12-31 review, asked by the lane that counted nine
+// branches against eight members and found `polic(?:y|ies)` never swept.) The scan keeps paren
+// and bracket depth, so `polic(?:y|ies)` is one branch.
+const declared = new Map()
+for (const g of GROUPS) declared.set(g.name, new Set(g.members))
+function bodyOf(text, from) {
+  let depth = 1
+  for (let j = from; j < text.length; j++) {
+    if (text[j] === "(") depth++
+    else if (text[j] === ")") {
+      depth--
+      if (!depth) return text.slice(from, j)
+    }
+  }
+  return text.slice(from)
+}
+function firstGroupBody(text) {
+  const clean = text.replace(/^["'/]+/, "").replace(/["'/][gimsuy]*$/, "")
+  if (clean.startsWith("(?:")) return bodyOf(clean, 3)
+  // a list whose separators stand at the top level *is* the alternation; the quote and any
+  // trailing regex fragment belong to the spelling, not to a branch (LATIN_LABEL opened with
+  // `rate[ _-]?limits?`, so searching for a bracket picked the wrong group)
+  let depth = 0
+  for (const c of clean) {
+    if (c === "(" || c === "[") depth++
+    else if (c === ")" || c === "]") depth--
+    else if (c === "|" && depth === 0) return clean.replace(/\(\?!?\?:$/, "")
+  }
+  if (clean.startsWith("(?:")) return bodyOf(clean, 3)
+  const g = clean.indexOf("(?:")
+  return g < 0 ? clean : bodyOf(clean, g + 3)
+}
+function alternatives(body) {
+  const out = []
+  let depth = 0
+  let cur = ""
+  for (const c of body) {
+    if (c === "(" || c === "[") depth++
+    else if (c === ")") {
+      if (depth === 0) break
+      depth--
+    } else if (c === "]") depth--
+    if (c === "|" && depth === 0) {
+      out.push(cur)
+      cur = ""
+      continue
+    }
+    cur += c
+  }
+  out.push(cur)
+  return out.map((x) => x.trim()).filter(Boolean)
+}
+if (argv.includes("--audit")) {
+  let holes = 0
+  for (const g of GROUPS) {
+    const literal = typeof g.anchor === "function" ? g.anchor(g.members[0]) : null
+    if (!literal || !literal.includes("|")) continue
+    const list = alternatives(firstGroupBody(literal))
+    if (list.length < 2) continue
+    const named = declared.get(g.name)
+    const missing = list.filter((b) => b && !b.includes("(?:") && !named.has(b) && !named.has(`|${b}`) && !named.has(`${b}?`))
+    if (missing.length) {
+      holes += missing.length
+      console.log("UNDECLARED", g.name.padEnd(22), `${missing.length}/${list.length}`, missing.join("  ").slice(0, 300))
+    } else console.log("covered  ", g.name.padEnd(22), list.length)
+  }
+  console.log("audit holes", holes, "over", GROUPS.length, "groups")
+  process.exit(0)
+}
+
+const declared2 = declared
 const dir = scratch()
 const started = Date.now()
 const tally = {}

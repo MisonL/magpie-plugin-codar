@@ -978,6 +978,27 @@ test("a refusal in error.code or detail.code is a refusal, not a sign-in", async
     assert.equal(wechatStatusOf(body).state, "expired", `404 beside SUCCESS was not read as expired: ${JSON.stringify(body)}`)
   }
 
+  // …and the sentence itself. Every gate above reads codes and flags; this endpoint also
+  // speaks, and a body writing 「登录失败」 beside its own SUCCESS used to finish the page and save
+  // the token — a credential the vendor had just disowned, written to plugin-auth.json. The
+  // 2026-12-20 review blocked the stale *code* beside a SUCCESS; the stale *sentence* stayed
+  // unread until a lane read the road again (2026-12-31 review).
+  for (const field of ["message", "msg"]) {
+    const body = { code: 200, [field]: "登录失败", data: { status: "SUCCESS", token: TOKEN } }
+    const r = wechatStatusOf(body)
+    assert.equal(r.state, "error", `a ${field} refusal beside SUCCESS finished the sign-in: ${JSON.stringify(r)}`)
+    assert.match(r.message, /登录失败/, "and it keeps the vendor's own sentence")
+  }
+  // a deep sentence too: the poll puts its words under `data`
+  const deep = wechatStatusOf({ code: 200, message: "查询成功", data: { status: "SUCCESS", token: TOKEN, msg: "该二维码已失效" } })
+  assert.equal(deep.state, "error", "a refusal one wrapper down is still not a sign-in")
+  // and a healthy sentence keeps its done
+  assert.equal(
+    wechatStatusOf({ code: 200, message: "查询成功", data: { status: "SUCCESS", token: TOKEN } }).state,
+    "done",
+    "a success sentence still signs in",
+  )
+
   // and a restriction named in detail outranks the business word at the same node
   assert.equal(restrictedWithin({ code: "already_claimed", detail: { code: "account_restricted" } }), true, "a restriction beside already_claimed was read as the day claimed")
   assert.equal(restrictedWithin({ code: 200, data: { code: "already_claimed" } }), false, "a plain claim is not a restriction")
@@ -1778,6 +1799,13 @@ test("the send reads the vendor's sentence, and refuses alike whatever carried i
     { code: 200 },
     { code: 0, message: "发送成功" },
     { code: 0, message: "验证码已发送，未触发任何限流" },
+    // three of the four members of the send road's own claim list had no sentence that needed
+    // them: the sweep deleted each and the page answered the same (2026-12-31 sweep). Each word
+    // here stands where only that word can make the answer a sent claim, with a clause beside it
+    // that would answer 429 on its own.
+    { code: 0, message: "发送成功，其他账号的错误与此无关" },
+    { code: 0, message: "成功发送，其他账号的错误与此无关" },
+    { code: 0, message: "the code was sent, 其他账号的错误与此无关" },
     { code: 0, message: "发送成功，错误率 0%" },
     // …and the veto must not eat a shelf life or a past tense: 「过期无效」, 「旧的 code
     // 无效」 and 「发送记录中的异常已清理」 speak about a code that is not this one, and the
@@ -8275,6 +8303,13 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["the idiom the negator owns", { code: 200, message: "签到成功，rate limit not so much as hit" }, "claimed"],
     ["a neither denial", { code: 200, message: "签到成功，rate limit neither hit nor exceeded" }, "claimed"],
     ["the same denial in the bracket", { code: 200, message: "签到成功，限流（neither hit nor exceeded）" }, "claimed"],
+    // four members of the negator list had no sentence of their own: the sweep deleted each
+    // and nothing anywhere answered differently (2026-12-31 sweep). These are the four, in the
+    // shape the list is written for — a negator standing where the verb would stand.
+    ["a never denial", { code: 200, message: "签到成功，never hit the rate limit today" }, "claimed"],
+    ["a without denial", { code: 200, message: "签到成功，the request passed without hitting a cap" }, "claimed"],
+    ["an unable denial", { code: 200, message: "签到成功，unable to hit the rate limit" }, "claimed"],
+    ["a cannot denial", { code: 200, message: "签到成功，cannot exceed the quota today" }, "claimed"],
     // the shape the measure veto leaves: an English verb whose object is a Han word has no English
     // noun to read (2026-12-29 review)
     ["an English verb before a Han word", { code: 200, message: "签到成功，限流正常，applying 该补丁后恢复" }, "failed"],
@@ -8562,10 +8597,22 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["the bare modal before the tail", { code: 200, message: "签到成功，限流已解除，配额会不足" }, "claimed"],
     ["将 before the tail", { code: 200, message: "签到成功，限流已解除，配额将不足" }, "claimed"],
     ["要 before the tail", { code: 200, message: "签到成功，限流已解除，配额要不足" }, "claimed"],
-    // the same sentence with a breach verb instead of a state tail goes down the
-    // other road, which knows only a modal standing *right before* its verb: this
-    // is the asymmetry, recorded as measured (2026-12-31 review)
-    ["a breach tail with a time word but no modal", { code: 200, message: "签到成功，限流已解除，配额下周才耗尽" }, "failed"],
+    // a forecast is not an assertion on either road that asks. The quota window learned the
+    // time markers last round; the assertion look learned 后天/下周/下月/明年 this round, after a lane
+    // read the row below and found it pinning the very over-refusal this loop had just said was
+    // wrong (2026-12-31 review). Two denials of the same forecast, spelled with 尚未 and 还没,
+    // came back the same day: the gap cut them before, and nothing said so in a row.
+    ["a breach tail with a time word but no modal", { code: 200, message: "签到成功，限流已解除，配额下周才耗尽" }, "claimed"],
+    ["a quota not yet exhausted", { code: 200, message: "签到成功，限流已解除，配额尚未耗尽" }, "claimed"],
+    ["a quota 还没 exhausted", { code: 200, message: "签到成功，限流已解除，配额还没耗尽" }, "claimed"],
+    // the asymmetry that is left, recorded as measured: the tense list is read where an
+    // *assertion* is judged, not where the state word's own compound clause is read, so a
+    // limit whose threshold fires next week still refuses
+    ["a state word's own clause with a future", { code: 200, message: "签到成功，限流阈值下周触发" }, "failed"],
+    // the cap phrase's verb-first arm does name its nouns: deleting `limits?` from it turns
+    // these two red, which is the difference between a row and an alias (2026-12-31, by hand)
+    ["the limits exceeded, said after the verb", { code: 200, message: "签到成功，exceeded the limits" }, "failed"],
+    ["the limits hit today", { code: 200, message: "签到成功，we hit the limits today" }, "failed"],
     // four members the last round wrote off as aliases are not aliases: the
     // anaphora route needs the *noun*, so each of these goes red when the word is
     // deleted from MACHINERY even though the word is also a state word on its own
@@ -11459,6 +11506,19 @@ test("a token spelled in two-character groups around dots is cut where no key is
   const prefix = visible(TOKEN).slice(0, 40)
   const spelled = (dot) => TOKEN.split(".").map((seg) => seg.match(/[\s\S]{1,2}/g).join(dot)).join(".")
   for (const [label, dotted] of [["one dot", spelled(".")], ["two dots", spelled("..")]]) {
+    // A phone number and an identity number are not credentials, so no walk above touched
+    // them — and the SMS endpoint is the one place the vendor's own sentence names one. Enough
+    // is kept to say which number the sentence means (2026-12-31 review).
+    const numbered = scrubShapes("已发短信到 13812345678（身份证 11010119900307123X），旧式 110101900307123", "")
+    assert.ok(!numbered.includes("13812345678"), `a mobile number reached the card: ${numbered}`)
+    assert.ok(!numbered.includes("11010119900307123X"), "and so did an identity number")
+    assert.ok(!numbered.includes("110101900307123"), "and the 15-digit form")
+    assert.match(numbered, /138\*\*\*\*5678/, "the mask keeps the head and the tail")
+    assert.equal(
+      scrubShapes("上下文 1000000 上限 262144，重试 120 秒", ""),
+      "上下文 1000000 上限 262144，重试 120 秒",
+      "a figure that is nobody's number is left alone",
+    )
     const cut = scrubShapes(dotted, "")
     assert.ok(!visible(cut).includes(prefix), `${label}: no run of the token survives: ${cut}`)
     assert.equal(scrubShapes(`失败 ${dotted}`, "").startsWith("失败"), true, `${label}: the sentence keeps its words`)
@@ -12766,6 +12826,33 @@ test("a policy sentence in a success answer is refused by every reader of it", a
   const RESTRICTED = "API access is restricted. Please contact Codar support."
   const GATED = "This login credential is restricted to Codar. Use an API key for other clients."
   const wrap = (sentence, data) => ({ code: 200, message: "登录成功", detail: { message: sentence }, data })
+  // A refusal the vendor wrote in prose, with no wrapper anywhere to carry a code: the public
+  // catalog answer has none (AGENTS.md, measured 2026-12-20 — no `code`, no `error`, no
+  // `detail`), so every code gate in `catalogOf` reads a field the endpoint does not send, and
+  // a refusal beside a stale list was published and then cached for five minutes, hiding it
+  // from the next read (2026-12-31 review). The activities body is the same shape.
+  const catRecord = {
+    id: "MiniMax-M4",
+    display_name: "MiniMax M4",
+    // the vendor's older records state no protocol at all, and that is chat
+    context_window: 1000000,
+    request_schema: { properties: { max_tokens: { maximum: 262144 } } },
+    rate_badge: "1x",
+  }
+  assert.equal((catalogOf({ code: 200, data: [catRecord] }, "") || []).length, 1, "a plain answer is still a catalog")
+  for (const field of ["message", "msg"]) {
+    assert.equal(catalogOf({ code: 200, [field]: "目录获取失败", data: [catRecord] }, ""), null, `a ${field} refusal is not a model list`)
+    assert.equal(
+      runningActivities({ code: 200, [field]: "活动查询失败", data: [{ id: "A1", free_until: Math.floor(Date.now() / 1000) + 86400, remaining_quota: 5 }] }).length,
+      0,
+      `a ${field} refusal is not a running campaign`,
+    )
+  }
+  assert.equal(catalogOf({ code: 200, message: "success", data: [catRecord] }, "").length, 1, "and a success sentence still serves the list")
+  // a repeated id is one model, wearing the first record's name: the hook keeps the order it is
+  // given, so a merge where the last write won put one record's name on another's id
+  // (2026-12-31 review)
+  assert.equal(testables.modelsOf([{ id: "a", name: "first" }, { id: "a", name: "second" }], "k").a.name, "first", "the first record of an id is the one served")
   for (const [label, sentence, code, shown] of [
     ["the restriction", RESTRICTED, "account_restricted", /账号 API 访问受限/],
     ["the gate", GATED, "client_not_supported", /client_not_supported|科搭限制登录凭据/],

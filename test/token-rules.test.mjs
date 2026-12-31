@@ -193,6 +193,27 @@ test("one list of expiry words, and the refusal reader reads it", () => {
   // appear in prose about the defect.
   const source = readFileSync(new URL("../lib/internal.mjs", import.meta.url), "utf8")
   assert.equal((source.match(/invalid_token\|token_expired\|token_invalid\|unauthorized/g) ?? []).length, 1, "the expiry words are spelled in more than one place")
+  // …and so is the tense one. "A time the sentence has not reached" is read by two roads: the
+  // quota window cuts its gap at these words, the assertion look excuses a verb whose head
+  // carries one. A lane read 「配额下周才耗尽」 answered two ways — 下周 was in the window and not
+  // in the look — and the lists sit inside larger literals, so nothing but this comparison
+  // stops the next word from joining one and not the other. The three sets below are stated
+  // out loud: what both roads read, what only the window reads because the words name a later
+  // point in *this* sentence (之后/以后) or are the modal characters, and what only the look
+  // reads because a past or a possibility is its question, not the window's (2026-12-31 review).
+  const window = source.match(/\(\?!\(\?:([^)]*)\)\)\[/)
+  const head = source.match(/其他\|别的\|其它\|([^)]*)\)\/\.test\(head\)/)
+  assert.ok(window && head, "the tense alternations were not found — they were rewritten, not removed")
+  const inWindow = new Set(window[1].split("|"))
+  const inHead = new Set(head[1].split("|"))
+  const both = ["明天", "明日", "后天", "下周", "下月", "明年", "今后"]
+  const windowOnly = ["以后", "之后", "会", "将", "要"]
+  const headOnly = ["之前", "以前", "昨天", "昨日", "上次", "曾经", "可能", "或许", "大概", "将要", "即将", "将来", "未来", "稍后", "下个", "下次"]
+  for (const w of both) assert.ok(inWindow.has(w) && inHead.has(w), `${w}: one road reads a time the other does not`)
+  for (const w of windowOnly) assert.ok(inWindow.has(w) && !inHead.has(w), `${w}: an assertion later in this sentence is not an excuse for the look`)
+  for (const w of headOnly) assert.ok(inHead.has(w) && !inWindow.has(w), `${w}: only one road reads this, and the lists above say which`)
+  assert.equal([...inWindow].sort().join(), [...both, ...windowOnly].sort().join(), "the window's list gained a word nobody declared")
+  assert.equal([...inHead].filter((w) => headOnly.includes(w)).sort().join(), headOnly.slice().sort().join(), "the look's time list lost a declared word")
   const plugin = readFileSync(new URL("../index.mjs", import.meta.url), "utf8")
   const pluginCode = plugin.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n")
   assert.equal(/token_expired|invalid_token/.test(pluginCode), false, "index.mjs keeps its own copy of the list")
