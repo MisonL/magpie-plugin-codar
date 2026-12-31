@@ -8039,6 +8039,10 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a disclaimer scoped to this account", { code: 200, message: "签到成功，限流 is not in effect for this account" }, "claimed"],
     // two negators in one clause cancel each other (2026-12-29 review)
     ["a denial that is itself denied", { code: 200, message: "签到成功，It is not true that the rate limit was not hit" }, "failed"],
+    // the same cancel test on the excuse side, with no disclaimer arm to answer for it: only the
+    // negation count stands between 「not true that … was not hit」 and a settled day
+    // (2026-12-31 review)
+    ["a denial the excuse arm cancels", { code: 200, message: "签到成功，限流已解除，it is not true that the limit was not hit" }, "failed"],
     // a degree word borrows the negation: not always is not never (2026-12-29 review)
     ["a degree word in front of the verb", { code: 200, message: "签到成功，The rate limit is not always in effect" }, "failed"],
     // nor continues the denial it follows (2026-12-29 review)
@@ -8048,6 +8052,33 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["the or veto's distributed denial", { code: 200, message: "签到成功，No timeout or rate limit was hit today" }, "failed"],
     // a neither pair about something else is not a denial of this condition (2026-12-29 review)
     ["a neither pair about something else", { code: 200, message: "签到成功，限流（neither tested nor verified）" }, "failed"],
+    // the machinery may stand on either side of the breach verb, and it is the same noun list the
+    // lift roads use: 配额/用量 were in one and not the other, so 「请求超出配额」 read as somebody
+    // else's number while the bracket twin refused (2026-12-31 review)
+    // read over the whole clause: the quota/noun may stand after the verb, and 阈值 is chosen here
+    // so the row tests the window rather than the state list (2026-12-31 review)
+    ["the machinery named after the verb", { code: 200, message: "签到成功，限流已解除，请求超出阈值" }, "failed"],
+    ["an amount in the same clause", { code: 200, message: "签到成功，限流已解除，请求额度超出" }, "failed"],
+    // the quota words the English half of the state tier has always had (`quota`), in the Han half
+    // too — bare, so no other list can be answering for the row
+    ["a quota the sentence states", { code: 200, message: "签到成功，配额不足" }, "failed"],
+    // and a machinery word has to be a word: an unanchored `rate` matched 「generated」 and read the
+    // generated file's own overshoot as this account's breach (2026-12-31 review)
+    ["a machinery word has to be a word", { code: 200, message: "签到成功，限流已解除，the generated file exceeded spec" }, "claimed"],
+    // a disclaimer scoped to another subject by any preposition, not only `for`
+    ["a disclaimer scoped by another preposition", { code: 200, message: "签到成功，限流 is not in effect on other accounts" }, "failed"],
+    // the bracket carries the same guard as the clause: one site with the rule and one without is
+    // how this file's roads drifted apart before (2026-12-31 review)
+    ["the same scope in the bracket", { code: 200, message: "签到成功，限流（is not in effect on other accounts）" }, "failed"],
+    ["a disclaimer scoped to a place", { code: 200, message: "签到成功，限流 is not in effect in the other region" }, "failed"],
+    ["the same account keeps the denial", { code: 200, message: "签到成功，限流 is not in effect for this account" }, "claimed"],
+    // the cancel count is a clause: one negator per clause is not a double negation
+    // (2026-12-31 review — the tail was counted whole, so a reassurance two commas away cancelled
+    // the denial that came before it)
+    ["two clauses, one negator each", { code: 200, message: "签到成功，rate limit is not triggered, no data lost" }, "claimed"],
+    // a range named *inside* a containment verb is the measure again: 「100% 在可控范围内」 is the
+    // same statement as 「100% 可控」, and only the spelling differed (2026-12-31 review)
+    ["a range named inside a containment", { code: 200, message: "签到成功，错误率 100% 在可控范围内" }, "claimed"],
     // a contraction reaches the same arms its spelled-out twin does (2026-12-29 review)
     ["a contraction in the bracket", { code: 200, message: "签到成功，限流（isn't in effect）" }, "claimed"],
     ["a contraction on the clause road", { code: 200, message: "签到成功，限流 isn't in effect" }, "claimed"],

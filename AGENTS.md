@@ -154,7 +154,12 @@ land and 「not simultaneously hit」 refuse, which is the length of an adverb d
 「not only hit」 and 「not merely hit」 refuse while 「not yet hit」 and 「not been triggered」 do not — and
 so does the word in the *join*: 「rate limit is not in effect and triggered」 landed where 「…but
 triggered」 refused until `and`/`so`/`or` joined the veto, with 「not so much as hit」 carved out as the
-negator's own idiom (2026-12-29 review). The head window (may a negator silence *this* state word?)
+negator's own idiom, and a degree word borrows it too — 「not always in effect」 is not a denial of this
+request, so `always`/`usually`/`often`/`consistently` are in the same list (2026-12-29 and 2026-12-31
+reviews). Two negators in one clause cancel (「it is not true that the limit was not hit」 asserts the
+hit), counting *starts* only: 「nor」 continues the denial it follows, so
+「neither hit nor exceeded」 and 「not hit, nor was the quota exceeded」 stay denials
+(2026-12-31 review). The head window (may a negator silence *this* state word?)
 is stricter: two words, not four, or 「no timeout so rate limit hit」 silences the condition from
 another thought's negator the way the Han arm never could.
 The verb list is one list for both roads that read it: 突破/击穿/耗尽/超限/超标/超出 had been assertions on
@@ -167,8 +172,10 @@ rate/quota/rule/policy…), or 「限流已解除，汇率超标」 reads somebo
 (2026-12-29 review). The noun-head veto takes 次 as well as 数 (`触发次数已回落` is a measure), its
 English twin reads `hit ratio`, `trigger count`, `the hit counter` the way 「命中率」 reads (the Han veto
 could not see those because the English verbs are read on the spaced text and the character after the
-verb there is always a space), and both roads now read one demotion guard (`verbDemoted`: 的/可控/以内/
-以下/不超过/正常/良好 and the bookkeeping verbs) that the compound road had alone. The English boundary is a letter boundary, not `\b`, because an error field spelled
+verb there is always a space), and both roads now read one demotion guard (`verbDemoted`: 的/以内/以下/不超过, plus
+可控/正常/良好 only while no 范围/区间 follows them — a range named *inside* a containment verb
+(「100% 在可控范围内」) is the measure again — and the bookkeeping verbs) that the compound road
+had alone. The English boundary is a letter boundary, not `\b`, because an error field spelled
 `rate_limit_triggered` is one word to `\w` — and the look ahead past the state word is a *cap* (400 characters), not a window, with nothing claimed about what lies past it: a short one let the length of the bracket in front of a verb decide whether the verb was seen at all (「限流（rate is not in effect）…已触发」). A Latin word that is not version-shaped and not that word stays another subject (「（gateway 未触发）」 refuses), with one measured exception: 「（v8 未触发）」 is accepted as a version because it is spelled like one. A bare
 「（拦截正常）」, 「（拦截已解除）」 — any lift verb after a bare 拦截 — is vetoed by the later-assertion walk,
 which reads 拦截 as the asserted verb unless a noun of the machinery follows it
@@ -307,11 +314,13 @@ live English body of either shape has been seen; a wider veto is what risks the 
 - **A demoted verb is not a disclaimer, and 范围 is not a demotion.** `verbDemoted` is one
   function read by both roads, with 可控/正常/良好 excluded when a 范围/区间 follows them, so
   「限流已解除，阈值超出可控范围」 and 「限流阈值超出正常范围」 refuse as breaches while
-  「错误率 100% 可控」 lands. A breach clause with no subject of its own can refer back to the
-  sentence's machinery (「限流已解除，然后超出了」 refuses), while one naming its own subject
-  (「汇率超标」, 「the fuse exceeded its rating」) lands. What is still unsettled is the bare state
-  word beside a demoted verb: 「限流超出可控范围」 refuses where the compound road landed
-  「限流阈值超出可控范围」 (2026-12-29 review).
+  「错误率 100% 可控」 and 「错误率 100% 在可控范围内」 land. A breach clause with no subject of
+  its own can refer back to the sentence's machinery (「限流已解除，然后超出了」 refuses), while one
+  naming its own subject (「汇率超标」, 「the fuse exceeded its rating」) lands. Both roads refuse
+  「限流阈值超出可控范围」 and 「限流超出可控范围」 alike since 2026-12-31 — the earlier note that the
+  compound road landed the first of them was overtaken by the complement rule, and is corrected here.
+  What is unsettled is the bare state word beside a *containment* (「限流在可控范围内」): measured as a
+  refusal on both trees, and no live body of that shape has said whether it should be an aside.
 - **The far side of the four-word reach is not pinned.** 「限流 is not a rule this gateway hit」 (four
   words) excuses, and the row turns red at three; but every five-word sentence this review could write
   is a denial, so a row there would pin a wrong refusal. The bound exists to stop runaway reach; its
