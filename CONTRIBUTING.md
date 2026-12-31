@@ -273,7 +273,7 @@ since nothing is ever going to appear in it.
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.83–6.66 MB build (2.43–2.81 MB of tarball — the win32 build
 sits at the top of the unpacked range, so re-measure these numbers whenever the
-proxy grows — plus the main package's 449 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
+proxy grows — plus the main package's 457 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
 (31,068,286 B) became 5.83–6.66 MB on disk and a 13.1 MB download (13,085,999 B) became 2.43–2.81 MB.
 The five platform ranges were re-measured byte for byte on 2026-12-31 from the staged packages under
 `native/packages` — uncompressed 5,834,288 / 5,984,957 / 6,223,402 / 6,364,661 / 6,660,978 B, npm's own
@@ -574,7 +574,13 @@ fixed; the rest is recorded so the next reader does not re-derive it.
   `umask 000` a build left `native/bin` and the spawned binary 0777, `catalog.mjs`
   wrote the module `index.mjs` imports at 0666, `native-packages --stage` staged
   world-writable package directories, and the Windows per-user temp root (where the tcp
-  ready file holds the proxy's nonce) arrived 0777, and the gate's own scratch tree in
+  ready file holds the proxy's nonce) arrived 0777 — and on Windows that mode is not
+  the protection at all, since this repository measured `0o666` for every writable file
+  there: what keeps that directory private is that `%LOCALAPPDATA%` belongs to one user,
+  and the 0700 is defence in depth for a POSIX run of the same code. A link planted at
+  `<LOCALAPPDATA>\codar-plugin` is refused rather than followed, so the `chmod` cannot
+  land on somebody else's target; the shared temp is returned instead, which is the
+  answer `tempIsShared` declines the start over (2027-01-01). The gate's own scratch tree in
   `scripts/tarball.mjs` was built 0777 too. Every writer that *creates* a file states its
   mode now (`build-native.mjs`, `catalog.mjs`, `native-packages.mjs`, `tarball.mjs`);
   `lib/native.mjs`'s own root is 0700; and `build-native.mjs`'s `go.mod` rewrite is a plain
@@ -582,10 +588,17 @@ fixed; the rest is recorded so the next reader does not re-derive it.
   changed. `--check` refuses a build carrying `S_IWGRP|S_IWOTH` on the platforms that can
   answer the question, and `native-packages --check` asks the same of the **staged** file,
   because a re-review found that `build-native --check` never reads `native/packages` at
-  all: a chmod 777 on a staged binary was a clean `present` (2027-01-01). Neither refusal
-  is asked on Windows, where libuv reports 0o666 for any writable file, nor means anything
-  on a volume that reports one mode for everything (an exFAT image and an SMB mount both
-  answer 0700 whatever `chmod` was told). `grep -rn umask` used to answer nothing.
+  all: a chmod 777 on a staged binary was a clean `present` (2027-01-01). The same gate then
+  learned the link question one level up: it had asked whether the staged *file* was a
+  pointer and never whether `native/packages/<pkg>/bin` was one, so a private directory
+  holding one clean build read `present` while npm packed the link's target (2027-01-01, the
+  lane that turned "a gate file behind a link is not a gate" onto the round's own fix).
+  Neither refusal is asked on Windows, where libuv reports 0o666 for any writable file, nor
+  means anything on a volume that reports one mode for everything (an exFAT image and an SMB
+  mount both answer 0700 whatever `chmod` was told) — and that platform half is now
+  `modeGuarded(t, platform)`, a predicate with a truth-table row of its own, because the row
+  that pinned the arm is *skipped* on the one platform the term names, so deleting it turned
+  nothing red on any machine. `grep -rn umask` used to answer nothing.
 - **Who may rewrite what the plugin spawns or imports.** The runtime's scratch is
   private on every road (measured at umask 077/022/000: dir 700, `proxy.sock` 600,
   `ready.json` 600, and `main.go`'s own `MkdirAll(0o700)`+`Chmod(0o600)` cannot be
@@ -599,11 +612,25 @@ fixed; the rest is recorded so the next reader does not re-derive it.
   gate cuts, so the one that another vendor's documentation spells out is built by
   `["xox", "b"].join("")` rather than spelled out. Not obfuscation to fool a scanner:
   the shipped package carries no such string, and the row still asserts the cut.
-- **One shape gate, both roads.** `catalogCredentialShaped` is asked of the vendor's
-  list (since 2026-12-20) *and* of the person's own `provider.codar.models` table: a
-  token pasted into a model field is no longer served as an id or a name. The
-  2026-11-29 rename was never the guard for that file, because it renames to
-  `String(m.id ?? k)`.
+- **One shape gate, three roads.** `catalogCredentialShaped` is asked of the vendor's
+  list (since 2026-12-20), of the person's own `provider.codar.models` table as the
+  `config` hook merges it, **and** of the same table on the live road
+  (`provider.models`, which is what magpie renders) — three, not the two this section
+  used to name, and the third was the one left open: it asked only `echoesIn`, never
+  read `modelCredential` and had no length bound, so an AWS-shaped id was served whole
+  at any length and a key parked behind 9,000 filler characters was served whole too
+  (2027-01-01). `unservableRow(named, nameText)` is now the single question
+  (`MAX_SERVED_FIELD_CHARS = 512`); the live road keeps the catalog's own two answers —
+  an id that no request can ask for costs the record, a name that carries one costs the
+  word and falls back to its id — and gates the id first, because the fallback is
+  `String(m.id ?? k)` and a rename of a credential-bearing name would otherwise write
+  the credential back. The 2026-11-29 rename was never a guard for that file.
+- **A credential is not a key to send in any spelling.** `tokenOf` refused a wholly
+  entity-encoded run only, so `&#101;eyJ…` was a 133-character string the loader handed
+  out as `apiKey` and the refresh put in an `Authorization` header, while
+  `echoesKey`/`cutKey`/`scrubShapes` read the same bytes as the account's key and
+  `unusableKey` answered "nothing signed in". Any `&#…;` now disqualifies a key; a
+  percent sign does not, because an opaque key may legitimately carry `%20` (2027-01-01).
 - **The chat request, and the headers it carries.** `gatedChat` hands the person the
   vendor's own answer whenever the refusal is not one of the two client gates; that promise
   now stops at a credential or a personal number, because a refusal body quoting
@@ -615,10 +642,27 @@ fixed; the rest is recorded so the next reader does not re-derive it.
   the only answer that can really be streaming. Both rewrite arms delete
   `content-encoding` and `content-length`: `res.text()` is decoded text, so the old headers
   described bytes that no longer exist. On the no-build road `keepChatHeaders` — built from
-  `FORWARDED`, in `lib/native.mjs` beside that list — sends the proxy's header set instead
+  `FORWARDED`, in `lib/native.mjs` beside that list — sends the proxy's header set instead (a row
+  compares `FORWARDED` with the Go `forwarded` list it mirrors; nothing did before, and the hop
+  limits on that same boundary have had a comparing row since 2026-12-19)
   of the host's entire bag, at both of the fallback's two entries; the `user-agent` is left
   divergent on purpose (Go names itself, JS names the plugin) because the vendor's gate may
   read it and nobody has measured which one it reads.
+  The re-review of that fix (2027-01-01) found three assumptions behind it. **Which bodies are
+  read** is now a deny-list, not an allow-list: a 403 with no `content-type`, an
+  `application/xml` page or an `application/octet-stream` body had been handed back whole, which is
+  the same credential leak reached through a header the endpoint does not set; only a type naming a
+  container (`multipart`, image, audio, video, font, pdf, zip, protobuf, grpc, wasm) is returned
+  untouched, because buffering one would destroy a payload for a sentence never seen in one. **How
+  much is read** is `scrubWhole`, not `scrubShapes`: that pass reaches 8,192 characters and slices
+  its own output to the same reach, so a long refusal used to arrive truncated under a header that no
+  longer parsed while a key parked past the reach survived; windows break at a newline, else a space,
+  so a token split by whitespace *across* a window still survives — a known unknown, not a covered
+  case. And **the assertion each arm had** was true of one arm only: deleting the two
+  `headers.delete` lines from the passthrough arm left 762 tests reporting zero failures, so the
+  claim was written from the code rather than from a red row. Nothing here is a length authority:
+  the deleted pair is the honest answer, and the runtime adds its own ambient `accept-encoding`, so
+  the header rule closes the caller's copy, not the transport's.
 - **The child's stderr.** Kept, never forwarded, and scrubbed where it is kept — which is
   the only site a row can bite:
   `the proxy did not start (<line>)` and `chatFetch.said` carry the reason without any
@@ -926,9 +970,9 @@ its generator, the tarball gate, the build script and the platform-package
 stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
-the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.2% of the unpacked
-package (1,594,598 B of its 2,944,444 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
-1,594,598 B against 2,944,455 B instead — so compare a run against itself, not against this sentence) and no user imports them.
+the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.1% of the unpacked
+package (1,615,659 B of its 2,986,119 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
+1,615,659 B against 2,986,130 B instead — so compare a run against itself, not against this sentence) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are

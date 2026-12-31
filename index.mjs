@@ -35,6 +35,7 @@ import { guardedFetch } from "./lib/guarded.mjs"
 // The chat road's header rule is the proxy's own list, read from the file that
 // writes it, so a name added on one side cannot silently stop travelling (2027-01-01).
 import { keepChatHeaders } from "./lib/native.mjs"
+import { scrubWhole } from "./lib/internal.mjs"
 import {
   ACCOUNT,
   ACCOUNT_RESTRICTED,
@@ -75,7 +76,7 @@ import {
   cutKey,
   decodedCarriesKey,
   echoesIn,
-  catalogCredentialShaped,
+  unservableRow,
   echoesKey,
   errorCodeOf,
   expired,
@@ -228,7 +229,15 @@ const gatedChat = async (res, carry = (fresh) => fresh) => {
   // to be a stream was handed to the host untranslated: the vendor's English sentence
   // reached the person's error line while the card said the same thing in Chinese
   // (2027-01-01 review). A working stream is a 200, and this line never sees one.
-  if (!/json|text|event-stream/i.test(type)) return res
+  // The allow-list was the first cut and the re-review walked straight past it: a 403
+  // with no content-type, with `application/xml`, or with `application/octet-stream`
+  // was handed back untranslated, and the same key-and-phone sentence the last round
+  // fixed arrived whole (2027-01-01, measured through a loopback listener). A refusal
+  // has no payload anyone asked for, so the road now reads everything it is given and
+  // only a type that names a *container* is left alone — buffering a multipart body or
+  // an image to look for a sentence would destroy it for the price of a guess, and none
+  // of those has ever been seen on this path.
+  if (/multipart\/|image\/|audio\/|video\/|font\/|application\/(pdf|zip|gzip|x-gzip|protobuf|grpc|wasm)/i.test(type)) return res
   let text
   try {
     text = await res.text()
@@ -256,8 +265,11 @@ const gatedChat = async (res, carry = (fresh) => fresh) => {
     // own 403/429 sentence quotes the key it refused ("invalid api key sk-…", a phone in
     // a rate-limit line), and magpie draws an error line from this body, so the same
     // shape cut every other refusal site applies is applied here (2027-01-01 review).
-    // Benign bytes still come back byte for byte.
-    const shown = scrubShapes(said)
+    // Benign bytes still come back byte for byte, at any length: `scrubShapes` alone
+    // reaches 8192 characters and slices the rest away, which turned a 20 KB plain-text
+    // refusal into a truncated body under a `application/json` header that no longer
+    // parsed — the pass damaging what it was asked to protect (2027-01-01 review).
+    const shown = scrubWhole(said)
     const headers = new Headers(res.headers)
     // Two headers describe the bytes this function has now changed. `res.text()`
     // hands back *decoded* text, so a `content-encoding: gzip` answer rewritten as a
@@ -3149,7 +3161,24 @@ export async function CodarPlugin(input) {
           // spans entries, so the memo's key must stay the whole list:
           // caching one answer per name would have missed that case
           // (2026-11-29 review, kept through the memo 2026-12-21).
-          if (echoesIn(Object.values(merged).map((m) => String(m?.name ?? "")), token)) {
+          // One table, two owners, and the live road is the one magpie renders.
+          // The config hook asks `unservableRow` of this table since 2027-01-01;
+          // this road asked only echoesIn, which never reads modelCredential and
+          // has no length bound, so an AWS-shaped key was served whole at any
+          // length and a credential parked past the 8192-character reach was
+          // served whole too (2027-01-01 review). The answers stay the catalog's
+          // own two, so a name costs a word and an id costs the record: an id no
+          // request can ask for drops the row, and a name that carries one falls
+          // back to that id — which is why the id is gated FIRST, or the rename
+          // would write the credential it is removing.
+          for (const [k, m] of Object.entries(merged)) {
+            const named = typeof m?.id === "string" && m.id.trim() ? m.id : k
+            if (unservableRow(k, named)) delete merged[k]
+          }
+          if (
+            echoesIn(Object.values(merged).map((m) => String(m?.name ?? "")), token) ||
+            Object.values(merged).some((m) => unservableRow(String(m?.name ?? "")))
+          ) {
             // A new object per renamed row, not `m.name = m.id`: the entries
             // the user added are the host's own objects, and this file's
             // comment says they can arrive frozen over an RPC. Writing one
@@ -3365,14 +3394,7 @@ export async function CodarPlugin(input) {
         // `plugin-auth.json`, which the host passes to the auth hooks and not to
         // `config`. The vendor road does have the key and asks it.
         const nameText = String(m?.name ?? "")
-        if (
-          catalogCredentialShaped(String(named)) ||
-          catalogCredentialShaped(nameText) ||
-          String(named).length > 512 ||
-          nameText.length > 512
-        ) {
-          delete merged[k]
-        }
+        if (unservableRow(k, named, nameText)) delete merged[k]
       }
       try {
         config.provider[ID] = {

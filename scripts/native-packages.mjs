@@ -172,7 +172,21 @@ export function checkPackages({ dir, version, targets = buildTargets, bin = null
     if (JSON.stringify(manifest.os) !== JSON.stringify([p.os]) || JSON.stringify(manifest.cpu) !== JSON.stringify([p.cpu])) {
       return { name: p.name, state: "broken", reason: `os/cpu ${JSON.stringify(manifest.os)}/${JSON.stringify(manifest.cpu)}, want ${JSON.stringify([p.os])}/${JSON.stringify([p.cpu])}` }
     }
-    let stat
+    // The same question one level up, which the round that wrote the rule below did not
+  // ask of itself: `bin` may be the link, and then the "staged file" inside it is a file
+  // in somebody else's directory — a private tree holding one clean build read `present`
+  // (2027-01-01 review, the lane that turned this repository's own "a gate file behind a
+  // link is not a gate" rule onto the staged package). npm packs the link's target.
+  for (const [label, up] of [["package directory", where], ["bin directory", join(where, "bin")]]) {
+    let walk
+    try {
+      walk = lstatSync(up)
+    } catch {
+      return { name: p.name, state: "broken", reason: `the ${label} cannot be lstat'ed` }
+    }
+    if (walk.isSymbolicLink()) return { name: p.name, state: "broken", reason: `the ${label} is a link, not a staged directory` }
+  }
+  let stat
     try {
       stat = statSync(join(where, "bin", p.file))
     } catch {

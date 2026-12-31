@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The release docs tell the truth about their own order. The tag's `release-digest` job runs **after** `npm publish`, so the comparison it prints is a confirmation and the pre-publish local run is the gate; a difference found on the tag is a deprecation, and the step says so with the command that redirects `SHA256SUMS` out of the tree (which is also ignored now, so a hand-run `> SHA256SUMS` cannot ride into the next commit). `sha256sum -c SHA256SUMS` is run from `native/bin`, where the five names in it resolve: from the repository root every line reads NO SUCH FILE (measured 2026-12-23), which looks exactly like a broken digest. The issue-closing step no longer closes #9 and #10 as plainly completed — #9 and #11 are the 403 form of the vendor's client gate and #10 the 429 form, and a plain 429 keeps the vendor's own `Retry-After` by design, so the comment a release leaves has to say what changed and what was left. A fresh clone skips nine build-dependent tests (measured 2026-12-24 on a tree with no `native/bin`). In the README, the list the package carries (`lib/catalog.mjs`, generated, refreshed weekly) and the list the host is handed back marked as a fallback (its own table, so an outage cannot replace it) are two sentences instead of one, and the renewal note says what the vendor's `400 Token is not close to expiration` means for a sign-in that has run down.
 
-- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.2% of *this* tree re-packed with them put back (1,594,598 B of 2,944,444 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 449 kB and unpacks to 1.35 MB (1,349,801 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 858 kB packed and 2.94 MB unpacked (2,944,444 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
+- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.1% of *this* tree re-packed with them put back (1,615,659 B of 2,986,119 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 457 kB and unpacks to 1.37 MB (1,370,415 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 871 kB packed and 2.99 MB unpacked (2,986,119 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
 - The fallback catalog was regenerated as the vendor moved: `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `glm-5.4`, `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra`, `kimi-k3.1-pro` and `qwen4-max` came in, `gemini-4-argon`, `gemini-4-argon-official`, `glm-5.2`, `gpt-5.6-sol`, `gpt-6-sol` and `deepseek-v4-flash` went, and 23 records ship. Five GPT records' credit multiples moved with the vendor's prices on 2026-12-18, and `kimi-k3.1-pro`'s went 2.67 → 2.43 on 2026-12-23. `lib/catalog.mjs` is the fallback; the live read is primary.
 - The models hook caches the catalog per account for five minutes (keyed by credential, true LRU), so settings and model pickers stop waiting on a round trip; failed reads never fill it, and one credential's list is not reused for another.
 - The plugin declares no concurrency limit (`maxConcurrency` and the catalog's `max_concurrency` read are gone): the vendor's 429 reaches magpie as itself. Set a queue in provider settings if you know your account.
@@ -213,7 +213,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Two headers that described bytes this function had already replaced.** Both rewrite arms copy the
   vendor's headers and set a new body, and `res.text()` hands back **decoded** text: measured through the
   wrapper, the answer a person received announced `content-encoding: gzip` over plaintext, with a
-  `content-length` for bytes that no longer exist. Both are deleted on both arms, with an assertion each.
+  `content-length` for bytes that no longer exist. Both are deleted on both arms — and the
+  claim that each arm had an assertion was wrong: the re-review deleted the two lines from the
+  passthrough arm and 762 tests reported 0 failures, because only the gate arm was pinned
+  (2027-01-01; a green for a check that ran nothing). The passthrough arm has its assertions
+  now, in the fifty-sixth entry below.
 - **The no-build road shipped the host's bag; now it ships the proxy's list.** `sendVia` writes exactly
   `FORWARDED` and lets the Go child add the rest. Measured against a loopback listener on the fallback, the
   origin received the person's `cookie`, the host's `x-magpie-session`, and the ambient `accept-encoding`.
@@ -232,6 +236,121 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through-the-wrapper case needs a live transport in a file that stubs fetch, so it is stated in the comment
   rather than claimed as covered.
 
+- A fifty-sixth read (2027-01-01): the lane that re-read this loop's own two commits found that the chat road
+  it had just hardened had three doors still open, and that one of the round's claims was a green for a check
+  that ran nothing. One P1, four P2, four P3. Eight bullets.
+- **The header deletions had no assertion on the arm that needed them.** The fifty-third entry said "both are
+  deleted on both arms, with an assertion each". Deleting only the two `headers.delete` lines from the
+  passthrough arm: 762 tests, `pass 761 fail 0 skipped 1`, exit 0 — the gate arm was pinned, this one was not,
+  and the sentence had been written from the code rather than from a red row (2027-01-01). The row now feeds a
+  403 that arrives with `content-encoding: gzip` and a stale `content-length` through the same road and
+  asserts both are gone; reverting the fix reddens *"a client gate on the chat path reads the way the card
+  reads it"* at "a passthrough rewrite still announced an encoding".
+- **An allow-list is a deny-list wearing a hat.** The readable set was `json|text|event-stream`, so a 403 with
+  *no* content-type, an `application/xml` page from whatever sits in front of the vendor, or an
+  `application/octet-stream` answer was handed back whole — the same key-and-phone sentence the last round
+  fixed, arriving through a header the endpoint does not even set (measured through a loopback listener). The
+  road now reads everything at a refusal status except a type that names a *container* (`multipart`, image,
+  audio, video, font, pdf, zip, protobuf, grpc, wasm): a refusal has no payload anyone asked for, while
+  buffering a container to hunt for a sentence destroys it for the price of a guess, and none has ever been
+  seen here. Row: *"a refusal is read whatever it calls itself, and a container is left alone"* — it asserts
+  the credential is gone in all three shapes *and* that the sentence survives, and that the multipart body
+  still contains it; restoring the allow-list reddens it at "with no content-type at all: the refused key
+  reached the card".
+- **The scrubber's reach became the answer's length.** Reaching for `scrubShapes` on that arm meant a 20 KB
+  plain-text refusal arrived 8,192 characters long under an unchanged `application/json` header that no longer
+  parsed — the guard mangling what it was asked to protect — and a credential parked past the reach rode out
+  whole. `scrubWhole` windows the same pass at a newline, else a space, so no shape rule is cut mid-token; a
+  token that is itself split by whitespace across a window boundary survives, recorded as a known unknown
+  rather than claimed covered. Row: *"a long refusal is not cut to the scrubber's reach"* (byte-for-byte for a
+  benign body, the key gone and the tail intact at 12,000 characters), red at "a benign refusal arrived
+  truncated to the scrubber's reach" when the road goes back to the capped pass.
+- **One issuer list, not two copies.** The last round added `ghp_`, a Slack-style prefix, `AKIA` and `AIza` to
+  the model-table gate and left `scrubShapes` without them, so 「upstream said: AKIAABCDEFGHIJKLMNOP is not
+  permitted here」 reached the card whole while the identical string in a model id was refused — the defect the
+  entry *above it* reports, reproduced one file over. `ISSUER_KEYS` is now one source read by both roads, and
+  the built-from-string regex is checked by a row, not by eye (the doubled-backslash trap in AGENTS.md).
+  Row: *"the card cuts an issuer-prefixed key, not only the catalog table"*, which also pins the cheap side
+  (`DeepSeek V4 Flash`, `gpt-5-codex`, `akia-not-a-key-here`, `AIz-a-fine-name`, `gha-runner-model` all
+  survive) and drives one shape through the real chat road; deleting the arm reddens it at "an AWS access key
+  reached the card whole".
+- **The row's own key was never asked.** The fix gated each row's `id` and `name`, and the re-review handed the
+  table `{ "<jwt>": { id: "clean-model" } }` — served, on both roads, because the row's fixture made the key
+  equal the id so it could not fail. `unservableRow` now takes every name a row can be served by, the map key
+  included, and a 9,000-character key goes with it. Row: *"a credential in the table's own key is not a
+  model"*, red at "a JWT: the config road served the table under it".
+- **A platform term no machine could reach.** The Windows guard added after CI (`t.goos !== "windows" &&
+  process.platform !== "win32"`) lived in a row that is *skipped* on Windows, so deleting the second term
+  turned nothing red anywhere: 116 tests, 116 pass (2027-01-01). `modeGuarded(t, platform)` is a predicate of
+  its own now, and its truth table — Linux target on a Mac host asked, on a Windows host not; Windows target
+  never; no-OS target asked — is asked on any machine from one row.
+- **The staged package's `bin` could be the link.** The rule "a gate file behind a link is not that file" was
+  written for the seal and the manifest, and `checkPackages` asked it of the staged *file* only: point
+  `native/packages/<pkg>/bin` at a private directory holding one clean build and the gate printed `present`
+  while npm packed the link's target (2027-01-01, from the lane that read the round's own fix back). Both
+  directories are lstat'ed now; the existing staged row asserts the link at each level and that restoring it
+  reads `present` again, and reddens at "a bin directory that is a link passed for a staged directory".
+- **Two lists across a language boundary, and no row between them.** `FORWARDED` (JS) and `forwarded` (Go)
+  name the same four headers and nothing compared them, though the hop limits on the same boundary have had a
+  comparing row since 2026-12-19: adding a name to `FORWARDED` alone turned no row red, so the fallback would
+  ship a header the proxy refuses. A new row reads `main.go` and asserts the two sets agree. The same pass
+  closed two claims of the last round: the `carry` call site in `chatTransport` is pinned without a child
+  process (the stated reason — "it needs a live transport, which the stub file cannot have" — was false;
+  handing `testables.chatFetch` the transport runs the real road over a loopback listener), and the stream row
+  that used to go red through a thrown `SyntaxError` now fails on an assertion that names the promise.
+  Measured figures corrected: `go test` is 2.671–3.213 s on this box under load (the 2.500 s in the last
+  commit message was a quieter moment), the lock's 120.03 s is the *give-up* and not the recovery, and the
+  suite is 770 tests now (558 in `test/plugin.test.mjs`, 118 in `test/native.test.mjs`).
+
+- A fifty-fifth read (2027-01-01): the roads where one resource has two owners. Two P2 and three P3, and the
+  first of them is the same defect this file has described for a hundred entries — one table, two readers.
+  Five bullets.
+- **One model table, three owners, and the live road asked a different question.** The `config` hook has asked
+  `unservableRow` of the person's `provider.codar.models` since the last round; `provider.models` — the answer
+  magpie actually renders — asked only `echoesIn`, which never reads `modelCredential` and has no length
+  bound. Measured 2027-01-01: an AWS-shaped id (`AKIA` + 16) was served whole as a model name *at any length*
+  (`credentialMarks` wants 24 characters including a lowercase, so the shape pass was never asked), and a
+  credential parked behind 9,000 filler characters was served whole too — while `config` dropped both rows.
+  One shared function now answers both roads (`lib/internal.mjs`, `MAX_SERVED_FIELD_CHARS = 512`), and the live
+  road keeps the catalog's own two answers rather than copying the config road: an id that no request can ask
+  for costs the record, a name that carries one costs the word and falls back to its id — which is why the id
+  is gated *first*, or the rename writes back the credential it was removing. Row: *"the live model road
+  answers this table with the catalog's two rules"*; deleting the id loop reddens it at "an AWS-shaped id: the
+  live road served a record config drops", deleting the name trigger at "…the credential rode into the served
+  name". A uniform-delete version was tried first and turned a green red ("the name fell back to the id") —
+  copying the other road's refusal wholesale moves the expensive side. Against the real catalog: 0 of 23 rows
+  would drop, longest id and name 27.
+- **A key spelled with a character reference was a key to send.** `tokenOf` refused only a *wholly*
+  entity-encoded run, so `&#101;eyJhbGciOi…` came back 133 characters long and went out as `apiKey` and in an
+  `Authorization` header, while `echoesKey`, `cutKey` and `scrubShapes` on the same bytes said "this is the
+  account's credential" — and `unusableKey`, which is `raw && !tokenOf(auth)`, answered *false*, so the person
+  was told nothing was signed in when the credential was sitting in the file. Any entity reference now
+  disqualifies a key (percent signs are left alone: an opaque key may carry `%20`, and a whole percent run is
+  already refused by the other arm). Row in `test/token-rules.test.mjs`: *"a key spelled with a character
+  reference is not a key to send"*, red at "an entity-spelled key was handed out to send"; it also pins both
+  other directions (an ordinary key still sends, `opaque%20key%20value` stays).
+- **A proxy killed between `listen` and the ready write leaves a directory no sweep will ever take** — recorded
+  as a known unknown, not patched. Three sweeps of a 24-day-old `codar-plugin-*` holding only `proxy.sock` (or
+  only `ready.json.part`) removed it on the first pass and then never again, because a non-empty directory is
+  only death when `ready.json` says its proxy died, and two rows pin that on purpose: proving a socket dead
+  needs a connect, which this file already measured cannot tell a wedged live proxy from a dead one, and
+  guessing deletes a live proxy's socket. The three real leftovers on this machine all carried a ready file, so
+  the class is rare; the cost is a directory and an inode, not a credential.
+- **The Windows per-user root's comment promised a protection it cannot deliver.** `tempRoot` runs only when
+  the temp is shared *on Windows*, and this repository measured in the previous round that Windows reports
+  `0o666` for every writable file whatever `chmod` was asked for: what makes that directory private is that
+  `%LOCALAPPDATA%` belongs to one user, and the 0700 is defence in depth for a POSIX run of the same code. The
+  comment says so now. The same probe found a link planted at `<LOCALAPPDATA>\codar-plugin` was followed, with
+  the `chmod` landing on the *target* — not exploitable (only the same user could plant it, and that user
+  already reads the real private directory), but the file's own rule is "a gate file behind a link is not that
+  file", so the root is refused and the shared temp returned, which is the answer `tempIsShared` declines the
+  start over. Row extended in *"the temp root is per user on Windows…"*; deleting the refusal reddens it at "a
+  planted link was accepted as the private directory".
+- **"One shape gate, both roads" named two roads and there were three.** The manual's sentence covered the
+  vendor list and the `config` table; the models hook was the third, and it was the one still open. The
+  sentence and the section it lives in now name all three — the documentation was the cheap place to have
+  caught this one, and it was the last thing to change.
+
 - A fifty-fourth read (2027-01-01): the second evidence lane, which read the last two rounds' fixes back and
   found one of them able to spin, one claim attributed to the wrong file, and a coverage sentence that
   described a gate that never looks at the thing. Seven bullets.
@@ -240,7 +359,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   branch. Measured with the lock in a directory the writer may not unlink: 97.7% CPU, still spinning after a
   minute, where the honest answer is "`builds.json.lock` is held by another build", exit nonzero. The wait is
   now bounded and resting in both branches, and the ordinary leftover still recovers (measured at exactly
-  120.03 s against a 120 s budget).
+  120.03 s against a 120 s budget — the attribution was wrong, and the re-review measured the
+  two halves apart: an ordinary leftover recovers in 0.01 s (age past the staleness bound), one
+  aged 60 s waits 60.02 s and writes, and 120.01–120.02 s is the *give-up*. A leftover stamped
+  at the same instant as the wait is a coin flip between the two — 4 runs, 2 wrote at 120.00 s
+  and 2 threw at 120.01 s — because recovery time is the budget minus the age, and the budget
+  and the staleness bound were set equal. The refusal is the safe side and is left as the
+  answer; what changed is this sentence (2027-01-01).
 - **"A symlink at the seal made `--check --strict` say `present`" was the right attack on the wrong file.**
   A re-review read the gate's own call graph: `--check` does not consult `native/builds.lock.json` at all —
   `sealProblems` has one non-test caller, `scripts/release-digest.mjs` — so the five `present` lines came

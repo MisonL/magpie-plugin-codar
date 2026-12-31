@@ -244,6 +244,12 @@ export const newestSourceMtime = (srcDir = join(root, "cmd")) => {
 // it is not there; "broken" with a reason when it is there but cannot be what
 // the plugin will exec. The name used to be the whole check, which let an
 // empty file (or a `.gitignore`d placeholder) pass for a release.
+// modeGuarded is the platform question of the mode arm, spelled as a function of its own
+// so a row can ask it of both terms on any machine. The row that pins the arm is skipped
+// on Windows, which left `process.platform !== "win32"` a term no test could reach: with
+// only the `t.goos` half the arm was re-added, nothing went red (2027-01-01 review).
+export const modeGuarded = (t, platform = process.platform) => t?.goos !== "windows" && platform !== "win32"
+
 export const inspectTarget = (dir, t, sourceMtime = 0, want = sourceHash()) => {
   const name = binaryName(t)
   const path = join(dir, name)
@@ -276,7 +282,7 @@ export const inspectTarget = (dir, t, sourceMtime = 0, want = sourceHash()) => {
   // after it (measured on the first CI run that carried it, 2027-01-01: the Windows
   // jobs went red with `is mode 666, writable by group or other`). The exec-bit arm
   // below has kept the same platform rule since the day it was written.
-  if (t.goos !== "windows" && process.platform !== "win32" && self.mode & 0o022) {
+  if (modeGuarded(t) && self.mode & 0o022) {
     return { name, state: "broken", reason: `is mode ${(self.mode & 0o777).toString(8)}, writable by group or other` }
   }
   if (stat.size < minBinaryBytes) return { name, state: "broken", reason: `only ${stat.size} bytes` }

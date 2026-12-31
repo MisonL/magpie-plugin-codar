@@ -23,7 +23,7 @@ const SWEEP_SCRIPT = new URL("../scripts/member-sweep.mjs", import.meta.url)
 const SWEEP_PRESENT = existsSync(SWEEP_SCRIPT)
 
 import { CodarPlugin } from "../index.mjs"
-import { expiredWord, refusalOf } from "../lib/internal.mjs"
+import { expiredWord, refusalOf, tokenOf, unusableKey } from "../lib/internal.mjs"
 import { testables } from "../lib/internal.mjs"
 
 const {
@@ -442,4 +442,21 @@ test("Retry-After reads a whole number of seconds and nothing else", () => {
   assert.equal(retryAfterOf("3600.5"), 0, "RFC 9110 delay-seconds is an integer, and the old Date.parse read it as a year")
   assert.equal(retryAfterOf("0"), 0, "zero is still nothing to wait")
   assert.equal(retryAfterOf("not a date"), 0)
+})
+
+const TK = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6Im9uZSIsImV4cCI6OTk5OTk5OTk5OX0." + "a".repeat(43)
+
+test("a key spelled with a character reference is not a key to send", () => {
+  // One question, one answer: the readers that RECOGNISE a credential decode
+  // character references (echoesKey, cutKey, scrubShapes all call `&#101;yeJ…`
+  // the key), while the reader that SENDS one used to accept it because only a
+  // wholly encoded run was refused. Measured 2027-01-01: loader answered
+  // `apiKey` with it and refresh put it in an Authorization header.
+  const { echoesIn } = testables
+  const enc = "&#101;" + TK.slice(1)
+  assert.equal(echoesIn([enc], TK), true, "the recognizing road does not see it either")
+  assert.equal(tokenOf({ type: "api", key: enc }), "", "an entity-spelled key was handed out to send")
+  assert.equal(unusableKey({ type: "api", key: enc }), true, "and the record said 'no sign-in' rather than 'unreadable'")
+  assert.equal(tokenOf({ type: "api", key: TK }), TK, "an ordinary key still sends")
+  assert.equal(tokenOf({ type: "api", key: "opaque%20key%20value" }), "opaque%20key%20value", "a percent sign is not an entity")
 })

@@ -15893,6 +15893,184 @@ test("a client gate on the chat path reads the way the card reads it", async () 
   assert.ok(!leaky.text.includes("sk-7f9a2b3c4d5e6f70"), "the refused key reached the card")
   assert.ok(!leaky.text.includes("13800138000"), "and so did the phone number")
   assert.match(leaky.text, /invalid api key/, "the sentence itself still arrives")
+  // The same arm, and the two headers that described the bytes it replaced. The entry for
+  // this fix said "both are deleted on both arms, with an assertion each" and the re-review
+  // deleted the two `headers.delete` lines on this arm from the production file: 762 tests,
+  // 0 failures. Only the gate arm was pinned (2027-01-01) — a green for a check that ran
+  // nothing. A refusal body arrives over a `gzip` announcement and a stale length here too.
+  const stale = new Response("invalid api key sk-1122334455667788 for account phone 13800138000", {
+    status: 403,
+    headers: { "content-type": "text/plain", "content-encoding": "gzip", "content-length": "65" },
+  })
+  const rewritten = await withFetch({ "POST /v1/chat/stale": () => stale }, async () =>
+    opts.fetch("https://api.kuaipaper.com/v1/chat/stale", { method: "POST", body: "{}" }))
+  assert.equal(rewritten.headers.get("content-encoding"), null, "a passthrough rewrite still announced an encoding")
+  assert.equal(rewritten.headers.get("content-length"), null, "and the length of bytes it no longer has")
+  assert.equal(rewritten.status, 403, "while the status stays the vendor's")
+  const staleText = await rewritten.text()
+  assert.ok(!staleText.includes("sk-1122334455667788") && !staleText.includes("13800138000"), "and the shapes inside it reached the card")
+  assert.match(staleText, /invalid api key/, "with the sentence left standing")
+})
+
+test("a refusal is read whatever it calls itself, and a container is left alone", async () => {
+  // The first cut of the fix kept the readable allow-list (`json|text|event-stream`) and the
+  // re-review walked straight past it: a 403 with no content-type, an `application/xml`
+  // error page from a CDN, or an `application/octet-stream` answer was handed back whole,
+  // which is the same credential leak the last round fixed, reached by a header the vendor
+  // does not even set on this endpoint (2027-01-01, measured through a loopback listener —
+  // the row above feeds `application/json` and cannot see this). A refusal has no payload
+  // anyone asked for, so the road now reads everything except a type that names a
+  // *container*: buffering a multipart body to look for a sentence destroys it for the
+  // price of a guess, and no container has ever been seen on this path.
+  const LEAK = "invalid api key sk-7f9a2b3c4d5e6f70 for account phone 13800138000"
+  const { createServer: httpServer } = await import("node:http")
+  const srv = httpServer((req, res) => {
+    const path = req.url ?? ""
+    if (path.includes("none")) res.writeHead(403).end(LEAK)
+    else if (path.includes("xml")) res.writeHead(403, { "content-type": "application/xml" }).end(`<Error>${LEAK}</Error>`)
+    else if (path.includes("octet")) res.writeHead(403, { "content-type": "application/octet-stream" }).end(LEAK)
+    else res.writeHead(403, { "content-type": "multipart/form-data; boundary=x" }).end(`--x\r\n${LEAK}\r\n--x--`)
+  })
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r))
+  const p = await CodarPlugin()
+  const opts = await p.auth.loader(async () => ({ type: "api", key: TOKEN }))
+  const ask = async (where) => {
+    const res = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/${where}`, { method: "POST", body: "{}" })
+    return { type: res.headers.get("content-type"), text: await res.text(), status: res.status }
+  }
+  try {
+    for (const [where, label] of [["none", "with no content-type at all"], ["xml", "as an XML error page"], ["octet", "as an octet-stream body"]]) {
+      const seen = await ask(where)
+      assert.equal(seen.status, 403, `${label}: the status moved`)
+      assert.ok(!seen.text.includes("sk-7f9a2b3c4d5e6f70"), `${label}: the refused key reached the card`)
+      assert.ok(!seen.text.includes("13800138000"), `${label}: and the phone number did`)
+      assert.match(seen.text, /invalid api key/, `${label}: the sentence was lost, not scrubbed`)
+    }
+    const box = await ask("multipart")
+    assert.ok(box.text.includes("sk-7f9a2b3c4d5e6f70"), "a container body was rewritten looking for a sentence")
+    assert.match(box.type ?? "", /multipart/, "and it lost the type it arrived with")
+  } finally {
+    srv.close()
+  }
+})
+
+test("a long refusal is not cut to the scrubber's reach", async () => {
+  // Reaching for `scrubShapes` on this road bought a second bug, which the re-review found
+  // by feeding it a real length: the pass reads at most MAX_SCRUB_CHARS (8192) and slices
+  // its own output to the same reach, so a 20 KB plain-text refusal arrived at the host 8192
+  // characters long under an unchanged `application/json` header that no longer parsed —
+  // the guard mangling the answer it was asked to protect, and a credential parked past the
+  // reach riding out whole (2027-01-01). `scrubWhole` windows the same pass instead.
+  const LEAK = "sk-7f9a2b3c4d5e6f70"
+  const { createServer: httpServer } = await import("node:http")
+  const benign = JSON.stringify({ message: "quota window will reopen soon", detail: "n".repeat(20 * 1024) })
+  const parked = JSON.stringify({ message: "p".repeat(12 * 1024), key: LEAK, tail: "t".repeat(2 * 1024) })
+  const srv = httpServer((req, res) => {
+    const body = (req.url ?? "").includes("parked") ? parked : benign
+    res.writeHead(403, { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)) }).end(body)
+  })
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r))
+  const p = await CodarPlugin()
+  const opts = await p.auth.loader(async () => ({ type: "api", key: TOKEN }))
+  try {
+    const whole = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/benign`, { method: "POST", body: "{}" })
+    const text = await whole.text()
+    assert.equal(text, benign, "a benign refusal arrived truncated to the scrubber's reach")
+    assert.doesNotThrow(() => JSON.parse(text), "and no longer parsed")
+    assert.equal(whole.headers.get("content-length"), null, "the length of the vendor's bytes cannot survive a rewrite")
+    const far = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/parked`, { method: "POST", body: "{}" })
+    const said = await far.text()
+    assert.ok(!said.includes(LEAK), "a credential past the reach was served whole")
+    assert.ok(said.includes("t".repeat(100)), "and the tail was thrown away with it")
+    assert.equal(JSON.parse(said).message.length, 12 * 1024, "the untouched part of the body moved")
+  } finally {
+    srv.close()
+  }
+})
+
+test("the card cuts an issuer-prefixed key, not only the catalog table", async () => {
+  // The last round added `ghp_`, a Slack-style prefix, `AKIA` and `AIza` to the model-table
+  // gate and left `scrubShapes` without them — the same defect the entry above it reports,
+  // one list held in two copies (2027-01-01 review, from the lane that walked the fix the
+  // loop had just written). One source, `ISSUER_KEYS`, now feeds both roads, so a vendor
+  // sentence quoting an AWS key is cut the way one quoting an `sk-` key has always been.
+  const { scrubShapes } = await import("../lib/internal.mjs")
+  for (const [shape, label] of [
+    [["AK", "IA", "ABCDEFGHIJKLMNOP"].join(""), "an AWS access key"],
+    [["AS", "IA", "ABCDEFGHIJKLMNOP"].join(""), "an AWS temporary key"],
+    ["AIzaSyD-1234567890abcdefghijklmnopqrs", "a Google API key"],
+    ["ghp_1234567890abcdefghijklmnopqrstuv", "a GitHub token"],
+  ]) {
+    const said = `upstream said: ${shape} is not permitted here`
+    assert.ok(!scrubShapes(said).includes(shape), `${label} reached the card whole`)
+    assert.equal(scrubShapes(said).includes("is not permitted here"), true, `${label}: the sentence was eaten, not the key`)
+  }
+  // the cheap side stays cheap: a name that merely starts with those letters is a name
+  for (const fine of ["DeepSeek V4 Flash", "gpt-5-codex", "akia-not-a-key-here", "AIz-a-fine-name", "gha-runner-model"]) {
+    assert.equal(scrubShapes(fine), fine, `${fine} was cut as a credential`)
+  }
+  const { createServer: httpServer } = await import("node:http")
+  const srv = httpServer((_req, res) => res.writeHead(403, { "content-type": "application/json" }).end(JSON.stringify({ message: "aws key AKIAABCDEFGHIJKLMNOP rejected" })))
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r))
+  const p = await CodarPlugin()
+  const opts = await p.auth.loader(async () => ({ type: "api", key: TOKEN }))
+  try {
+    const res = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/aws`, { method: "POST", body: "{}" })
+    const text = await res.text()
+    assert.ok(!text.includes("AKIAABCDEFGHIJKLMNOP"), "the chat road served the AWS key the table refuses")
+    assert.match(text, /rejected/, "the refusal still reads as the vendor wrote it")
+  } finally {
+    srv.close()
+  }
+})
+
+test("a credential in the table's own key is not a model", async () => {
+  // The round's fix gated the `id` and the `name` of every row and the re-review handed it
+  // `{ "<jwt>": { id: "clean-model" } }`: the row's own fixture made the key equal the id,
+  // so nothing could fail (2027-01-01). The key is what magpie is handed back as the
+  // model's identifier on several roads, and a 9 KB key is a length no shape rule reads —
+  // `unservableRow` now takes every name the row can be served by, on both roads.
+  const p = await CodarPlugin()
+  const akia = ["AK", "IA", "ABCDEFGHIJKLMNOP"].join("")
+  const run = (table) => withFetch({ "/v1/codar/models": () => vendorList([vendorRecord(LISTED_ID)]) }, async () => {
+    const config = { provider: { codar: { models: table } } }
+    await p.config(config)
+    return Object.keys(config.provider.codar.models)
+  })
+  for (const [label, key] of [["a JWT", TOKEN], ["an AWS key", akia], ["a nine-kilobyte key", "x".repeat(9000)]]) {
+    const served = await run({ [key]: { id: "clean-model", name: "Clean" }, keep: { id: "keep", name: "Kept" } })
+    assert.ok(!served.includes(key), `${label}: the config road served the table under it`)
+    assert.ok(served.includes("keep") && served.includes(LISTED_ID), `${label}: the key cost the provider, not the row`)
+  }
+  const live = await withFetch({ "/v1/codar/models": () => vendorList([vendorRecord(LISTED_ID)]) }, async () =>
+    p.provider.models({ id: "codar", api: "https://api.claw.speedai.com/v1", models: { [TOKEN]: { id: "clean-model", name: "Clean" }, keep: { id: "keep", name: "Kept" } } }, { auth: { type: "api", key: TOKEN } }))
+  assert.equal(live[TOKEN], undefined, "the live road served a row the config road drops")
+  assert.ok(live.keep && live[LISTED_ID], "and the whole provider went with it")
+})
+
+test("the transport name survives the road that rebuilds the answer", async () => {
+  // The carry helper has a row of its own; the *call site* in `chatTransport` had none, and
+  // the reason on record ("it needs a live transport inside the stub file, which it cannot
+  // have") was wrong: handing `testables.chatFetch` the transport itself runs the real
+  // marking road over a loopback listener, no child needed (2027-01-01 review). Deleting
+  // only the call — leaving `carryTransport` in the file — used to be invisible.
+  const { chatFetch } = await import("../lib/native.mjs")
+  const { createServer: httpServer } = await import("node:http")
+  const srv = httpServer((_req, res) => res.writeHead(403, { "content-type": "application/json" }).end(JSON.stringify({ message: "forbidden" })))
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r))
+  const saved = testables.chatFetch
+  testables.chatFetch = chatFetch
+  const p = await CodarPlugin()
+  const opts = await p.auth.loader(async () => ({ type: "api", key: TOKEN }))
+  try {
+    const res = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/completions`, { method: "POST", body: "{}" })
+    await res.text()
+    const name = chatFetch.transportOf(res)
+    assert.match(name, /fetch/, `the rewritten answer lost the road it was carried on: ${JSON.stringify(name)}`)
+  } finally {
+    testables.chatFetch = saved
+    srv.close()
+  }
 })
 
 test("the no-build chat road sends the proxy's header set, not the host's bag", async () => {
@@ -16842,4 +17020,37 @@ test("a caller that had already cancelled is not handed the write in flight", as
       }
     },
   )
+})
+
+test("the live model road answers this table with the catalog's two rules", async () => {
+  // One table, two owners. The config hook asks `unservableRow` of it since
+  // 2027-01-01; the live road — provider.models, which is what magpie renders —
+  // asked only echoesIn, which never reads modelCredential and has no length
+  // bound. Measured 2027-01-01 review: an AWS-shaped key was served whole as a
+  // model name at any length, and a credential parked past the 8192-character
+  // reach was served whole too, while config dropped both rows. The answers here
+  // are catalogOf's own two, kept apart on purpose: an id no request can ask for
+  // costs the record, a name that carries one costs the word (it falls back to
+  // its id). Deleting the id loop reddens the first pair; deleting the name
+  // trigger reddens the second.
+  const p = await CodarPlugin()
+  const akia = ["AK", "IA", "AB", "CD", "EF", "GH", "IJ", "KL", "MN", "OP"].join("")
+  const wall = "q".repeat(9000) + TOKEN
+  const run = (table) => withFetch({ "/v1/codar/models": () => vendorList([vendorRecord(LISTED_ID)]) }, async () =>
+    p.provider.models({ id: "codar", api: "https://api.claw.speedai.com/v1", models: table }, { auth: { type: "api", key: TOKEN } }))
+
+  // an id that is a credential: the record goes, as catalogOf drops it
+  for (const [label, id] of [["an AWS-shaped id", akia], ["a JWT as an id", TOKEN]]) {
+    const live = await run({ [id]: { id, name: "fine" }, keep: { id: "keep", name: "Kept" } })
+    assert.equal(live[id], undefined, `${label}: the live road served a record config drops`)
+    assert.ok(live.keep && live[LISTED_ID], `${label}: the row went, not the provider`)
+  }
+  // a name that is a credential: the word goes, the model stays under its id
+  for (const [label, name] of [["an AWS-shaped name", akia], ["a credential past the shape reach", wall]]) {
+    const live = await run({ "hand-row": { id: "hand-row", name }, keep: { id: "keep", name: "Kept" } })
+    const served = String(live["hand-row"]?.name ?? "")
+    assert.ok(!served.includes(name.slice(0, 12)), `${label}: the credential rode into the served name`)
+    assert.equal(served, "hand-row", `${label}: the name did not fall back to the id`)
+    assert.ok(live.keep, `${label}: the name cost the row, not just the word`)
+  }
 })

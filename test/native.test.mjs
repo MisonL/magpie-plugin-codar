@@ -9,7 +9,7 @@ import { execFile, execFileSync, spawn, spawnSync } from "node:child_process"
 import { test } from "node:test"
 import { createServer } from "node:net"
 import { createServer as createServer2 } from "node:http"
-import {appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync} from "node:fs"
+import {appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync} from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -1151,8 +1151,13 @@ test("two writers of the build manifest cannot lose an entry", { skip: process.p
           writeFileSync(join(barrier, name), String(Date.now()))
           const until = Date.now() + 5000
           while (readdirSync(barrier).length < ${names.length} && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
-          // every child is past its own read by now, so an unserialised writer sees what
-          // the others were about to write rather than what they wrote
+          // The barrier makes every child arrive before any of them writes, which is what the
+          // row needs. It does NOT prove they have all finished their own readManifest first:
+          // with the lock removed the row went red 9 times in 9 runs, but 6 named "a concurrent
+          // build lost an entry" and 3 "a writer ran through a lock another process was
+          // holding" (measured 2027-01-01) — the row is red because one of the two assertions
+          // bites, not because both are guaranteed. No backticks in here: this is source text
+          // inside a template literal that a child process evaluates.
           m.recordBuild(dir, name, { sha256: name.padEnd(64, "0").slice(0, 64), goos: "darwin", goarch: "arm64" })
           `,
         ],
@@ -2648,6 +2653,25 @@ test("a staged package that is not the build it claims is refused", async () => 
       assert.equal(checkPackages({ dir: out, version, bin, targets })[1].state, "present", "the same file at 0755 is staged again")
     }
 
+    // The same question one level up, which the round that wrote the rule *below* it did not
+    // ask: `bin` itself may be the link. A private directory holding one clean build, pointed
+    // at from where the package's `bin` should be, read `present` — stat and lstat of the file
+    // inside it both look right, and npm packs the target's bytes (2027-01-01 review, from the
+    // lane that turned this repository's own "a gate file behind a link is not a gate" rule
+    // onto the staged package).
+    if (process.platform !== "win32") {
+      const pkgBin = join(out, wrote[1].name, "bin")
+      const moved = pkgBin + "-real"
+      renameSync(pkgBin, moved)
+      symlinkSync(moved, pkgBin)
+      const walked = checkPackages({ dir: out, version, bin, targets })
+      assert.equal(walked[1].state, "broken", "a bin directory that is a link passed for a staged directory")
+      assert.match(walked[1].reason, /bin directory is a link/, "and names the level the link was found at")
+      unlinkSync(pkgBin)
+      renameSync(moved, pkgBin)
+      assert.equal(checkPackages({ dir: out, version, bin, targets })[1].state, "present", "the same package with a directory of its own is staged again")
+    }
+
     writeFileSync(join(out, wrote[1].name, "bin", "codar-proxy-freebsd-amd64"), Buffer.alloc(8192, 2))
     const stray = checkPackages({ dir: out, version, bin, targets })
     assert.equal(stray[1].state, "broken", "a second build in the package's bin passed")
@@ -2950,6 +2974,28 @@ test("the temp root is per user on Windows, and the loopback spellings are this 
     mkdirSync(join(home, "AppData", "Local"), { recursive: true })
     const fromProfile = tempRoot({ USERPROFILE: home, SystemRoot: "C:\\Windows" }, "win32", "C:\\Windows\\temp")
     assert.equal(fromProfile, join(home, "AppData", "Local", "codar-plugin"), "the profile's own local directory was not used")
+    // A link at the per-user path is not a per-user directory: the chmod would land
+    // on the target, and the nonce would sit where the link points. Declining returns
+    // the shared temp, which is the answer `tempIsShared` refuses the start over.
+    const la2 = mkdtempSync(join(tmpdir(), "codar-linkla-"))
+    try {
+      const target = join(la2, "someone-elses-tree")
+      mkdirSync(target)
+      chmodSync(target, 0o777)
+      symlinkSync(target, join(la2, "codar-plugin"))
+      const linked = tempRoot({ LOCALAPPDATA: la2, SystemRoot: "C:\\Windows" }, "win32", "C:\\Windows\\temp")
+      assert.equal(linked, "C:\\Windows\\temp", "a planted link was accepted as the private directory")
+      assert.equal(lstatSync(join(target)).isSymbolicLink(), false, "and the chmod landed on the link's target")
+      assert.equal(statSync(target).mode & 0o777, 0o777, "the target kept the mode it had")
+      mkdirSync(join(la2, "fresh"))
+      const made = tempRoot({ LOCALAPPDATA: join(la2, "fresh"), SystemRoot: "C:\\Windows" }, "win32", "C:\\Windows\\temp")
+      assert.equal(made, join(la2, "fresh", "codar-plugin"), "an ordinary per-user path still wins")
+      if (process.platform !== "win32") {
+        assert.equal(statSync(made).mode & 0o777, 0o700, "and its mode is stated, not inherited from the umask")
+      }
+    } finally {
+      rmSync(la2, { recursive: true, force: true })
+    }
     assert.equal(tempRoot({ LOCALAPPDATA: join(la, "missing"), SystemRoot: "C:\\Windows" }, "win32", "C:\\Windows\\temp"), "C:\\Windows\\temp", "a LOCALAPPDATA that is not there falls back")
   } finally {
     rmSync(la, { recursive: true, force: true })
@@ -4899,4 +4945,38 @@ test("a build tree whose manifest is absent or from another source is refused by
   } finally {
     rmSync(out, { recursive: true, force: true })
   }
+})
+
+test("the mode arm is asked of the platform that can answer it", async () => {
+  // `a release refuses a package without every platform's build` pins the mode arm, and that
+  // row is skipped on Windows — which left the `process.platform !== "win32"` half of it
+  // unreachable from every machine that has ever run it: deleting only that term turned
+  // nothing red in the whole suite (2027-01-01 review). The arm's other half is the same
+  // lesson CI taught this round in the other direction, so the predicate is now a function of
+  // its own, and both of its terms can be asked on any host.
+  const { modeGuarded } = await import("../scripts/build-native.mjs")
+  assert.equal(modeGuarded({ goos: "linux" }, "darwin"), true, "a Unix build answers the mode question")
+  assert.equal(modeGuarded({ goos: "linux" }, "win32"), false, "a Windows host cannot, whatever it builds")
+  assert.equal(modeGuarded({ goos: "windows" }, "darwin"), false, "and a Windows target never does, whoever builds it")
+  assert.equal(modeGuarded({}, "darwin"), true, "a target naming no OS is still guarded")
+})
+
+test("the proxy's forwarded list and this one name the same headers", async () => {
+  // The fallback filters with `keepChatHeaders`, which is built from `FORWARDED` here; the
+  // Go child writes its own copy of the same names when it builds the upstream request. That
+  // is two spellings of one rule across a language boundary — the shape this file keeps being
+  // shown — and the hop limits on the same boundary have had a comparing row since
+  // 2026-12-19 while these never did. Adding a name to `FORWARDED` alone turned no row red:
+  // the fallback would then ship a header the proxy refuses, which is two transports answering
+  // one chat request differently (2027-01-01 review).
+  const { FORWARDED } = await import("../lib/native.mjs")
+  const go = readFileSync(fileURLToPath(new URL("../native/cmd/codar-proxy/main.go", import.meta.url)), "utf8")
+  const list = /var forwarded = \[\]string\{([^}]*)\}/.exec(go)?.[1] ?? ""
+  const names = [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1].toLowerCase())
+  assert.ok(names.length >= 4, `the proxy's forwarded list was not read at all: ${JSON.stringify(list)}`)
+  assert.deepEqual(
+    [...FORWARDED].map((h) => h.toLowerCase()).sort(),
+    names.sort(),
+    `the fallback sends ${FORWARDED.join(", ")} while the proxy forwards ${names.join(", ")}`,
+  )
 })
