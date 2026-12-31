@@ -13,7 +13,7 @@ import { request as httpRequest } from "node:http"
 import net from "node:net"
 
 import { CodarPlugin } from "../index.mjs"
-import { testables } from "../lib/internal.mjs"
+import { refusalSaid, testables } from "../lib/internal.mjs"
 import * as mod from "../index.mjs"
 import { CATALOG } from "../lib/catalog.mjs"
 
@@ -3554,6 +3554,44 @@ test("a status answer the vendor refused draws no claim window", async () => {
   const ok = await row({ code: 200, data: { isSigned: true, retry_after: 3600 } })
   assert.ok(ok, "the healthy status answer still draws the row")
   assert.match(ok.display, /^今天已领/)
+})
+
+test("the day row follows the vendor's boolean while the check-in reads the prose", async () => {
+  // Two readers of one body, and the split is the recorded reading rather than a defect: the status
+  // road reads a node's codes and the unconditional outcome words, so the condition prose cannot mute
+  // a day the vendor stated with its own boolean (AGENTS.md, "Whether the status road should read the
+  // state tier"). Pinned so the next reader does not file it as a bug — and so the *shape* of that
+  // silence is pinned with it: the prose is muted both ways, and with no boolean in the body there is
+  // no row to correct anything (2026-12-31 review, 93 sentences and 93 absent rows).
+  const p = await CodarPlugin()
+  const claim = "限流已解除，阈值已触发"
+  assert.ok(refusalSaid(claim), "the check-in's own reader calls these words a refusal")
+  const row = async (statusBody) => {
+    const u = await withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 500, agent_token: 0 } },
+        "/v1/daily-sign/status": { body: statusBody },
+        "/api/codar/activities/mine": { body: { code: 200, data: [] } },
+      },
+      async () => p.auth.usage(auth),
+    )
+    return u.windows.find((w) => w.name === "每日签到")
+  }
+  assert.match(
+    (await row({ code: 200, data: { isSigned: true, retry_after: 3600 }, message: claim })).display,
+    /^今天已领/,
+    "the row keeps the vendor's own boolean",
+  )
+  assert.match(
+    (await row({ code: 200, data: { isSigned: false, retry_after: 3600 }, message: claim })).display,
+    /^今天还没领/,
+    "and the same prose does not push a false one the other way",
+  )
+  assert.equal(
+    await row({ code: 200, data: { retry_after: 3600 }, message: claim }),
+    undefined,
+    "with no boolean there is no row, so prose cannot invent a claimed day",
+  )
 })
 
 test("a balance that cannot be read fails the read, it does not become 0", async () => {
@@ -7590,6 +7628,7 @@ test("a wording the plugin has never seen is still the day already claimed", asy
   // successfully. The bonus is not claimed yet." read as an open day, and magpie
   // retried a claim that had landed (2026-12-24 re-review; both clause orders
   // measured beside a 400 with a wait).
+  const misses = []
   for (const [label, body, want] of [
     ["claim first", { code: 400, message: "今天已签到，昨天还没签到", data: { retry_after: 86000 } }, "done"],
     ["claim last", { code: 400, message: "昨天还没签到，今天已签到", data: { retry_after: 86000 } }, "done"],
@@ -8121,6 +8160,38 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // sentence about 「this user」 is the plain denial (2026-12-31 review)
     ["the scope read between negator and verb", { code: 200, message: "签到成功，限流已解除，for other users it is not hit" }, "failed"],
     ["the same sentence about this account", { code: 200, message: "签到成功，限流已解除，for this user it is not hit" }, "claimed"],
+    // the backward look must not eat a noun head: AGENTS.md has called 「触发器状态正常」 an aside
+    // since 2026-12-26, and the compound road has had 器 in its list all along (2026-12-31 review)
+    ["a trigger noun before the lift", { code: 200, message: "签到成功，限流阈值触发器状态正常，限流已解除" }, "claimed"],
+    ["a trigger taken offline before the lift", { code: 200, message: "签到成功，触发器已下线，限流已解除" }, "claimed"],
+    ["a trigger noun after the lift", { code: 200, message: "签到成功，限流已解除，限流阈值触发器状态正常" }, "claimed"],
+    // an assertion with no subject of its own, written *ahead* of the lift: only the backward look
+    // can see it, so the row names the look rather than the mirror order
+    ["an assertion with no subject, ahead of the lift", { code: 200, message: "签到成功，已触发阈值，限流已解除" }, "failed"],
+    // the scope that names everyone but this account is not a disclaimer of this account, while a
+    // sentence that only says 「for anyone」 is still the plain denial (2026-12-31 review)
+    ["everyone else but this account", { code: 200, message: "签到成功，rate limit is not in effect for anyone else, only this account" }, "failed"],
+    ["for anyone is still the denial", { code: 200, message: "签到成功，限流 is not in effect for anyone" }, "claimed"],
+    // the noun set, member by member: an unbounded scope is not an excuse either way
+    ["scoped to everybody", { code: 200, message: "签到成功，限流 is not in effect for everyone" }, "failed"],
+    ["scoped to all users", { code: 200, message: "签到成功，限流 is not in effect for all users" }, "failed"],
+    ["scoped to none of them", { code: 200, message: "签到成功，限流 is not in effect for none of them" }, "failed"],
+    // an ideographic comma cuts the adverb gap like every other comma: the notice about two alerts
+    // is not this account\u2019s quota (2026-12-31 review)
+    ["a class list split by an ideographic comma", { code: 200, message: "签到成功，配额、内存不足的告警已恢复" }, "claimed"],
+    ["a balance that ran out", { code: 200, message: "签到成功，限流已解除，余额已耗尽" }, "failed"],
+    // cap is only a condition when something is said about it: the policy sentence states a number,
+    // the breach phrase crosses it (2026-12-31 review)
+    ["a cap stated as a policy", { code: 200, message: "签到成功，the cap is 100 requests" }, "claimed"],
+    ["a cap written in Han beside the noun", { code: 200, message: "签到成功，限流已解除，cap 已超出" }, "failed"],
+    // the Latin half of FOREIGN_SUBJECT shipped as two backspace characters and matched nothing; the
+    // row is what would have caught it (2026-12-31 review)
+    ["a budget named in English", { code: 200, message: "签到成功，限流已解除，the budget exceeded its threshold" }, "claimed"],
+    ["a bandwidth meter is not this account", { code: 200, message: "签到成功，限流已解除，带宽超出阈值" }, "claimed"],
+    // each lead verb of the outside-range spelling gets its own row, because a list with no row for
+    // a member is a list anyone can shorten
+    ["a range left outside by 位于", { code: 200, message: "签到成功，限流已解除，用量位于可控范围外" }, "failed"],
+    ["a range left outside by 落入", { code: 200, message: "签到成功，限流已解除，用量落入可控范围外" }, "failed"],
     // a contraction reaches the same arms its spelled-out twin does (2026-12-29 review)
     ["a contraction in the bracket", { code: 200, message: "签到成功，限流（isn't in effect）" }, "claimed"],
     ["a contraction on the clause road", { code: 200, message: "签到成功，限流 isn't in effect" }, "claimed"],
@@ -8241,8 +8312,12 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // the expected outcome is each row's own third element: a text heuristic labelled
     // any message carrying 已签到 as done, and 「昨日已签到，今日签到成功」 is a claimed day
     // (2026-12-27 re-review)
-    assert.equal(r.outcome, want, `${label}: the day's own claim stands (${JSON.stringify(r)})`)
+    // collected rather than asserted in line: a row that fails *here* used to hide every row after
+    // it, so a mutation that broke three readers reported one row and a reviewer read the other two
+    // as unpinned (2026-12-31 review)
+    if (r.outcome !== want) misses.push(`${label}: wanted ${want}, got ${r.outcome}`)
   }
+  assert.deepEqual(misses, [], "the day's own claim stands for every row")
   // the window not being open yet is the day stated open, in the vendor's other
   // spelling of it (2026-12-24 re-review: these settled the day before)
   for (const [label, body] of [

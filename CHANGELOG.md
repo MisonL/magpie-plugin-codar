@@ -71,6 +71,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A test browser, its profile and a gate's scratch no longer outlive a run killed hard.** Two headless Chrome processes spawned by the browser suite sat for a day and a half after a run was killed with SIGKILL (no handler can run then; the windowed cleanup in `finally` never ran either), each still holding its `magpie-page-*` profile, and a `codar-tarball-*` scratch directory from the same night stayed empty (2026-12-28, reported by the system-disk check). `test/signinpage-ui.test.mjs` now records its test and browser pid in each profile, sweeps the marked profiles whose owner pid is gone before it starts (a live sibling run is left alone), kills its own browser groups and removes their profiles on `exit`, `SIGTERM`, `SIGINT` and `SIGHUP`; `scripts/tarball.mjs` writes a `.codar-owner` pid, sweeps dead-owned scratch and removes its own on the same signals. Both are pinned by a row, and `CODAR_UI_TESTS=0` remains the switch for a run that does not need the browser. One Chrome now serves the file instead of one per test (measured 2026-12-28: 10 `code_sign_clone` copies of the app bundle per run with one browser per test, 1 with the shared one; `CODAR_UI_REUSE=0` asks for a clean profile per test again), a skipped file prints `[ui] browser tests skipped: <reason>` with the real cause (the switch, no browser, the packed run, bun) rather than the stale one, and `npm run test:ui` drives the page on its own.
 
+- A thirty-eighth read, on what the re-review of 22a29f0 found (2026-12-31 review): eight bullets — a
+  backward look that refused an aside it was supposed to keep, a noun set with no rows, a Latin half
+  that had never matched anything, a comma width that decided a reading again, a cap that refused
+  policy sentences, a scope word the list had not thought of, the day row turned into a contract, and
+  two prose claims about lists that already had the words.
+
+- **The look added last round refused an aside it was written to keep.** 「触发器状态正常，限流已解除」
+  became a refusal, because the noun-head veto never had 器 while the compound road had had it all
+  along — the same list spelled twice, and the wider one was the newer reader (2026-12-31 review).
+  `NOMINAL_HEAD` is now one constant; the compound road keeps its narrower subset on purpose, since
+  taking 率/数 there would land 「限流命中率高」.
+
+- **A guard shipped dead inside a regex literal.** `FOREIGN_SUBJECT`'s Latin half carries two
+  backspace characters instead of `\b` (48f660a), so `rating`/`price`/`cost` never matched: the Han
+  half carried the only row, and the row stayed green while the half was inert. Third visit of the trap
+  in one week, now written into AGENTS.md with the scan that finds it; the new row
+  (`a budget named in English`) is the one that would have caught it, and the meter nouns (带宽, 流量,
+  磁盘, 连接数) joined the list beside it.
+
+- **A list anyone could shorten.** The re-review deleted one member at a time and the whole gate stayed
+  green: `位于` and `落入` in the outside-range spelling, and `everyone`/`all`/`none` in the scope nouns,
+  had no rows. Each member has its own row now, which is the only way a word list survives a cleanup.
+
+- **The width of a comma decided a reading again.** The adverb gap added last round excluded 。， but not
+  、, so 「配额、内存不足的告警已恢复」 read as this account's quota while the same list with a full-width
+  comma did not. The gap now cuts on the marks every other window cuts on, and gained 余额/金额/点数,
+  which the sentence 「限流已解除，余额已耗尽」 had been missing since the quota words went in.
+
+- **A cap is only a condition when something is said about it.** The bare nouns added last round made
+  the informational bodies refuse — 「the cap is 100 requests」, 「the daily cap applies to free plans」 —
+  which is exactly the cost the previous read cited as the reason *not* to widen further. `cap(s)` now
+  reads only in a breach phrase (「cap exceeded」, 「cap 已超出»), while `limiting`/`restriction(s)` stay
+  state words; both bare words are recorded as measured gaps, not as fixed readings.
+
+- **The scope list had not thought of everyone but this account.** 「rate limit is not in effect for
+  anyone else, only this account」 landed on the clause road while its bracket twin refused — the
+  sentence that names the others is the one that leaves this account limited. `anyone else`/`anybody
+  else` are scope words now, and 「for anyone」 stays the plain denial.
+
+- **The day row is a contract, not an accident.** The status road's silence was written down twice as a
+  reading and tested nowhere; there is now a test that feeds one body to both readers and pins all three
+  shapes at once — `isSigned:true` keeps 今天已领 while the check-in refuses, `isSigned:false` is not
+  pushed the other way by the same prose, and with no boolean there is no row (2026-12-31 review).
+
+- **The table could hide a row behind another row.** Until this round the reader table asserted inside
+  its loop, so a mutation that broke four rows *reported one* — and a lane read the other three as
+  unpinned, which is how last round's "eleven mutations" was actually ten with one row named twice. The
+  loop collects its misses now, so a mutation prints every row it broke; the fifteen mutations of this
+  round are listed with their rows, and the earlier count is corrected here rather than in the pushed
+  message.
+
 - A thirty-seventh read, on what the re-review of e0b7012 found (2026-12-31 review): eight bullets —
   a quota match that only worked when nothing stood between the noun and the state, in either alphabet;
   a machinery noun nobody had thought to share; an assertion that could only be read behind the word; a
