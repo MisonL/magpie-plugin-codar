@@ -2138,7 +2138,19 @@ export async function CodarPlugin(input) {
             }
             if (secs) return { outcome: "failed", message: waitIn(failureLine() || "签到失败", secs), ...waitHeld(secs) }
           }
-          return { outcome: "failed", message: failureLine() || "签到失败" }
+          // An answer that is not JSON at all — a gateway's plain-text 429, an
+          // HTML error page, an empty body — has no `data.retry_after` to read,
+          // but `request` already put the header's seconds into the sentence it
+          // threw and kept the number on the error. The last round gave every
+          // refusal road the same `until` as its sentence, and missed exactly
+          // this one: the card said 「（约 1 小时后可重试）」 and magpie re-asked in
+          // half an hour (2026-12-31 re-review).
+          const saidSecs = checkinWaitSecs(e?.retryAfter)
+          return {
+            outcome: "failed",
+            message: failureLine() || "签到失败",
+            ...(saidSecs ? { until: safeTime(Date.now() + saidSecs * 1000) } : {}),
+          }
         }
 
         const code = codeOf(r?.code) // an object code must not throw (see pointsOf)

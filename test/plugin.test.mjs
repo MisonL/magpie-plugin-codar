@@ -13,7 +13,7 @@ import { request as httpRequest } from "node:http"
 import net from "node:net"
 
 import { CodarPlugin } from "../index.mjs"
-import { refusalSaid, testables } from "../lib/internal.mjs"
+import { cutQuoted, refusalSaid, testables } from "../lib/internal.mjs"
 import * as mod from "../index.mjs"
 import { CATALOG } from "../lib/catalog.mjs"
 
@@ -4856,6 +4856,24 @@ test("the transport's own refusals reach the card as words, not as its error cod
   assert.match(leaky.message, /网关错误/, "the sentence the body states is still the sentence shown")
   assert.doesNotMatch(leaky.message, /eyJ|ffff/, "and a credential-shaped run in it is cut before the card sees it")
 
+  // A refusal whose body is not JSON — a gateway's plain text, an HTML page, an
+  // empty body — has no `data.retry_after`, only the header. This is the shape the
+  // last round's `until` fix missed: the thrown sentence states the wait, the answer
+  // carried none, and nothing pinned it, because every four-status row used a JSON
+  // body (2026-12-31 re-review).
+  for (const [name, raw] of [["plain text", "Too many requests"], ["an HTML gateway page", "<html><body>503</body></html>"], ["an empty body", ""]]) {
+    const plain = await withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 9, agent_token: 0 } },
+        "/v1/daily-sign": () => new Response(raw, { status: 429, headers: { "content-type": "text/plain", "retry-after": "3600" } }),
+      },
+      async () => p.auth.checkin(auth),
+    )
+    assert.equal(plain.outcome, "failed", `${name}: a throttled answer is not a day landed`)
+    assert.match(plain.message, /1 小时后可重试/, `${name}: the card states the header's hour`)
+    assert.ok(plain.until >= Date.now() + 55 * 60 * 1000 && plain.until <= Date.now() + 3600 * 1000 + 5000, `${name}: and the schedule keeps it: ${plain.until}`)
+  }
+
   // …and the site itself, asked directly. The check-in hook scrubs its message
   // again on the way out, so the row above stays green with the refusal site's
   // `scrubLine` removed — which is why the fix was unpinnable where it was shown:
@@ -4888,6 +4906,27 @@ test("the transport's own refusals reach the card as words, not as its error cod
     "scrub leaves a quoted address in place",
   )
   assert.match(scrub("限流 rate 已解除", ""), /限流/, "and a sentence with no address is left alone")
+  // The boundary of the cut, in both directions. The first version of the rule
+  // looked for `://` *anywhere* between two quote characters, which ate English
+  // prose (two apostrophes with a URL between them) and left an unquoted address
+  // whole; the re-review widened the rule to "cut any quoted span" and 756 tests
+  // did not notice, so each side of the line is a row now (2026-12-31).
+  assert.equal(
+    cutQuoted("it's at https://a.com/p and it's fine, nothing was wrong"),
+    "it's at https://a.com/p and it's fine, nothing was wrong",
+    "a bare URL between two apostrophes is not a quoted address",
+  )
+  assert.equal(cutQuoted('服务器繁忙，"限流"未开启，请稍后重试'), '服务器繁忙，"限流"未开启，请稍后重试', "a vendor quoting a word keeps the word")
+  assert.equal(
+    cutQuoted("详见 https://help.example.com/doc?token=abcdefgh 的说明"),
+    "详见 https://help.example.com/doc?… 的说明",
+    "a bare URL keeps its face and loses the query a code rides in",
+  )
+  assert.equal(
+    cutQuoted('unbalanced "https://api.kuaipaper.com/x?code=123456 : broken'),
+    'unbalanced "https://api.kuaipaper.com/x?… : broken',
+    "and an unbalanced quote still does not carry the code out",
+  )
 })
 
 test("the plugin's timeouts land before magpie's own deadlines", () => {

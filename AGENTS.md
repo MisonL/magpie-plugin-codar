@@ -156,9 +156,8 @@ as 「系统繁忙（冷却已过）」 does, and 「限流窗口已过」 lifts
 of a word list is how the two roads drifted apart twice (2026-12-28 re-review). 频率 and 限频 are the
 limit's own words; only 频繁 names a degree and asks its bracket to name what was frequent. 触发器 joined the limit's nouns the day `NOMINAL_HEAD` learned 器, which the lift head could not name
 (2026-12-31 review). When adding a head noun, add it to `LIMIT_NOUNS`/`FREQ_NOUNS`/`BUSY_NOUNS` once; a lift verb goes into
-`LIFT_VERBS`, which the clause arm and the lift arm of `bracketDenies` read. A window noun has
-to be in the same family's noun list as it is in `WINDOW_WORDS`, or the bracket road cannot reach
-the clause's answer; a space inside a lift head is not an edge, a newline is; a closing bracket is an edge *only where one was opened* (「限流（quota 冷却已过）」 lifts through the word it names, while a stray 「限流冷却已过）未解除」 still refuses: the opener is counted rather than searched in the clause before the word (a bracket the same clause already closed is not an opener: 「（提示）限流冷却已过）未解除」 refuses), and a mark with no opener is removed from the clause before the arms read it, so 「限流正常）已解除」 is the lift its markless twin states). A label may open the bracket's denial, lift and expiry arms *and the clause's* from one `labelSource(word)` at module scope — the clause head no longer swallows a bare Latin run, so 「系统繁忙 rate 已解除」 refuses exactly as 「系统繁忙（rate 已解除）」 does, and 「限流 frequency 未触发」 lifts as its bracket does: a version (`v2.1`, `2.1`, `v2.1-beta`; a bare number carries two dots at most, so 「10.10.0.1」 stays an address) or, for the limit's family only, its own Latin word (`rate(s)`, `limit(s)`, `rate limit(s)` written with a space, a hyphen or an underscore, `quota(s)`, `frequency/frequencies`). The English disclaimer takes the same prefix rule as the Chinese one — its own words (`is`, `not`, `no`, `lifted`, …) or a label may stand in front of it, nothing else, so 「限流 rate is not in effect」 lifts where 「限流 ip is not in effect」 does not — and the bracket reads it too: 「限流（rate is not in effect）」, 「限流（is not in effect）」 and 「限流（rate limit is not in effect）」 lift while 「限流（gateway is not in effect）」 refuses; the label is one token before the English words, so its length does not matter (「限流 frequency is not in effect」 lifts), and the bracket's content cap (40) is what bounds a trailing qualifier — 「rate is not in effect in this build」 fits, a longer tail is another subject the cap refuses to read, the later-assertion walk knows that verb in either alphabet, so 「限流（rate is not in effect but triggered）」 refuses exactly as 「限流（未触发）但已触发」 does. The two alphabets are read on different texts, not on both: the Han verbs on the space-free clause, where 「（未 触发）」 is the denial it is, and the English verbs between letter boundaries on the clause with its spacing kept — one pass over both made 「whitelist」 fire on 「hit」 and let 「not yet triggered」 lose its 「not」, and an OR of the two readings is dominated by the one that sees more assertions (2026-12-28 re-review). The negator has to stand right before the verb in either language: 「no longer in effect」 excuses it,
+`LIFT_VERBS`, which the clause arm and the lift arm of `bracketDenies` read. A window noun has to be in the same family's noun list as in `WINDOW_WORDS`, or the bracket road cannot
+reach the clause's answer; a space inside a lift head is not an edge, a newline is; a closing bracket is an edge *only where one was opened* (「限流（quota 冷却已过）」 lifts through the word it names, while a stray 「限流冷却已过）未解除」 still refuses: the opener is counted rather than searched in the clause before the word (a bracket the same clause already closed is not an opener: 「（提示）限流冷却已过）未解除」 refuses), and a mark with no opener is removed from the clause before the arms read it, so 「限流正常）已解除」 is the lift its markless twin states). A label may open the bracket's denial, lift and expiry arms *and the clause's* from one `labelSource(word)` at module scope — the clause head no longer swallows a bare Latin run, so 「系统繁忙 rate 已解除」 refuses exactly as 「系统繁忙（rate 已解除）」 does, and 「限流 frequency 未触发」 lifts as its bracket does: a version (`v2.1`, `2.1`, `v2.1-beta`; a bare number carries two dots at most, so 「10.10.0.1」 stays an address) or, for the limit's family only, its own Latin word (`rate(s)`, `limit(s)`, `rate limit(s)` written with a space, a hyphen or an underscore, `quota(s)`, `frequency/frequencies`). The English disclaimer takes the same prefix rule as the Chinese one — its own words (`is`, `not`, `no`, `lifted`, …) or a label may stand in front of it, nothing else, so 「限流 rate is not in effect」 lifts where 「限流 ip is not in effect」 does not — and the bracket reads it too: 「限流（rate is not in effect）」, 「限流（is not in effect）」 and 「限流（rate limit is not in effect）」 lift while 「限流（gateway is not in effect）」 refuses; the label is one token before the English words, so its length does not matter (「限流 frequency is not in effect」 lifts), and the bracket's content cap (40) is what bounds a trailing qualifier — 「rate is not in effect in this build」 fits, a longer tail is another subject the cap refuses to read, the later-assertion walk knows that verb in either alphabet, so 「限流（rate is not in effect but triggered）」 refuses exactly as 「限流（未触发）但已触发」 does. The two alphabets are read on different texts, not on both: the Han verbs on the space-free clause, where 「（未 触发）」 is the denial it is, and the English verbs between letter boundaries on the clause with its spacing kept — one pass over both made 「whitelist」 fire on 「hit」 and let 「not yet triggered」 lose its 「not」, and an OR of the two readings is dominated by the one that sees more assertions (2026-12-28 re-review). The negator has to stand right before the verb in either language: 「no longer in effect」 excuses it,
 「is not in effect but triggered」 does not. How far back it may reach is the *clause* it stands in, cut
 by one shared set of marks (`NEG_STOP`): both widths of every clause mark, of the brackets, of the
 ellipsis and of the dash — the tail window had stopped at the em dash alone and the head window at
@@ -244,15 +243,14 @@ reads as a refusal, because `saidBy` stops at the first non-blank string and 「
 denial is not the answer (2026-12-31 review). It reaches nine wrappers because the walk that *finds the
 payload* — `unwrapped` — reaches eight: a lane wrapped a 「登录失败」 leaf in five to eight
 `{code:200,message:"查询成功"}` layers and the poll answered `done` with the token, because the gate stopped at
-four. A sentence this file wrote the same morning had called a miss past that reach harmless; the poll
-disproved it. The gate also returns the *refusing sentence* now, so the person is
-told 「登录失败」 rather than the envelope's 「登录成功」. The day row's silence about the prose stays deliberate — a
+four. A sentence this file wrote the same morning called a miss past that reach harmless; the poll disproved it.
+The gate also returns the *refusing sentence*, so the person is told 「登录失败」, not 「登录成功」. The day row's silence about the prose stays deliberate — a
 status endpoint's boolean is the vendor's own claim — but a saved credential, a served catalog and a written
 claim are not a row on a card.
-A balance is the same kind of question: `pointsOf` read `errorCodeOf` and nothing else, so a 200 whose
-sentence said 「quota exceeded」 — or whose `msg` held the code word `quota_exceeded` — was drawn on the card as
-「0 点」 while the check-in called the same body a refusal (2026-12-31 review; the road had been fixed for
-受限 and for the client gate in 2026-12-22 and still asked the sentence of the *code* field only). Both balance
+A balance is the same question: `pointsOf` read `errorCodeOf` and nothing else, so a 200 whose sentence
+said 「quota exceeded」 — or whose `msg` held `quota_exceeded` — was drawn as 「0 点」 while the check-in
+called the same body a refusal (2026-12-31; the road had been fixed for 受限 and the client gate in
+2026-12-22 and still asked the sentence of the *code* field only). Both balance
 roads now ask `refusalSaid` of the body's sentence with its underscores opened, since that is how a code word
 arrives in prose; the day readers keep the letter boundary they were built with. And a figure is read as a
 figure: a string has to *say* a decimal. The rule sits in `numOf`, where the wait and the size roads get their
@@ -261,10 +259,9 @@ null): "0x48C20" as `retry_after` had settled the day for 3 days 10 hours — a 
 produces (measured ≈ 23 h) — and "0x100000" as `context_window` wrote 1048576 into the host's model list. The
 same sweep found the two model readers disagreeing about a repeated id (first-wins in one, last-wins in the
 other, the second documented in a row) and they keep the later record now, as a keyed run does (2026-12-31
-review). The shape scrub is credential-only, so a
-phone number and an identity number reached the card whole inside the vendor's own SMS sentence; both are
-masked now with enough left to say which number is meant, and a figure that is nobody's number is untouched
-(2026-12-31 review). A card that reads one balance and not
+review). The shape scrub was credential-only, so a phone number and an identity number reached the card whole
+inside the vendor's own SMS sentence; both are masked now with enough left to say which is meant, and a
+figure that is nobody's number is untouched (2026-12-31 review). A card that reads one balance and not
 the other is the same design twice over: `usage` reports no `error` when one road answered and the other did
 not, because magpie draws only the error line when it sees one (assets/kernel.js), so an "error" would hide
 the figure that arrived — a refused general read beside a live agent figure gives 「Agent 7 点 可用」 and no
@@ -296,14 +293,14 @@ side (2026-12-31 review) found four answers that meant two things — a
 `307` the fallback replayed a body onto (a login saved a token where the proxy refused), a `Location`
 WHATWG can read and net/url cannot (a tab, a full-width host), a self-referential `Location` the
 proxy asked five times, and framing (`xchunked`, a duplicated `Content-Length`, a status below 100).
-The four now agree in the direction the proxy refused; two are stricter than Go on purpose (a status
-below 100, a `Transfer-Encoding` list), because the frames arrive from *our* child. Stopping the replay
+The four now agree in the direction the proxy refused, and the framing rule was measured against
+`http.ReadResponse` rather than guessed; one is deliberately stricter (a status below 100, which Go
+hands back as a response), because the frames arrive from *our* child. Stopping the replay
 costs something: a vendor that legitimately 307-redirects a POST is unreachable on either road, which no
-live answer has done (see Known unknowns). Long form, with the gate audit — the committed
-`native/builds.lock.json` a byte-flip cannot move, a publish digest that may not be read as a match when
-it was never computed, and the packed exec bit read from npm rather than from the releasing machine's
-`stat` — is in CONTRIBUTING.md's "Where the two transports had drifted" and "What the gates themselves
-were checked against".
+live answer has done (see Known unknowns). Long form, with the gate audit — the committed `native/builds.lock.json` a byte-flip cannot move, a
+publish digest not to be read as a match when it was never computed, and the packed exec bit read from npm
+rather than from the releasing machine's `stat` — is in CONTRIBUTING.md's "Where the two transports had
+drifted" and "What the gates themselves were checked against".
 
 ## Vendor facts worth not re-deriving
 
@@ -392,21 +389,20 @@ names each member. `npm run sweep:members -- --audit` asks the question the driv
 itself — which branch of a list has no member — and since a lane planted a word in `REFUSAL_STATE`
 and watched the first version of it stay green, it reads the source too: an anchor missing from the file is
 `DRIFT`, a member the anchor does not contain is `PHANTOM`, a case with no alternation is `SKIPPED` and
-never counted, and the run exits nonzero on any of them (today: 0 holes over 19 parsed groups of 24 declared, 294 members), and the suite
-runs that audit as one of its own assertions, so the claim is not only a promise in a document. What it
-cannot see is said here rather than left implied: the audit covers the 19 alternations it has an anchor
-for. A word added outside every anchored alternation — a new bare state word in `REFUSAL_STATE`, say — is
+never counted, and the run exits nonzero on any of them (today: 0 holes over 19 parsed groups of 24 declared, 294
+members), and the suite runs that audit as one of its own assertions. What it cannot see is said here: the
+audit covers only the alternations it has an anchor for. A word added outside every anchored alternation — a new bare state word in `REFUSAL_STATE`, say — is
 invisible to the audit *and* to the sweep, because both are driven by declared lists; that hole is closed
 by the review loop, not by the tool.
 The full run on this tree: **297 cases (294 members + the driver's 3 tighten/widen cases), 228 of
-which name a red row, 69 which do not** (about seven minutes). A lane deleted 40 of `NOT_CLAIMED`'s class modifiers, saw every row answer the same, and was
+which name a red row, 69 which do not** (seven to nine minutes; measured 398 s and 555 s on two runs of it). A lane deleted 40 of `NOT_CLAIMED`'s class modifiers, saw every row answer the same, and was
 right about the rows but wrong about the reason: the rows stood where the class gate is never asked —
 「所有用户还没有签到」 names no day, 「所有用户今天还没有签到」 does not. 65 rows later, class modifiers, the bracket lift head's nouns, five lift verbs, the two
 machinery-breach shapes and the transport's card words are pinned, and 57 members moved to red. What is left has a mechanism,
 not an adjective:
-  - the send road (54 scope members, the shared-list call, and 3 of the 4 words that say a code
-    was sent) — the page's whole-body road claims those bodies before the veto is asked, so the words
-    are masked rather than unused (the 发送成功/成功发送/`sent` rows answer 200 with the member deleted);
+  - the send road (54 scope members, the shared-list call, 3 of the 4 words that say a code was sent) —
+    the page's whole-body road claims those bodies before the veto is asked, so the words are masked
+    rather than unused (发送成功/成功发送/`sent` answer 200 with the member deleted);
   - substring aliases, where the list keeps a longer branch that contains the deleted one:
     `每个`/`每位`/`各类`/`各个` behind `每`/`各`, `黑名单` behind `名单`, the quota tail `用尽` behind the
     standalone `用尽`, `no one` behind its own `no` (read as a negator first);
@@ -417,25 +413,25 @@ not an adjective:
     used to list `拦截` here as one of these; a re-review deleted it and watched three sentences change,
     so that story was wrong and the word is load-bearing — it has left `LIMIT_NOUNS`, and 「（拦截正常）」
     「（拦截可控）」 「（拦截规则正常）」 「（拦截规则已关闭）」 all refuse while 「（规则已关闭）」 lifts (4 rows);
-  - one honest blind spot: `without` in the negator list. Both lanes tried to write a sentence
-    where deleting it changes the answer and neither found one. It is not claimed to matter.
+  - one honest blind spot: `without` in the negator list — three lanes have tried to write a
+    sentence where deleting it changes the answer and none managed it. Not claimed to matter.
   `服务器错误` is in none of these counts: it is a branch shadowed inside its own alternation, which
   no deletion can see and only reading the arms finds.
-- **`cleanText` is not a credential scrubber.** It folds control characters and shortens; it does not know a
-token. The roads that echo a vendor sentence use `scrubLine`/`cutProjected`/`scrubShapes`, and the id road
-wraps `cleanText` in exactly that guard, so a credential split by zero-width characters is caught where it
-matters (measured 2026-12-31: `cleanText` alone leaves 「eyJhbGciOi JIUzI1NiIs…」 recognisable). A new sink
-that prints vendor prose must reach for `scrubLine`; no test can say so for you, because the rule is about a
-call site that does not exist yet.
+- **`cleanText` is not a credential scrubber.** It folds control characters and shortens; it knows no
+token. Roads that echo a vendor sentence use `scrubLine`/`cutProjected`/`scrubShapes`, and the id road wraps
+`cleanText` in exactly that guard, so a credential split by zero-width characters is caught where it matters
+(measured 2026-12-31: `cleanText` alone leaves 「eyJhbGciOi JIUzI1NiIs…」 recognisable). A new sink that
+prints vendor prose must reach for `scrubLine`; no test can say so for you, since the rule is about a call
+site that does not exist yet.
 - **A negated outcome noun still reads as a refusal.** 「签到成功，没有失败」, 「签到成功，无失败」, 「未发生失败」,
 「限流未发生失败」 and 「token 即将失效」 all refuse (rows since 2026-12-31; 失效 lives in the unconditional tier, and
 the SMS endpoint uses it for a code already gone). Adding 无 to the Han negator class was tried and changed
 nothing: those arms deny *phrases* (未发生错误), not a negator beside a bare noun. Cheap side, pinned as
 measured, no live body of that shape seen.
-- **A 19-digit run is not masked.** The shape scrub masks a mobile number and an identity number, which is
-what the vendor's own SMS sentence names; a bank-card-shaped run reaches the card whole (measured
-2026-12-31, on both the balance and the check-in road). Nothing of that shape has been seen from the vendor,
-and guessing at a fourth mask is how a real figure gets eaten — so it is recorded, not fixed.
+- **A 19-digit run is not masked.** The scrub masks a mobile number and an identity number, which is what
+the vendor's own SMS sentence names; a bank-card-shaped run reaches the card whole (measured 2026-12-31 on
+both balance roads). Nothing of that shape has been seen, and guessing at a fourth mask is how a real
+figure gets eaten — recorded, not fixed.
 - **A renamed activity field is indistinguishable from an absent one.** `remaining_quota` missing reads as
 「免费使用中（不限量）」 — today's production shape, stated in the hook — so a vendor that renames the field is answered
 the same way as one that omits it, and the card claims an unlimited pool. Nothing in the tree can tell the two
@@ -491,11 +487,12 @@ if the vendor normalises a POST path with a redirect, the plugin refuses a reque
 to land. Nothing of that shape has been seen. The same review cut the wait an answer may hold the day for,
 from a week to 26 hours (`checkinWaitSecs`): the endpoint's window rolls 24 hours, so the longer number
 settled days that had reopened — the row pinning a six-day wait as "what the window can produce" was the
-bug, and it says so now.
-- **The check-in's success path** is claimed by the desktop at 09:32:3x
-  Beijing every morning, about three seconds after the window opens, so a
-  run from here never sees it. Two consecutive `until` values were exactly
-  24.00 h apart — a 24-hour clock, not a calendar day.
+bug, and it says so now. The cut is not exact: a claimed answer carrying 25 or 26 hours is still handed
+on, so a day that reopened up to two hours early can read 今天已领 until then. Delay, not loss — the
+reopened day stays askable for ~23 hours after — and no live body of that shape has been seen either.
+- **The check-in's success path** is claimed by the desktop at 09:32:3x Beijing every morning, about three
+seconds after the window opens, so a run from here never sees it. Two consecutive `until` values were
+exactly 24.00 h apart — a 24-hour clock, not a calendar day.
 
 ## Pending measurements
 
@@ -648,10 +645,9 @@ Each one has already cost an afternoon; the rule is what to do next time.
   (`python3 -c "import sys; d=open(sys.argv[1],encoding='utf-8').read(); print([c for c in d if ord(c)<9])" lib/internal.mjs`)
   before suspecting the logic — and when you sweep a site for a row, delete the whole alternation, not
   the line.
-- A scripted doc edit that opens the file for writing **before** it has verified its
-  replacements can leave the file empty: an assertion that fired mid-script truncated
-  CHANGELOG.md to 0 B out of 213,691 (2026-12-28, caught only because the pack figure
-  dropped by 75 kB). Write to `<name>.new`, assert its size, then rename.
+- A scripted doc edit that opens the file for writing **before** verifying its replacements can leave it
+empty: an assertion fired mid-script truncated CHANGELOG.md to 0 B out of 213,691 (2026-12-28, caught only
+because the pack figure dropped by 75 kB). Write `<name>.new`, assert its size, then rename.
 - Bun's `server.close()` does end an in-flight request (measured 2026-12-16:
   `page.close()` returned and the pending fetch failed with `ECONNRESET`).
 

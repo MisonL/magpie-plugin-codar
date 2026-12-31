@@ -853,6 +853,10 @@ test("a bodiless status is complete at the head, and a bad length fails fast", N
     ["chunked twice", "Transfer-Encoding: chunked, chunked", "codar-proxy: unsupported transfer encoding"],
     ["identity", "Transfer-Encoding: identity\r\nContent-Length: 7", "codar-proxy: unsupported transfer encoding"],
     ["a lone chunked", "Transfer-Encoding: chunked", null],
+    ["Chunked spelled with a capital", "Transfer-Encoding: Chunked", null],
+    // The comma shapes Go refuses and the token split used to accept.
+    ["chunked with a trailing comma", "Transfer-Encoding: chunked,", "codar-proxy: unsupported transfer encoding"],
+    ["chunked with a leading comma", "Transfer-Encoding: ,chunked", "codar-proxy: unsupported transfer encoding"],
   ]
   const frameMiss = []
   for (const [name, headers, want] of framed) {
@@ -2191,6 +2195,52 @@ test("the release digest refuses the builds --check refuses", { skip: process.pl
     assert.match(tampered.stdout + tampered.stderr, /is not the sealed build/, "and names the seal as what disagrees")
     // a directory the seal says nothing about is not a pass either
     chmodSync(join(out, binaryFile("darwin", "amd64")), 0o644)
+    // The seal half, driven through its own CLI. Nothing in the suite ran
+    // `--seal` before, so the record every release is now compared against was the
+    // one part of this gate no row could turn red (2026-12-31 re-review — CI's
+    // macOS job was the only caller).
+    const sealAt = mkdtempSync(join(tmpdir(), "codar-seal-"))
+    const sealBin = join(sealAt, "native", "bin")
+    mkdirSync(sealBin, { recursive: true })
+    cpSync(bin, sealBin, { recursive: true })
+    const sealEnv = { ...process.env, CODAR_OFFLINE: "1", CODAR_NATIVE_OUT: sealBin }
+    const seal = () => spawnSync(process.execPath, [join(root, "scripts", "build-native.mjs"), "--seal"], { cwd: root, encoding: "utf8", env: sealEnv })
+    try {
+      const first = seal()
+      assert.equal(first.status, 0, `sealing a directory that agrees with its manifest failed: ${first.stdout}${first.stderr}`)
+      const lockPath = join(sealAt, "native", "builds.lock.json")
+      const lock = JSON.parse(readFileSync(lockPath, "utf8"))
+      assert.equal(Object.keys(lock.builds).length, 5, "it records all five builds")
+      for (const name of Object.keys(lock.builds)) {
+        assert.equal(lock.builds[name].sha256, sha256Of(join(sealBin, name)), `${name} is sealed as the bytes on disk`)
+      }
+      const again = seal()
+      assert.equal(again.status, 0, `a second seal failed: ${again.stderr}`)
+      assert.equal(readFileSync(lockPath, "utf8"), JSON.stringify(lock, null, 2) + "\n", "and a seal that moves nothing writes nothing new")
+      // a byte flipped, the manifest left alone: sealing is refused, and nothing is
+      // written — the gate that lets a person say "these bytes" must not let them
+      // say it about bytes the manifest already disowns.
+      const victim = join(sealBin, binaryFile("linux", "arm64"))
+      const vbytes = Buffer.from(readFileSync(victim))
+      vbytes[2_400_000] ^= 0xff
+      writeFileSync(victim, vbytes)
+      const before = readFileSync(lockPath, "utf8")
+      const refused = seal()
+      assert.notEqual(refused.status, 0, "sealing agreed with a manifest the bytes contradict")
+      assert.match(refused.stdout + refused.stderr, /is not the bytes this tree built/, "and says which byte disagrees")
+      assert.equal(readFileSync(lockPath, "utf8"), before, "nothing was rewritten by the refused seal")
+      // re-record the manifest, and the seal now moves — saying so on the way out,
+      // because the diff of a committed file is the alarm this record exists to raise.
+      const reMan = JSON.parse(readFileSync(join(sealBin, "builds.json"), "utf8"))
+      reMan.builds[binaryFile("linux", "arm64")].sha256 = sha256Of(victim)
+      writeFileSync(join(sealBin, "builds.json"), JSON.stringify(reMan, null, 2))
+      const moved = seal()
+      assert.equal(moved.status, 0, `the re-seal failed: ${moved.stderr}`)
+      assert.match(moved.stdout, /re-sealed codar-proxy-linux-arm64: [0-9a-f]{12}… -> [0-9a-f]{12}…/, "it names what moved")
+      assert.doesNotMatch(moved.stdout.split("re-sealed")[1] ?? "", /darwin/, "and only what moved")
+    } finally {
+      rmSync(sealAt, { recursive: true, force: true })
+    }
     const noSeal = spawnSync(process.execPath, [join(root, "scripts", "release-digest.mjs"), out], {
       encoding: "utf8",
       env: { ...process.env, CODAR_SEAL_FILE: join(out, "absent.lock.json") },

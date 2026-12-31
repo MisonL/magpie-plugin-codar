@@ -273,7 +273,7 @@ since nothing is ever going to appear in it.
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.83–6.66 MB build (2.43–2.81 MB of tarball — the win32 build
 sits at the top of the unpacked range, so re-measure these numbers whenever the
-proxy grows — plus the main package's 419 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
+proxy grows — plus the main package's 421 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
 (31,068,286 B) became 5.83–6.66 MB on disk and a 13.1 MB download (13,085,999 B) became 2.43–2.81 MB.
 The five platform ranges were re-measured byte for byte on 2026-12-31 from the staged packages under
 `native/packages` — uncompressed 5,834,288 / 5,984,957 / 6,223,402 / 6,364,661 / 6,660,978 B, npm's own
@@ -315,8 +315,16 @@ Where the builds come from:
   seals its own download before running the suite, because a different toolchain is expected to produce
   different bytes and a green suite must not depend on which runner built them. Read the point honestly: `--seal` will seal any
   directory whose own `builds.json` agrees with it, so it is no defence against whoever runs it — the
-  defence is that sealing changes a *committed* file, that a re-seal prints every name and both digests,
-  and that a release diff nobody wanted is a release nobody should tag.
+  defence is that sealing changes a *committed* file, that a re-seal prints the names that moved with
+  both of their digests (and only those — a one-name change is one line, measured 2026-12-31), that
+  `--seal` refuses a directory whose bytes disagree with its own manifest and writes nothing then, and
+  that a release diff nobody wanted is a release nobody should tag. A row drives all of it through the
+  CLI in a scratch directory (`CODAR_NATIVE_OUT`), because before that row existed the only caller of
+  `--seal` was the macOS job, which meant the record every release is compared against was the one part
+  of the gate no test could turn red. One consequence is stated rather than discovered at a tag: the
+  tag-only `release-digest` job now also demands byte-equality with the releasing machine's committed
+  lock, so a tag whose runner built with another toolchain goes red by design and has to be read, not
+  rerun away.
 - **A tag is what CI verifies — after the packages are out.** Pushing a `v*` tag runs the whole suite and, in a `release-digest` job, reuses the five builds the `native` job made and prints `SHA256SUMS` (the source fingerprint and each binary's digest) with the same script the releasing machine runs. `npm publish` happens before that push, so the tag's file is the *confirmation*, not the gate: the release step that can still stop anything is the local `node scripts/release-digest.mjs > /tmp/SHA256SUMS.v<version>` run in the release line below, and its output must be compared with the tag's job before declaring the release done. A mismatch means the published bytes did not come from this tree — deprecate the version (npm will not let the number be reused) and say so in the release notes. `npm publish --provenance` would say it cryptographically, but it needs a public repository or a paid plan, and this one has neither.
 - **What can be checked, and what CI checks.** Anyone can rebuild with `go run`/`npm run native:all` and run `out=$(gofmt -l .) && test -z "$out" && go vet ./... && go test ./...` in `native/` — the formatting check is not decoration: `gofmt -l` exits 0 whether or not it lists a file, so the list must be empty for the command to mean anything (`main_test.go` had been unformatted since it was written, 2026-12-10), where the proxy's tests pin what it sends and how it decides (the forwarded hosts and headers, the proxy decision, the last-address dialer). Every release also ships the source in the package, so the code the binary was built from is readable side by side. CI's `native` job builds all five targets from the same source with the same toolchains and refuses a binary whose `DefaultGODEBUG` differs from its platform sidecar's; it uploads the result for the `tarball`, Windows and macOS jobs to install and run — the binaries in CI are not the ones published (they are built on the releasing machine and the gates read `builds.json`), so a user who wants to verify what they installed must rebuild and compare the digest. The gate also installs the packed main package into a scratch project through a registry served from a local directory, and requires that install to land exactly this machine's platform package and that the plugin starts it: a bare unpack cannot show that, and the release that shipped five builds in one package shipped for two minor versions because nothing checked the install path.
 
@@ -386,8 +394,15 @@ meant two things, each landing on the expensive side from the JS road:
 - **Framing.** `Transfer-Encoding` was a substring test, so `xchunked` chose chunk framing and
   dropped the `Content-Length` beside it; a `Content-Length` written twice with the same value was
   refused where net/http's `readTransfer` accepts it; and a status below 100 was skipped as if
-  interim, which ate the real head and then reported the socket as closed. All three read the way Go
-  does now (`chunkFramed`, `contentLengthOf`, a `bad response status` refusal).
+  interim, which ate the real head and then reported the socket as closed. The length rule and the
+  framing rule are measured against `http.ReadResponse`, not guessed: a lone `chunked` (in either
+  case) frames, every other coding and every comma shape (`gzip, chunked`, `chunked, gzip`,
+  `chunked, identity`, `chunked, chunked`, `chunked,`, `,chunked`, `xchunked`, `identity`) is
+  "unsupported transfer encoding" in both, and `7`/`7` is one length where `7`/`8` is none. The
+  re-review corrected two things here: the first cut took the *last token* of the list, and this
+  paragraph claimed all three rules mirrored Go. They do not. A status below 100 is the plugin's own
+  refusal — Go's `ReadResponse` hands a `099` back and lets the transaction go on — and it is written
+  down as ours, not as a mirror.
 
 The proxy's own sentences reach the card as well. `proxyErrorText` passed net/http's quoted echo of
 an unparseable Location through, which printed a one-time code and an address as the plugin's error
@@ -729,9 +744,9 @@ its generator, the tarball gate, the build script and the platform-package
 stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
-the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.9% of the unpacked
-package (1,538,611 B of its 2,804,474 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
-1,538,611 B against 2,804,485 B instead — so compare a run against itself, not against this sentence) and no user imports them.
+the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.8% of the unpacked
+package (1,544,613 B of its 2,817,563 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
+1,544,613 B against 2,817,574 B instead — so compare a run against itself, not against this sentence) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are

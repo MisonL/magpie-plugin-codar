@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The release docs tell the truth about their own order. The tag's `release-digest` job runs **after** `npm publish`, so the comparison it prints is a confirmation and the pre-publish local run is the gate; a difference found on the tag is a deprecation, and the step says so with the command that redirects `SHA256SUMS` out of the tree (which is also ignored now, so a hand-run `> SHA256SUMS` cannot ride into the next commit). `sha256sum -c SHA256SUMS` is run from `native/bin`, where the five names in it resolve: from the repository root every line reads NO SUCH FILE (measured 2026-12-23), which looks exactly like a broken digest. The issue-closing step no longer closes #9 and #10 as plainly completed — #9 and #11 are the 403 form of the vendor's client gate and #10 the 429 form, and a plain 429 keeps the vendor's own `Retry-After` by design, so the comment a release leaves has to say what changed and what was left. A fresh clone skips nine build-dependent tests (measured 2026-12-24 on a tree with no `native/bin`). In the README, the list the package carries (`lib/catalog.mjs`, generated, refreshed weekly) and the list the host is handed back marked as a fallback (its own table, so an outage cannot replace it) are two sentences instead of one, and the renewal note says what the vendor's `400 Token is not close to expiration` means for a sign-in that has run down.
 
-- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.9% of *this* tree re-packed with them put back (1,538,611 B of 2,804,474 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 419 kB and unpacks to 1.27 MB (1,265,818 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 810 kB packed and 2.80 MB unpacked (2,804,474 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
+- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.8% of *this* tree re-packed with them put back (1,544,613 B of 2,817,563 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 421 kB and unpacks to 1.27 MB (1,272,905 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 814 kB packed and 2.82 MB unpacked (2,817,563 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
 - The fallback catalog was regenerated as the vendor moved: `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `glm-5.4`, `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra`, `kimi-k3.1-pro` and `qwen4-max` came in, `gemini-4-argon`, `gemini-4-argon-official`, `glm-5.2`, `gpt-5.6-sol`, `gpt-6-sol` and `deepseek-v4-flash` went, and 23 records ship. Five GPT records' credit multiples moved with the vendor's prices on 2026-12-18, and `kimi-k3.1-pro`'s went 2.67 → 2.43 on 2026-12-23. `lib/catalog.mjs` is the fallback; the live read is primary.
 - The models hook caches the catalog per account for five minutes (keyed by credential, true LRU), so settings and model pickers stop waiting on a round trip; failed reads never fill it, and one credential's list is not reused for another.
 - The plugin declares no concurrency limit (`maxConcurrency` and the catalog's `max_concurrency` read are gone): the vendor's 429 reaches magpie as itself. Set a queue in provider settings if you know your account.
@@ -71,6 +71,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A test browser, its profile and a gate's scratch no longer outlive a run killed hard.** Two headless Chrome processes spawned by the browser suite sat for a day and a half after a run was killed with SIGKILL (no handler can run then; the windowed cleanup in `finally` never ran either), each still holding its `magpie-page-*` profile, and a `codar-tarball-*` scratch directory from the same night stayed empty (2026-12-28, reported by the system-disk check). `test/signinpage-ui.test.mjs` now records its test and browser pid in each profile, sweeps the marked profiles whose owner pid is gone before it starts (a live sibling run is left alone), kills its own browser groups and removes their profiles on `exit`, `SIGTERM`, `SIGINT` and `SIGHUP`; `scripts/tarball.mjs` writes a `.codar-owner` pid, sweeps dead-owned scratch and removes its own on the same signals. Both are pinned by a row, and `CODAR_UI_TESTS=0` remains the switch for a run that does not need the browser. One Chrome now serves the file instead of one per test (measured 2026-12-28: 10 `code_sign_clone` copies of the app bundle per run with one browser per test, 1 with the shared one; `CODAR_UI_REUSE=0` asks for a clean profile per test again), a skipped file prints `[ui] browser tests skipped: <reason>` with the real cause (the switch, no browser, the packed run, bun) rather than the stale one, and `npm run test:ui` drives the page on its own.
 
+- A forty-fifth read, the re-review of the round before it (2026-12-31 review): five bullets, and
+  the second time this loop's own prose turned out to be the thing that did not hold.
+- **The `until` fix missed the answers with no JSON in them.** A gateway's plain-text 429, an HTML
+  error page, an empty body — every one of them wrote 「（约 1 小时后可重试）」 on the card and returned no
+  `until`, because the wait road is reached through `e.body` being an object while the header's seconds
+  had already gone into the thrown sentence. Nine rows used JSON bodies, so nine rows agreed. The
+  number is on the error now (`e.retryAfter`), three shapes are rows, and reverting it names
+  "plain text: and the schedule keeps it".
+- **A cut that reached too far and too narrow.** `cutQuoted` looked for `://` *between* two quote
+  characters, which is not a quoted URL: 「it's at https://a.com/p and it's fine」 is two apostrophes with
+  an address between them, and forty characters of somebody's sentence came off. The rule now needs the
+  scheme inside the opening quote, and a bare address keeps its face and loses its query — the query is
+  where a one-time code rides, the path is what a person needs to read. Widening it back to "any quoted
+  span" had left the whole suite green; four rows now sit on both sides of that line, and the
+  unbalanced-quote case is closed by the query rule rather than by the quote rule.
+- **`chunkFramed` was looser than the Go it was said to mirror**, on `chunked,` and `,chunked`:
+  splitting on commas and dropping the empty ones made both a lone `chunked`, where `readTransfer`
+  answers "unsupported transfer encoding". The field is compared whole now, with the two comma shapes
+  and a capitalised `Chunked` added to the six-case table — deleting the exact comparison names them.
+  The same probe corrected the paragraph that said three rules mirror Go: the status below 100 is the
+  plugin's own refusal (`ReadResponse` hands `099` back), and the framing rule is not stricter, it is
+  equal. A `Transfer-Encoding` is hop-by-hop and dropped before the child's response is written, so
+  neither difference was reachable through the proxy; it is a fork in the code, not a hole in production.
+- **`--seal` had no row, and the seal paragraph over-sold it.** No test had ever run the command —
+  CI's macOS job was its only caller, so the record every release is compared against was the part of
+  the gate nothing could turn red. A row now drives it through its CLI in a scratch directory: it seals
+  five builds, a second run changes no byte, a byte the manifest disowns is refused with nothing
+  written, and a re-seal prints the names that moved with both digests (the docs said "every name"; it
+  prints the ones that moved). Two tallies were wrong as well: `LIMIT_NOUNS` is 29 members, not 28, and
+  all 29 name a red row (it was 29 of 30 before `拦截` left), and the commit that landed the seal said
+  AGENTS.md was 65,384 B because that is what fits the budget — the harness truncated it at that size
+  too (reported 65,384 → 65,143), since the budget is shared with the profile's other instruction files.
+  The file says what is true instead: keep what must not be cut near the top and read the tail as
+  advisory. It is 65,528 B and the sweep timing is stated as seven to nine minutes (398 s and 555 s
+  measured), and a stale "caps a wait at a week" comment four lines above `MAX_CHECKIN_WAIT_SECS` was
+  corrected the same way the 26-hour ceiling's own residual is: a claimed answer carrying 25–26 hours
+  is still handed on, so a day that reopened up to two hours early can read 今天已领 until then. Delay,
+  not loss, and no live body of that shape.
+- **What the re-review confirmed rather than broke.** The seal catches the byte flip with the manifest
+  re-recorded and turns red in exactly one row when removed, while the restored copy still passes at 0;
+  the staged-package, publish-mode, `publishPlan`, symlink-build and sweep-restore rows all name their
+  own revert; the non-JSON `mapsAuthority` shapes, the 26-hour ceiling at 23/25/26 h and the trust floor
+  above it answer as written; and every number in the docs that could be measured offline did measure —
+  packed 418,867 B / 1,265,818 B / 17 files, tests 1,538,611 B = 54.9%, the five platform packages at
+  31,068,286 B and 13,085,999 B (byte for byte, and `native/cmd` did not change), the sweep at
+  297/228/69 with 0 holes, and all four test counts at this commit. The one pair that moves by a few
+  bytes between runs is the suite-restored pack, which the docs already say is spacing-dependent.
 - A forty-fourth read, on the gates themselves and on what the last two rounds claimed at d61a603
   (2026-12-31 review): five bullets, and the first lane that read `scripts/` instead of `lib/`.
 - **The release gate read its evidence out of the directory it was attesting.** `native/bin` is
@@ -116,7 +163,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whole suite: the check-in road scrubs its message again on the way out, so the claim needed a row on
   `request` itself — which is where it also showed that `scrubLine` does not touch a quoted `Location`, so
   a `cutQuoted` guard now removes a quoted address from any sentence we print. AGENTS.md had grown past the
-  size at which it is read whole (measured again: at 65,536 B the tail was still cut), and is 65,384 B.
+  size at which it is read whole; it is 65,384 B now, and that is *not* a claim that it arrives whole —
+  the same harness truncated it again at that size (reported 65,384 → 65,143 B), because the budget is
+  shared with the profile's other instruction files. What the file says instead is the lesson: keep what
+  must not be cut near the top, and treat the tail as advisory.
 - A forty-third read, on the transport a lane walked at 437911a (2026-12-31 review): five bullets,
   and the first round in a while whose most serious finding was not in a word list at all.
 - **One vendor answer, two transports, four different outcomes** — and the fallback was the one that
