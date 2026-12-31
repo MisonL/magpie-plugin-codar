@@ -1,0 +1,36 @@
+{
+  "sealedAt": "2026-12-31T15:50:01.832Z",
+  "sourceHash": "d6b9ee4f728eb86e668a8e79e635837db188bbf1f3f0bc52c4aaa4d1b34f791c",
+  "builds": {
+    "codar-proxy-darwin-arm64": {
+      "sha256": "de2ff55827d679d79b5fbb9e5b7cbbca02bac6f922d5c21986a46fc4e6fdcbef",
+      "goos": "darwin",
+      "goarch": "arm64",
+      "go": "go1.24.3"
+    },
+    "codar-proxy-darwin-amd64": {
+      "sha256": "215f82dd630487ab5e1cc457976007df03e95304d529a8cc3b03ecefbb55528c",
+      "goos": "darwin",
+      "goarch": "amd64",
+      "go": "go1.24.3"
+    },
+    "codar-proxy-linux-arm64": {
+      "sha256": "d90c749d57155b926975a0f899d71f40abc97430a7dc9ee89f5127b59fcae909",
+      "goos": "linux",
+      "goarch": "arm64",
+      "go": "go1.24.3"
+    },
+    "codar-proxy-linux-amd64": {
+      "sha256": "e9fd154a23daab84a7c7974054bcc5b3815fa21326f150b795d7f43531895445",
+      "goos": "linux",
+      "goarch": "amd64",
+      "go": "go1.24.3"
+    },
+    "codar-proxy-win32-amd64.exe": {
+      "sha256": "a8c9d33e66f492592c3873d60e714c004261f92d98c22fde8a15197eeb444559",
+      "goos": "windows",
+      "goarch": "amd64",
+      "go": "go1.26.7"
+    }
+  }
+}

@@ -292,6 +292,15 @@ jobs:
           path: native/bin
       - run: chmod +x native/bin/*
         timeout-minutes: 2
+      # Seal what this runner built, before the suite asks `release-digest` whether
+      # the directory agrees with `native/builds.lock.json`: the committed seal is the
+      # releasing machine's record, and a different Go toolchain is expected to produce
+      # different bytes, so a job that verified its own build would otherwise fail for
+      # a reason that is not in the code (2026-12-31 review). The committed copy is what
+      # a release is compared against — `npm run native:seal` on the machine that builds
+      # the binaries that ship, and the diff of that file is the alarm.
+      - run: node scripts/build-native.mjs --seal
+        timeout-minutes: 3
       # The darwin build is here before the suite: the nine build-dependent
       # tests (release-digest, buildinfo, installed proxy) run on this job
       # only if the artifact is already unpacked. Run first, they were skip

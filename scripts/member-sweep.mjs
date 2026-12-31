@@ -20,7 +20,8 @@
 // It never writes outside its own scratch directory.
 
 import { execFileSync, spawnSync } from "node:child_process"
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -47,7 +48,7 @@ const CHILD_MS = 240_000
 // and every MACHINERY case came back BADCONTEXT).
 const MACHINERY_HAN = '"阈值|限流|风控|限制|配额|用量|额度|上限|请求|调用|访问|接口|冷却|频率|限频|窗口|名单|黑名单|规则|策略|次数|\\\\b(?:"'
 const LATIN_LIST = '"thresholds?|limits?|rates?|quotas?|rules?|polic(?:y|ies)|windows?|counters?|lists?"'
-const LIMIT_LIST = '"限流|风控|限制|拦截|防护|风险|阈值|规则|策略|冷却|时间|窗口|期限|有效|配额|用量|触发器|黑名单|名单|通道|服务|系统|流程|平台|功能|请求|接口|次数|调用|访问"'
+const LIMIT_LIST = '"限流|风控|限制|防护|风险|阈值|规则|策略|冷却|时间|窗口|期限|有效|配额|用量|触发器|黑名单|名单|通道|服务|系统|流程|平台|功能|请求|接口|次数|调用|访问"'
 const SEND_LIST = '/发送|短信|验证码|号码|手机号|频率|频繁|限流|风控|维护|繁忙|超时|不可用|拒绝|错误|异常|系统|服务|网关|通道|用完|冻结|封禁|拥堵|限频|不存在|未注册|无效|失效|耗尽|用尽|不足|超限|超标|突破|击穿|余额|金额|点数|send|sms|delivery|rate|too many|gateway|daily limit|maintenance|busy|unavailable|system error|invalid|not registered|frozen|blocked|quota|limit|throttl|cap|restrict/i'
 const FOREIGN_HAN_LIST = "/汇率|费用|价格|成本|评分|预算|房价|油价|水位|带宽|流量|磁盘|连接数|"
 const GROUPS = [
@@ -109,7 +110,7 @@ const GROUPS = [
     name: "LIMIT_NOUNS",
     file: INTERNAL,
     pattern: TABLE,
-    members: ["限流", "风控", "限制", "拦截", "防护", "风险", "阈值", "规则", "策略", "冷却", "时间", "窗口", "期限", "有效", "配额", "用量", "触发器", "黑名单", "名单", "通道", "服务", "系统", "流程", "平台", "功能", "请求", "接口", "次数", "调用", "访问"],
+    members: ["限流", "风控", "限制", "防护", "风险", "阈值", "规则", "策略", "冷却", "时间", "窗口", "期限", "有效", "配额", "用量", "触发器", "黑名单", "名单", "通道", "服务", "系统", "流程", "平台", "功能", "请求", "接口", "次数", "调用", "访问"],
     anchor: () => LIMIT_LIST,
   },
   {
@@ -199,10 +200,15 @@ function scratch() {
     recursive: true,
     filter: (src) => !/(^|\/)(\.git|node_modules)(\/|$)/.test(src),
   })
-  // the build-freshness gates read mtime; a copied tree must not look stale
-  try {
-    execFileSync("bash", ["-c", `touch ${join(dir, "native/bin/*")}`])
-  } catch {}
+  // The build-freshness gates read mtime, so a copied tree must not look stale —
+  // but only where there are builds: a clone has no native/bin, and the shell's
+  // complaint about a glob that matched nothing came out on stderr of every sweep
+  // run, which reads to a reviewer like a fault in the tree (2026-12-31 review).
+  if (existsSync(join(dir, "native", "bin"))) {
+    try {
+      execFileSync("bash", ["-c", `touch -- "$1"/*`, "bash", join(dir, "native", "bin")], { stdio: "pipe" })
+    } catch {}
+  }
   return dir
 }
 
@@ -227,7 +233,9 @@ function misses(out) {
   return [...new Set(found)].slice(0, 6)
 }
 
-function runCase(dir, file, mutate, pattern) {
+// runCase is exported so a row can ask it the question the 2026-12-31 review
+// had to ask by hand: when a mutation breaks the syntax, does the file come back?
+export function runCase(dir, file, mutate, pattern) {
   const path = join(dir, file)
   const before = readFileSync(path, "utf8")
   const after = mutate(before)
@@ -236,21 +244,22 @@ function runCase(dir, file, mutate, pattern) {
   writeFileSync(path, after)
   let r
   try {
+    // One try around both children. The first cut returned from the `--check` catch before the
+    // restore below could run, so a mutation that broke syntax stayed in the file and the *next*
+    // case read it as its own baseline: its "restore" wrote the leftover back, and both its RED
+    // and its GREEN described a tree the repository does not have (measured 2026-12-31 by a lane
+    // that ran a syntax-breaking case first and then watched an unrelated member answer SYNTAX
+    // with the first case's mutant still on disk).
     execFileSync("node", ["--check", file], { cwd: dir, stdio: "pipe" })
-  } catch (e) {
-    return { status: "SYNTAX", named: [String(e.stderr).slice(0, 120)] }
-  }
-  try {
     r = spawnSync("node", ["--test", `--test-name-pattern=${pattern}`, "test/plugin.test.mjs"], {
       cwd: dir,
       encoding: "utf8",
       timeout: CHILD_MS,
       env: { ...process.env, CODAR_OFFLINE: "1", CODAR_PLUGIN_DISABLE_NATIVE: "1" },
     })
+  } catch (e) {
+    return { status: "SYNTAX", named: [String(e?.stderr ?? e).slice(0, 120)] }
   } finally {
-    // the next case reads the file again: leaving the mutant in place turns every
-    // later anchor into a false BADCONTEXT (measured on the first run of this driver, and
-    // again when a `--check` failure returned around this block and left one behind)
     writeFileSync(path, before)
   }
   if (r.error) return { status: "TIMEOUT", named: [String(r.error.message).slice(0, 80)] }
@@ -300,10 +309,30 @@ function mutation(group, member) {
 }
 
 const argv = process.argv.slice(2)
-const only = argv.includes("--group") ? argv[argv.indexOf("--group") + 1] : null
+// An argument this script does not know is exit 2, and a --group that selects
+// nothing is too: a misspelt `--auditt` used to run the ordinary sweep and print
+// a tally that looked like the audit's answer, and `--group does-not-exist`
+// printed `TALLY {} members 0` with a 0 — the two shapes where the gate the
+// caller believes they ran is the gate that did not run (2026-12-31 review).
+// Every other script here already answers that way.
+const KNOWN = new Set(["--group", "--quick", "--list", "--audit"])
+const stray = argv.filter((a) => a.startsWith("-") && !KNOWN.has(a))
+if (stray.length) {
+  console.error(`member-sweep: unrecognized argument ${stray.join(" ")} (try --group <name>, --quick, --list or --audit)`)
+  process.exit(2)
+}
+const only = argv.includes("--group") ? argv[argv.indexOf("--group") + 1] ?? null : null
+if (argv.includes("--group") && !only) {
+  console.error("member-sweep: --group wants a group name (--list prints them)")
+  process.exit(2)
+}
 const quick = argv.includes("--quick")
 const list = argv.includes("--list")
 const chosen = GROUPS.filter((g) => !only || g.name === only || g.name.startsWith(`${only}.`))
+if (only && !chosen.length) {
+  console.error(`member-sweep: no group is named ${only} (or starts with it); --list prints the ${GROUPS.length} groups`)
+  process.exit(2)
+}
 if (list) {
   for (const g of chosen) console.log(g.name, g.members.length, g.members.join(" "))
   process.exit(0)
@@ -414,27 +443,44 @@ if (argv.includes("--audit")) {
   process.exit(holes ? 1 : 0)
 }
 
-const dir = scratch()
-const started = Date.now()
-const tally = {}
-const silent = []
-console.log("# member sweep, scratch", dir)
-for (const group of chosen) {
-  const members = quick ? group.members.slice(0, 1) : group.members
-  for (const member of members) {
-    const mutate = mutation(group, member)
-    const r = mutate ? runCase(dir, group.file, mutate, group.pattern) : { status: "BADCONTEXT", named: [] }
-    tally[r.status] = (tally[r.status] ?? 0) + 1
-    if (r.status === "GREEN") silent.push(`${group.name} ${member}`)
-    console.log(`${group.name.padEnd(20)} ${String(member).padEnd(14)} ${r.status.padEnd(9)} ${r.named.join(" | ").slice(0, 150)}`)
+// runCase is exported so a row can drive one case; importing this file must not
+// therefore run the whole sweep. It used to: the loop sat at module scope, so the
+// test that imports `runCase` spent seven minutes sweeping and then hit its own
+// budget (2026-12-31 review — the same shape as every other "a tool is only as
+// good as the guard that keeps it from running itself").
+const invokedDirectly = (() => {
+  try {
+    return realpathSync(process.argv[1] ?? "") === realpathSync(fileURLToPath(import.meta.url))
+  } catch {
+    return false
   }
+})()
+
+function sweep() {
+  const dir = scratch()
+  const started = Date.now()
+  const tally = {}
+  const silent = []
+  console.log("# member sweep, scratch", dir)
+  for (const group of chosen) {
+    const members = quick ? group.members.slice(0, 1) : group.members
+    for (const member of members) {
+      const mutate = mutation(group, member)
+      const r = mutate ? runCase(dir, group.file, mutate, group.pattern) : { status: "BADCONTEXT", named: [] }
+      tally[r.status] = (tally[r.status] ?? 0) + 1
+      if (r.status === "GREEN") silent.push(`${group.name} ${member}`)
+      console.log(`${group.name.padEnd(20)} ${String(member).padEnd(14)} ${r.status.padEnd(9)} ${r.named.join(" | ").slice(0, 150)}`)
+    }
+  }
+  for (const t of TIGHTEN.filter((x) => !only || x.name.startsWith(only))) {
+    const r = runCase(dir, t.file, (src) => (src.split(t.frm).length === 2 ? src.replace(t.frm, t.to) : null), t.pattern)
+    tally[r.status] = (tally[r.status] ?? 0) + 1
+    if (r.status === "GREEN") silent.push(`${t.name} ${t.row}`)
+    console.log(`${t.name.padEnd(20)} ${t.row.padEnd(14)} ${r.status.padEnd(9)} ${r.named.join(" | ").slice(0, 150)}`)
+  }
+  rmSync(dir, { recursive: true, force: true })
+  console.log("TALLY", JSON.stringify(tally), "members", Object.values(tally).reduce((a, b) => a + b, 0), "seconds", Math.round((Date.now() - started) / 1000))
+  if (silent.length) console.log("SILENT\n  " + silent.join("\n  "))
 }
-for (const t of TIGHTEN.filter((x) => !only || x.name.startsWith(only))) {
-  const r = runCase(dir, t.file, (src) => (src.split(t.frm).length === 2 ? src.replace(t.frm, t.to) : null), t.pattern)
-  tally[r.status] = (tally[r.status] ?? 0) + 1
-  if (r.status === "GREEN") silent.push(`${t.name} ${t.row}`)
-  console.log(`${t.name.padEnd(20)} ${t.row.padEnd(14)} ${r.status.padEnd(9)} ${r.named.join(" | ").slice(0, 150)}`)
-}
-rmSync(dir, { recursive: true, force: true })
-console.log("TALLY", JSON.stringify(tally), "members", Object.values(tally).reduce((a, b) => a + b, 0), "seconds", Math.round((Date.now() - started) / 1000))
-if (silent.length) console.log("SILENT\n  " + silent.join("\n  "))
+
+if (invokedDirectly) sweep()

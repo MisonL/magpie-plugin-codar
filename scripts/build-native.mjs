@@ -16,7 +16,7 @@
 // it has no binary, and the plugin falls back to its own fetch there — the suite
 // and the tarball gate pass either way.
 //
-// Usage: node scripts/build-native.mjs [--all] [--check [--strict]]
+// Usage: node scripts/build-native.mjs [--all] [--check [--strict]] [--buildinfo] [--seal]
 //   (no flags)  build the targets this machine can build: its own platform,
 //               plus every darwin target on macOS and every linux target on
 //               linux (CGO is off, so cross-compiling within an OS is free)
@@ -37,7 +37,7 @@
 
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -253,7 +253,18 @@ export const inspectTarget = (dir, t, sourceMtime = 0, want = sourceHash()) => {
   } catch {
     return { name, state: "missing" }
   }
+  // `statSync` follows the link, so a symlink named like a build read as a
+  // build: a *directory* of that name was refused, a pointer to something was
+  // not (2026-12-31 review). Inert for the artifact — staging copies the bytes —
+  // but the gate's sentence is "this is the build", and a pointer is not one.
   if (!stat.isFile()) return { name, state: "broken", reason: "not a regular file" }
+  let self
+  try {
+    self = lstatSync(path)
+  } catch {
+    return { name, state: "broken", reason: "cannot be lstat'ed" }
+  }
+  if (!self.isFile()) return { name, state: "broken", reason: "is a link, not a file of this directory" }
   if (stat.size < minBinaryBytes) return { name, state: "broken", reason: `only ${stat.size} bytes` }
   const head = Buffer.alloc(Math.min(headerBytes, stat.size))
   let read = 0
@@ -385,6 +396,91 @@ export const sha256Of = (file) => {
   }
 }
 
+// BUILD_SEAL is the committed half of the digest story. builds.json lives in
+// native/bin, which is gitignored, beside the bytes it vouches for: a lane
+// flipped a byte in two of the five builds, wrote the new sha256 back into that
+// manifest, and watched --check --strict, --buildinfo, release-digest,
+// native-packages --check and the tarball gate's install half all pass — the
+// digest printed as a release fact was computed from the tampered bytes, and the
+// record that named them sat in the same directory (2026-12-31 review). A copy
+// that is committed cannot be tampered with quietly: the diff is the alarm. It
+// is no defence against a malicious commit (nothing local is); it is what makes
+// "these are the bytes the release verified" a claim someone can check.
+export const BUILD_SEAL = "builds.lock.json"
+export const sealDir = (dir = out) => resolve(dir, "..")
+export const sealPath = (dir = out) => join(sealDir(dir), BUILD_SEAL)
+
+export const readSeal = (dir = out, file = sealPath(dir)) => {
+  try {
+    const said = JSON.parse(readFileSync(file, "utf8"))
+    return said && typeof said === "object" && typeof said.builds === "object" && said.builds !== null ? said : null
+  } catch {
+    return null
+  }
+}
+
+// sealProblems compares a directory's bytes against the committed seal. A
+// missing seal is a problem, not a pass: "nothing was recorded" is not evidence.
+export const sealProblems = (dir = out, hash = sourceHash(), names = buildTargets.map(binaryName), file = sealPath(dir)) => {
+  const held = readSeal(dir, file)
+  if (!held) return [`no ${BUILD_SEAL} at ${file} to compare against; run node scripts/build-native.mjs --seal after building`]
+  if (held.sourceHash !== hash) return [`its ${BUILD_SEAL} is for other sources (${String(held.sourceHash ?? "none").slice(0, 12)}…)`]
+  const problems = []
+  for (const name of names) {
+    const entry = held.builds[name]
+    const now = sha256Of(join(dir, name))
+    if (!entry || typeof entry !== "object" || typeof entry.sha256 !== "string") problems.push(`${name} is not sealed`)
+    else if (!now) problems.push(`${name} cannot be read`)
+    else if (now !== entry.sha256) problems.push(`${name} is not the sealed build (${now.slice(0, 12)}… vs ${entry.sha256.slice(0, 12)}…)`)
+  }
+  return problems
+}
+
+// writeSeal records the current manifest's digests as this tree's release fact.
+// Only a directory that passes its own manifest may be sealed: --seal is the
+// step where someone says "these bytes", and it must not be able to say it about
+// bytes the manifest already disowns.
+export const writeSeal = (dir = out) => {
+  const held = readManifest(dir)
+  if (!held) return [`no ${BUILD_MANIFEST} to seal from; run node scripts/build-native.mjs --all first`]
+  const builds = {}
+  const problems = []
+  for (const name of buildTargets.map(binaryName)) {
+    const entry = held.builds?.[name]
+    const now = sha256Of(join(dir, name))
+    if (!entry || !now || entry.sha256 !== now) {
+      problems.push(`${name} is not this tree's recorded build`)
+      continue
+    }
+    builds[name] = { sha256: now, goos: entry.goos ?? "", goarch: entry.goarch ?? "", go: entry.go ?? "" }
+  }
+  if (problems.length) return problems
+  // A re-seal says what it moved. The committed file's diff is the alarm this
+  // record exists to raise, so the act of moving it should not be silent: an
+  // operator who runs --seal after a legitimate rebuild sees the five names and
+  // the old digests, and an operator who does not mean to change them sees it too.
+  // Nothing moved: keep the old stamp, so a no-op `--seal` cannot dirty the file
+  // an operator is meant to read a diff of (2026-12-31 review).
+  const kept = readSeal(dir)
+  const unchanged = Boolean(kept) && kept.sourceHash === (held.sourceHash ?? sourceHash()) && Object.keys(builds).every((name) => kept.builds?.[name]?.sha256 === builds[name].sha256)
+  if (unchanged && existsSync(sealPath(dir))) return []
+  const was = readSeal(dir)
+  if (was && typeof was.builds === "object") {
+    for (const name of Object.keys(builds)) {
+      const before = was.builds[name]?.sha256 ?? ""
+      if (before && before !== builds[name].sha256) {
+        console.log(`re-sealed ${name}: ${before.slice(0, 12)}… -> ${builds[name].sha256.slice(0, 12)}…`)
+      }
+    }
+  }
+  writeFileSync(
+    sealPath(dir),
+    `${JSON.stringify({ sealedAt: (kept && kept.sealedAt) || new Date().toISOString(), sourceHash: held.sourceHash ?? sourceHash(), builds }, null, 2)}
+`,
+  )
+  return []
+}
+
 export const readManifest = (dir = out) => {
   try {
     const said = JSON.parse(readFileSync(join(dir, BUILD_MANIFEST), "utf8"))
@@ -474,9 +570,9 @@ function build(argv) {
   // An argument this script does not know is exit 2, the same answer the
   // tarball gate and the catalog generator give: a misspelt --strict used to
   // be ignored, and a release-time check silently ran without it.
-  const unknown = [...args].filter((a) => a !== "--all" && a !== "--check" && a !== "--strict" && a !== "--buildinfo")
+  const unknown = [...args].filter((a) => a !== "--all" && a !== "--check" && a !== "--strict" && a !== "--buildinfo" && a !== "--seal")
   if (unknown.length) {
-    console.error(`build-native: unrecognized argument ${unknown.join(" ")} (try --all, --check, --strict or --buildinfo)`)
+    console.error(`build-native: unrecognized argument ${unknown.join(" ")} (try --all, --check, --strict, --buildinfo or --seal)`)
     return 2
   }
   // --buildinfo is its own pass and its own flag: it needs a Go toolchain to
@@ -493,6 +589,29 @@ function build(argv) {
   // Two passes that answer different questions, in one call: --buildinfo
   // returns before --check's freshness walk, so a tree with a stale build went
   // green. Refused rather than silently half-run (2026-12-13 review).
+  // --seal writes native/builds.lock.json, the committed record of these bytes.
+  // It asks the same questions --check asks (a real file, this tree's manifest,
+  // this target's shape) before it will attest anything: sealing is saying "these
+  // bytes", and it must not be able to say it about a build the check refuses.
+  if (args.has("--seal")) {
+    const stamp = newestSourceMtime()
+    const mine = sourceHash()
+    const problems = []
+    for (const t of targets) {
+      const name = binaryName(t)
+      const row = inspectTarget(out, t, stamp, mine)
+      if (row.state !== "present") problems.push(`${name} ${row.reason ?? "is not a build of this target"}`)
+      else problems.push(...manifestProblems(out, t, mine).map((m) => `${name}: ${m}`))
+    }
+    if (!problems.length) problems.push(...writeSeal(out))
+    if (problems.length) {
+      console.error(`build-native: nothing was sealed:
+  ${problems.join("\n  ")}`)
+      return 1
+    }
+    console.log(`sealed ${sealPath(out)} for source ${mine.slice(0, 12)}…`)
+    return 0
+  }
   if (args.has("--buildinfo") && args.has("--check")) {
     console.error("build-native: run --check and --buildinfo as two calls; they answer different questions (2026-12-13)")
     return 2
@@ -548,7 +667,9 @@ function build(argv) {
       }
       console.log(`identified ${binaryName(t)}`)
     }
-    if (!sawGo) return 2
+    // No post-loop `!sawGo` guard: a target whose toolchain cannot answer already
+    // returned 2 inside the loop, so this line could not be reached — the shape
+    // this file calls an unreachable ok branch (2026-12-31 review).
     if (bad) {
       console.error(`build-native: ${bad} build(s) are not the proxy this repo builds; run node scripts/build-native.mjs --all`)
       return 1

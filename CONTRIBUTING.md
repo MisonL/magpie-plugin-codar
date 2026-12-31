@@ -273,7 +273,7 @@ since nothing is ever going to appear in it.
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.83–6.66 MB build (2.43–2.81 MB of tarball — the win32 build
 sits at the top of the unpacked range, so re-measure these numbers whenever the
-proxy grows — plus the main package's 412 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
+proxy grows — plus the main package's 419 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
 (31,068,286 B) became 5.83–6.66 MB on disk and a 13.1 MB download (13,085,999 B) became 2.43–2.81 MB.
 The five platform ranges were re-measured byte for byte on 2026-12-31 from the staged packages under
 `native/packages` — uncompressed 5,834,288 / 5,984,957 / 6,223,402 / 6,364,661 / 6,660,978 B, npm's own
@@ -306,6 +306,17 @@ Where the builds come from:
 
 - **Built locally, not in a release workflow.** `npm run native:all` (the second release step in `CONTRIBUTING.md`; the first is `catalog.mjs --check`, which reads the vendor's public catalog endpoint and so runs anywhere — on a fresh clone or a CI runner, no token and no config, with the config used only when it is there; `.github/workflows/catalog.yml` runs that same check weekly so drift is noticed before a release rather than during one (the 2026-12-14 slot ran about sixteen hours late and failed on real drift; the 2026-12-21 slot ran about seven hours late and passed; a scheduled slot can arrive hours late, so run it by hand before releasing) — and it is deliberately not part of the push CI — the suite is offline, and a job that goes red when a third party is down teaches people to ignore red) builds every target on the machine running the release, with `CGO_ENABLED=0`, `GOOS`/`GOARCH` per target, and `GOTOOLCHAIN=go1.24.3` (darwin, linux) or `GOTOOLCHAIN=go1.26.7` (win32) — the exact toolchains the Codar desktop sidecars use, re-read against the 0.3.27 stable package (first read 2026-11-27 from 0.3.21, re-verified 2026-12-02 and 2026-12-24, the last against 0.3.27) — with `-trimpath` and `-buildvcs=false`. `npm version` does not run it, and `prepublishOnly` does not build: it refuses to publish unless four checks pass — every build is there, is what its header and machine say it is, is not older than the proxy's own source, and carries this tree's fingerprint (`build-native.mjs --check --strict`); each build's own Go record names this repo, its platform, its toolchain and the sidecar's `DefaultGODEBUG`, and its bytes match the sha256 the build wrote (`--buildinfo`); the packed tarball runs its suite on both runtimes and installs into a scratch project (`tarball.mjs --require-bun --require-builds`); and the staged platform packages hold exactly these builds (`native-packages.mjs --check`).
 - **The binaries in the published platform packages are reproducible from the tag, and that is now a checkable claim.** `native/bin` is not committed, so a fresh checkout of `vX.Y.Z` has no binaries — but a rebuild with the same toolchains and a clean environment gives the same bytes, and `builds.json` records the sha256 of each one. (Measured 2026-11-29: five targets rebuilt in another directory, twice, one with a cold `GOCACHE`, matched the shipped digests exactly.) The build pins what it reads: `-trimpath`, `-buildvcs=false`, `GOOS`/`GOARCH`/`CGO_ENABLED`, `GOEXPERIMENT=none`, `GOAMD64=v1`/`GOARM64=v8.0`, the toolchain per target, `GOENV=off` and `GOWORK=off` — the last two matter because an empty `GOFLAGS` does not clear it, and a `go env -w GOFLAGS=-overlay=…` would otherwise compile another file while the fingerprint still named this tree's sources. The fingerprint covers every file the compiler can read under `native/cmd` (`.go`, assembly, a `.syso`, an embedded asset) plus `native/go.mod`/`go.sum`. A binary whose marker, build record or recorded digest disagrees with the tree is refused before anything is uploaded. Since 0.2.4 each one carries no VCS stamp (`-buildvcs=false`) and no build path (`-trimpath`), so `go version -m` reports the module as `(devel)` rather than naming a commit — a stamp read from the checkout the build ran in named the wrong commit on the 0.2.0–0.2.3 builds.
+- **Seal before you tag.** After `npm run native:all`, run `npm run native:seal` and commit
+  `native/builds.lock.json` with the release: that file is the record `release-digest` compares the
+  shipping bytes against, and it is the only digest copy that is not sitting in the gitignored directory
+  it vouches for (see "What the gates themselves were checked against"). A tag whose `release-digest` job
+  disagrees with the committed seal is a stop-and-read, not a warning to suppress — it means the bytes CI
+  built are not the bytes somebody recorded, which after 2026-12-31 the job says by name. CI's macOS job
+  seals its own download before running the suite, because a different toolchain is expected to produce
+  different bytes and a green suite must not depend on which runner built them. Read the point honestly: `--seal` will seal any
+  directory whose own `builds.json` agrees with it, so it is no defence against whoever runs it — the
+  defence is that sealing changes a *committed* file, that a re-seal prints every name and both digests,
+  and that a release diff nobody wanted is a release nobody should tag.
 - **A tag is what CI verifies — after the packages are out.** Pushing a `v*` tag runs the whole suite and, in a `release-digest` job, reuses the five builds the `native` job made and prints `SHA256SUMS` (the source fingerprint and each binary's digest) with the same script the releasing machine runs. `npm publish` happens before that push, so the tag's file is the *confirmation*, not the gate: the release step that can still stop anything is the local `node scripts/release-digest.mjs > /tmp/SHA256SUMS.v<version>` run in the release line below, and its output must be compared with the tag's job before declaring the release done. A mismatch means the published bytes did not come from this tree — deprecate the version (npm will not let the number be reused) and say so in the release notes. `npm publish --provenance` would say it cryptographically, but it needs a public repository or a paid plan, and this one has neither.
 - **What can be checked, and what CI checks.** Anyone can rebuild with `go run`/`npm run native:all` and run `out=$(gofmt -l .) && test -z "$out" && go vet ./... && go test ./...` in `native/` — the formatting check is not decoration: `gofmt -l` exits 0 whether or not it lists a file, so the list must be empty for the command to mean anything (`main_test.go` had been unformatted since it was written, 2026-12-10), where the proxy's tests pin what it sends and how it decides (the forwarded hosts and headers, the proxy decision, the last-address dialer). Every release also ships the source in the package, so the code the binary was built from is readable side by side. CI's `native` job builds all five targets from the same source with the same toolchains and refuses a binary whose `DefaultGODEBUG` differs from its platform sidecar's; it uploads the result for the `tarball`, Windows and macOS jobs to install and run — the binaries in CI are not the ones published (they are built on the releasing machine and the gates read `builds.json`), so a user who wants to verify what they installed must rebuild and compare the digest. The gate also installs the packed main package into a scratch project through a registry served from a local directory, and requires that install to land exactly this machine's platform package and that the plugin starts it: a bare unpack cannot show that, and the release that shipped five builds in one package shipped for two minor versions because nothing checked the install path.
 
@@ -388,6 +399,92 @@ naming which rule answered, and `scrub` serves three roads, so it makes no claim
 Finally, the sign-in page's `/send` had a cooldown that a vendor refusal gave back and no lifetime
 bound — one solved captcha replayed the route 100 times and the vendor answered 100 times, with no
 429 — so `maxSends` spends an attempt per refusal, the way `/verify`'s budget always has.
+
+### What the gates themselves were checked against (2026-12-31 review)
+
+A lane read `scripts/` instead of `lib/`, and planted a defect in each gate's subject to see whether
+the gate notices. Ten findings, all closed; the two that mattered were about the gates vouching for
+themselves.
+
+**`release-digest` used to read its own evidence out of the directory it was attesting.**
+`native/bin/builds.json` lives *in* `native/bin`, which is gitignored: flipping a byte in two of the
+five builds and writing the new sha256 back into that manifest made `--check --strict`,
+`--buildinfo`, `release-digest`, `native-packages --check` and the tarball gate's install half all
+pass — the script printed a `SHA256SUMS` stating this tree's source over bytes no gate had ever
+compared to a record outside the directory. `native/builds.lock.json` is the copy that is committed:
+`npm run native:seal` (`build-native.mjs --seal`) writes it from a directory that already passes its
+own manifest and `inspectTarget`, and `release-digest` refuses any byte that disagrees with it, after
+its named checks so a directory with a specific fault still reports that fault first. What this does
+*not* buy is stated rather than implied: a commit that changes the binaries and the lock together is
+invisible to every local check, and the outside anchor for the bytes that actually shipped is the
+registry's own integrity, which `native-packages` compares once a version is published.
+
+**A publish could report a match it never computed.** `packIntegrity` returns "" when npm is missing,
+when `npm pack --dry-run` fails (the repository's own cache-lock note) or when npm changes its JSON
+shape — and `publishPlan` read an empty local digest as "the registry already holds this build's
+digest", so a run could print `published 5 package(s) at 0.3.5` over bytes that were somebody else's.
+An unreadable local digest is now `unverified`: the package is not published again (npm refuses a
+second 0.3.5) and the run stops and says that nothing was compared. A registry that states no digest
+is still answered on the version alone, as `landed()` is — the two "no digest" answers are different,
+and that difference is the finding.
+
+Three smaller ones, same shape. `native-packages --check` asked `statSync` about `bin/<build>`, which
+follows a symlink, and never listed the directory: a symlink read as a staged build, and a *second*
+build riding along inside the same `bin` (npm packs the entry, so the darwin tarball grew by a linux
+binary and the check still said `present`). It now lstats the file and requires `bin` to hold exactly
+the one name the package states. The exec-bit question was skipped on Windows, which is the platform
+where the answer is least readable, so the mode is now read from `npm pack --dry-run --json` before
+anything is uploaded — the same number on every machine, and "npm did not answer" is a refusal rather
+than a pass. `build-native --check` also refuses a symlinked build now, and the dead post-loop
+`if (!sawGo) return 2` in its `--buildinfo` pass is gone: a target whose toolchain cannot answer
+already returned inside the loop, so the guard was an unreachable ok branch of exactly the kind this
+repository documents elsewhere.
+
+The sweep driver had the bug the repository's own traps warn about: `runCase` restored the file in a
+`finally` that sat on the *second* child, so a mutation that broke syntax returned from the first
+catch and left the mutant in place; the next case read it as its baseline, its own "restore" wrote it
+back, and both a poisoned `RED` and a poisoned `GREEN` disappeared from the tally that the docs quote.
+One `try` now covers both children, and the driver refuses an argument it does not know and a
+`--group` that selects nothing (both used to exit 0, `--auditt` running the ordinary sweep and
+printing a tally that looked like the audit's answer). `runCase` is exported so a row can plant a
+syntax-breaking mutation and assert the file came back — which is what the fix needed and what no
+number of prose in AGENTS.md could substitute.
+
+What the gate audit did *not* find: `release-digest` refuses a missing manifest, another tree's
+manifest, a sixth `codar-proxy-*` and a directory named like a build; `build-native --check` refuses
+stale builds and stray targets; `catalog.mjs --check` refuses a single changed field, a hand-added
+field and an empty answer; the audit reports `UNDECLARED`, `PHANTOM` and `DRIFT`; and the proxy
+environment agrees on both roads and both runtimes — `guardedFetch` and the Go proxy leave a
+user-named `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` alone, where a bare `fetch(new Request(url))` on Bun
+sends the credential to it.
+
+### The day's wait, and how long an answer may hold (2026-12-31 review)
+
+Two ceilings, one number: a check-in's stated wait is trusted up to 26 hours and nothing more.
+The endpoint's own answers say so — two consecutive `until` values exactly 24.00 h apart,
+`retry_after` measured ≈ 23 h — and `until` is "the moment this answer stops holding", so the old
+ceiling of a week let 「今天已领」 sit on the card for six days that each reopened in 24 hours: up to six
+claims lost, every one of them stated as landed. A row said the wrong thing out loud for a week
+("a wait the window can produce — up to a week — is handed on as it is"), which is the shape this loop
+has learned to read as a pinned bug rather than a decision; the row now pins 23 hours as handed on and
+six days as refused, and the ceiling is the day's. The cheap side is one extra ask half an hour later.
+
+The same review closed the other half of the disagreement. Every refusal road that wrote 「（约 N 后可重试）」
+on the card returned *no* `until`, so magpie re-asked on its own cadence while the sentence promised a
+wait — the two halves of one answer saying different things, on four statuses and on both the 2xx and
+the error branch. Each of them now carries the same clamped number: `waitHeld(secs)` on the error
+branch, `heldCard`/`heldDeep` on the 2xx one, and a row for each of the three depths. A refusal that
+names no wait still carries none: it settles nothing, which is the older row's point and still holds.
+
+### What the 307 stop costs
+
+Stopping the replay of a body at a `307`/`308` makes the two transports agree, and it also makes a
+vendor that legitimately 307-redirects a POST unreachable on *both* roads where the fallback used to
+land it. Every write in the plugin is a POST — login, refresh, points, check-in, the SMS send, the QR
+scene — so the narrowing is worth naming rather than burying: the bodiless half of Go's behaviour is
+kept (a `307` after a GET still follows, and a `302`/`303` after a POST still becomes a GET), and no
+live answer of the redirecting shape has ever been seen. It is recorded in AGENTS.md as a known
+unknown, because "consistent with the proxy" and "correct about the vendor" are two different claims.
 
 ## After a release
 Two things a user can meet that the suite cannot see, because both are about a
@@ -632,9 +729,9 @@ its generator, the tarball gate, the build script and the platform-package
 stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
-the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 55.0% of the unpacked
-package (1,519,152 B of its 2,763,435 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
-1,519,152 B against 2,763,446 B instead — so compare a run against itself, not against this sentence) and no user imports them.
+the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.9% of the unpacked
+package (1,538,611 B of its 2,804,474 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
+1,538,611 B against 2,804,485 B instead — so compare a run against itself, not against this sentence) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are

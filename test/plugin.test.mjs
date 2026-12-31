@@ -3536,17 +3536,32 @@ test("a wait the daily window cannot produce gets the trust floor, not a time ha
     assert.doesNotMatch(r.message, /年|2058|11574 天/, "and the card does not repeat the number it cannot use")
   }
 
-  // a wait the window can produce — up to a week — is handed on as it is
+  // A wait inside the rolling day is handed on as it is. The row below used to
+  // pin six days as "a wait a daily window can name": the day rolls 24 hours
+  // (two consecutive answers exactly 24.00 h apart, retry_after measured ≈ 23 h),
+  // so a six-day `until` beside 「今天已领」 means magpie does not ask again for six
+  // days that each reopen in 24 hours — up to six claims lost, every one of them
+  // stated as landed. That is the expensive side, and the ceiling that let it
+  // through was a week (2026-12-31 review): it is a day and a bit now.
   const before = Date.now()
   const near = await withFetch(
+    {
+      "/v1/gettoken": { body: { code: 200, token: 500, agent_token: 0 } },
+      "/v1/daily-sign": { body: { code: 400, message: "24小时内仅可领取一次", data: { retry_after: 23 * 3600 } } },
+    },
+    async () => p.auth.checkin(auth),
+  )
+  assert.ok(near.until >= before + 23 * 3600 * 1000 && near.until <= Date.now() + 23 * 3600 * 1000, "23 hours is the window this endpoint states")
+  assert.match(near.message, /23 小时后可再领/)
+  const weekAgo = await withFetch(
     {
       "/v1/gettoken": { body: { code: 200, token: 500, agent_token: 0 } },
       "/v1/daily-sign": { body: { code: 400, message: "24小时内仅可领取一次", data: { retry_after: 6 * 24 * 3600 } } },
     },
     async () => p.auth.checkin(auth),
   )
-  assert.ok(near.until >= before + 6 * 24 * 3600 * 1000 && near.until <= Date.now() + 6 * 24 * 3600 * 1000, "six days is a wait a daily window can name")
-  assert.match(near.message, /6 天后可再领/)
+  assert.ok(weekAgo.until > Date.now() && weekAgo.until <= Date.now() + 31 * 60 * 1000, "six days is not: the floor, and the day stays open to asking")
+  assert.doesNotMatch(weekAgo.message, /6 天后可再领/, "the card does not promise a wait the schedule will not keep")
 
   // …and a wait spelled as a JS literal is not a wait the vendor stated. `Number` reads
   // "0x48C20" as 298016 — 3 days 10 hours, a window this endpoint's own answers never produce
@@ -4820,6 +4835,59 @@ test("the transport's own refusals reach the card as words, not as its error cod
     async () => p.auth.checkin(auth),
   )
   assert.match(gated.message, /host not allowed/, "a gate sentence still names the gate that refused")
+
+  // The same road, and the reason the site is a scrubber and not the raw string.
+  // A plain-text body is echoed to the card — that was the 2026-11-29 fix — and
+  // the sentence the proxy cannot parse is a net/url error quoting a `Location`
+  // with a credential in it. Reverting `scrubLine(text.trim())` to `text.trim()`
+  // left the whole suite green when the fix landed, which is how this row exists
+  // (2026-12-31 re-review): the claim was in the commit message and in three
+  // documents, and nothing could turn red for it.
+  const leaky = await withFetch(
+    {
+      "/v1/gettoken": { body: { code: 200, token: 9, agent_token: 0 } },
+      "/v1/daily-sign": new Response("网关错误：token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtZSJ9.ffffffffffffffffffffffffffffffff failed", {
+        status: 502,
+        headers: { "content-type": "text/plain" },
+      }),
+    },
+    async () => p.auth.checkin(auth),
+  )
+  assert.match(leaky.message, /网关错误/, "the sentence the body states is still the sentence shown")
+  assert.doesNotMatch(leaky.message, /eyJ|ffff/, "and a credential-shaped run in it is cut before the card sees it")
+
+  // …and the site itself, asked directly. The check-in hook scrubs its message
+  // again on the way out, so the row above stays green with the refusal site's
+  // `scrubLine` removed — which is why the fix was unpinnable where it was shown:
+  // two guards on one road, and a row that only the outer one can see (2026-12-31
+  // re-review). `request` has no second guard, so this names the rule.
+  await assert.rejects(
+    () =>
+      request("https://api.kuaipaper.com/v1/points", {
+        fetchImpl: answer(
+          502,
+          "failed to parse Location header \"https://api.kuaipaper.com/x?code=123456\" : invalid character",
+        ),
+      }),
+    (e) => /Location header/.test(e.message) && !/123456/.test(e.message) && !/api\.kuaipaper\.com\/x/.test(e.message),
+    "the refusal site echoed the quoted header instead of scrubbing it",
+  )
+  await assert.rejects(
+    () =>
+      request("https://api.kuaipaper.com/v1/points", {
+        fetchImpl: answer(502, "upstream rejected the bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtZSJ9.ffffffffffffffffffffffffffffffff"),
+      }),
+    (e) => /upstream rejected the bearer/.test(e.message) && !/eyJ|ffff/.test(e.message),
+    "the refusal site passed a credential-shaped run through to the caller",
+  )
+  // The sentence road itself, so a proxy sentence reaching any other sink is cut
+  // the same way (the site above is one of three callers of `scrub`).
+  assert.doesNotMatch(
+    scrub('failed to parse Location header "https://api.kuaipaper.com/x?code=123456" : invalid character', ""),
+    /code=123456|:\/\//,
+    "scrub leaves a quoted address in place",
+  )
+  assert.match(scrub("限流 rate 已解除", ""), /限流/, "and a sentence with no address is left alone")
 })
 
 test("the plugin's timeouts land before magpie's own deadlines", () => {
@@ -6831,8 +6899,9 @@ test("the six promises no test used to pin", async () => {
   )
   assert.match(zero.balance, /0 点/, "a spent account reads as spent, not as unknown")
   assert.equal(zero.windows.find((w) => w.name === "点数余额").balance, 0)
-  // 3. the week ceiling on a check-in wait: a week is sayable, a second past
-  //    it is not (a rolling 24-hour day cannot produce it).
+  // 3. the ceiling on a check-in wait: the day is sayable, a number past it is
+  //    not (a rolling 24-hour day cannot produce one, and honouring it would
+  //    settle six days that reopen every morning — 2026-12-31 review).
   const wait = async (secs) => {
     const r = await withFetch(
       {
@@ -6843,12 +6912,29 @@ test("the six promises no test used to pin", async () => {
     )
     return r
   }
-  const week = await wait(7 * 24 * 3600)
-  assert.match(week.message, /7 天后可再领/, "exactly a week is a wait the window can name")
-  assert.ok(week.until > Date.now() + 6 * 24 * 3600 * 1000, "and it is handed on")
-  const past = await wait(7 * 24 * 3600 + 1)
-  assert.doesNotMatch(past.message, /天后可再领/, "one second past the week is not a time this answer can hold on")
+  const day = await wait(25 * 3600)
+  assert.match(day.message, /1 天 1 小时后可再领/, "a day and an hour is a wait this window can name")
+  assert.ok(day.until > Date.now() + 24 * 3600 * 1000, "and it is handed on")
+  const past = await wait(26 * 3600 + 1)
+  assert.doesNotMatch(past.message, /天后可再领/, "past the day and a bit it is not a time this answer can hold on")
   assert.ok(past.until <= Date.now() + 31 * 60 * 1000, "it falls to the trust floor")
+  // …and a refusal that says how long it lasts has to say it twice: the same
+  // number was printed on the card as 「约 1 小时后可重试」 with no `until`, so the
+  // host re-asked half an hour later on its own cadence and the promise and the
+  // schedule disagreed (2026-12-31 review).
+  const throttled = await withFetch(
+    {
+      "/v1/gettoken": { body: { code: 200, token: 500, agent_token: 0 } },
+      "/v1/daily-sign": () => new Response(JSON.stringify({ code: 429, message: "请求过于频繁" }), {
+        status: 429,
+        headers: { "content-type": "application/json", "retry-after": "3600" },
+      }),
+    },
+    async () => p.auth.checkin(auth),
+  )
+  assert.equal(throttled.outcome, "failed", "an hour of throttling is not a day landed")
+  assert.match(throttled.message, /1 小时后可重试/, "the card says an hour")
+  assert.ok(throttled.until >= Date.now() + 55 * 60 * 1000 && throttled.until <= Date.now() + 3600 * 1000, "and the schedule keeps it")
   // 4. a vendor name a card can hold: no longer than 120 characters.
   const long = catalogOf({ data: [{ id: "m", display_name: "名".repeat(300), protocol: { type: "openai_chat_completions" } }] })
   assert.equal(long[0].name.length, 120, "an endless vendor name is cut to what a card reads")
@@ -8036,6 +8122,21 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // the bracket is not a narrower reading of the same clause: it takes the same lifts
     // (2026-12-27 re-review: 「限流基本正常」 was an aside while 「限流（基本正常）」 refused)
     ["a channel closed", { code: 200, message: "签到成功，限流（通道已关闭）" }, "claimed"],
+    // 拦截 is the verb this condition performs, not one of its nouns: 拦截 in
+    // LIMIT_NOUNS let the lift head name it, so a bracket saying "interception is
+    // normal" read as an aside — the opposite of the bare-verb veto above, and the
+    // reading the sweep had been told was an arm shadow when it was load-bearing
+    // (2026-12-31 re-review). A machinery noun beside a lift verb still lifts:
+    // 「（拦截规则已关闭）」 above.
+    ["interception stated normal", { code: 200, message: "签到成功，限流（拦截正常）" }, "failed"],
+    ["interception stated controllable", { code: 200, message: "签到成功，限流（拦截可控）" }, "failed"],
+    ["the interception rule stated normal", { code: 200, message: "签到成功，限流（拦截规则正常）" }, "failed"],
+    // …and the rule named after the verb does not buy the lift back either:
+    // 「（规则已关闭）」 lifts, 「（拦截规则已关闭）」 refuses, because the bracket still
+    // says the blocking verb. That is the cheap side of a sentence nobody has
+    // seen from the vendor, pinned as measured (2026-12-31 re-review).
+    ["the interception rule closed", { code: 200, message: "签到成功，限流（拦截规则已关闭）" }, "failed"],
+    ["the rule closed, no verb", { code: 200, message: "签到成功，限流（规则已关闭）" }, "claimed"],
     ["a five-character noun prefix", { code: 200, message: "签到成功，限流（风控黑名单未命中）" }, "claimed"],
     // the clause arm reads a passive lift (「限流已被解除」); the bracket takes it too, and a
     // longer own noun does not stop being this noun's own (2026-12-27 re-review)
@@ -9356,7 +9457,11 @@ test("the readings no test used to pin, spelled out one by one", () => {
   assert.equal(secsOf("3600"), 3600, "a number spelled as a string is one")
   assert.equal(secsOf(3600), 3600)
   // the check-in's week ceiling, at the instant it bites
-  assert.equal(checkinWaitSecs(7 * 24 * 3600), 7 * 24 * 3600, "exactly a week is a wait this window can name")
+  // The ceiling is the day's, not a week's: past a day and a bit a rolling
+  // 24-hour window cannot produce the number, and honouring it would settle six
+  // reopenable days (2026-12-31 review, which also found the row below pinning it).
+  assert.equal(checkinWaitSecs(26 * 3600), 26 * 3600, "a day and two hours is a wait this window can name")
+  assert.equal(checkinWaitSecs(26 * 3600 + 1), 0, "one second past it is not")
   assert.equal(checkinWaitSecs(7 * 24 * 3600 + 1), 0, "one second past it is not")
 
   // humanSecs' own ceiling: the last second both ends accept is said, the
@@ -11612,7 +11717,7 @@ test("a wait the gateway stated on a 2xx answer still reaches the card", async (
 test("a Retry-After is read only when it is a number or an HTTP date, and never clamped", () => {
   const { headerWaitOf } = testables
   assert.equal(retryAfterOf("3600"), 3600)
-  assert.equal(retryAfterOf("604800"), 604800, "exactly a week is still a wait the day can name")
+  assert.equal(retryAfterOf("93600"), 93600, "a day and two hours is still a wait the header can name")
   assert.equal(retryAfterOf("604801"), 0, "past a week is not a wait this day can produce, not a clamped week")
   assert.equal(retryAfterOf("3600.5"), 0, "a fractional value is not a number of seconds and is not a date")
   assert.equal(retryAfterOf("tomorrow"), 0, "a word is neither")
@@ -13897,7 +14002,14 @@ test("the same refusal is read the same way whatever HTTP status carries it", as
     for (const message of ["请求过于频繁，请稍后重试", "系统维护中", "You have not already claimed today"]) {
       const refused = await read({ code: 200, message, data: { code: "already_claimed", retry_after: 3600 } }, status)
       assert.equal(refused.outcome, "failed", `${message} beside the word code is a failure (HTTP ${status})`)
-      assert.equal(refused.until, undefined, `and no day is settled (HTTP ${status})`)
+      // The refusal is still not a day settled — no `done`, no 今天已领 — but it now
+      // carries the wait it states. It used to carry nothing, so the card read
+      // 「2 分钟后可重试」 while magpie re-asked on its own half-hour cadence: the
+      // sentence and the schedule disagreed, and the sentence was the vendor's
+      // (2026-12-31 review). Bounded above by the same ceiling the day uses, so a
+      // stated three days cannot suppress the ask for three days.
+      assert.ok(refused.until >= Date.now() + 3500 * 1000 && refused.until <= Date.now() + 3600 * 1000 + 5000, `the wait it stated is the wait it holds (HTTP ${status})`)
+      assert.doesNotMatch(refused.outcome, /done/, "and it is still not a day landed")
     }
   }
 })
@@ -14033,20 +14145,28 @@ test("a denial in any field vetoes the day, and a refusal beside it does too", a
       },
       async () => p.auth.checkin(auth),
     )
+  // [label, body, stated wait]: a refusal that names no wait settles nothing, and
+  // one that names an hour holds an hour and no more — the sentence and the
+  // schedule are the same answer now (2026-12-31 review).
   const cases = [
-    ["a denial in error.message", { code: 200, message: "24小时内仅可领取一次", error: { message: "Check-in successful? No, not yet" } }],
-    ["a denial in detail.message", { code: 200, message: "24小时内仅可领取一次", detail: { message: "You have not already claimed today" } }],
-    ["a denial in msg", { code: 200, message: "24小时内仅可领取一次", msg: "Check-in successful? No, not yet" }],
-    ["a denial beside a success word", { code: 200, message: "签到成功", error: { message: "Check-in successful? No, not yet" } }],
-    ["a refusal beside the day's statement at depth", { code: 200, message: "失败", data: { code: 400, message: "24小时内仅可领取一次", retry_after: 3600 } }],
-    ["a denial beside the day's statement at depth", { code: 200, message: "Check-in successful? No, not yet", data: { code: 400, message: "24小时内仅可领取一次", retry_after: 3600 } }],
-    ["retry advice beside the day's statement at depth", { code: 200, message: "请稍后再试", data: { code: 400, message: "24小时内仅可领取一次", retry_after: 3600 } }],
+    ["a denial in error.message", { code: 200, message: "24小时内仅可领取一次", error: { message: "Check-in successful? No, not yet" } }, 0],
+    ["a denial in detail.message", { code: 200, message: "24小时内仅可领取一次", detail: { message: "You have not already claimed today" } }, 0],
+    ["a denial in msg", { code: 200, message: "24小时内仅可领取一次", msg: "Check-in successful? No, not yet" }, 0],
+    ["a denial beside a success word", { code: 200, message: "签到成功", error: { message: "Check-in successful? No, not yet" } }, 0],
+    ["a refusal beside the day's statement at depth", { code: 200, message: "失败", data: { code: 400, message: "24小时内仅可领取一次", retry_after: 3600 } }, 3600],
+    ["a denial beside the day's statement at depth", { code: 200, message: "Check-in successful? No, not yet", data: { code: 400, message: "24小时内仅可领取一次", retry_after: 3600 } }, 3600],
+    ["retry advice beside the day's statement at depth", { code: 200, message: "请稍后再试", data: { code: 400, message: "24小时内仅可领取一次", retry_after: 3600 } }, 3600],
   ]
-  for (const [label, body] of cases) {
+  for (const [label, body, stated] of cases) {
     for (const status of [200, 400, 409, 500]) {
       const got = await read(body, status)
       assert.equal(got.outcome, "failed", `${label} is a failure over HTTP ${status}, not ${got.outcome}: ${JSON.stringify(body)}`)
-      assert.equal(got.until, undefined, `${label} settles no day over HTTP ${status}`)
+      if (!stated) assert.equal(got.until, undefined, `${label} settles no day over HTTP ${status}`)
+      else
+        assert.ok(
+          got.until >= Date.now() + (stated - 120) * 1000 && got.until <= Date.now() + stated * 1000 + 5000,
+          `${label} holds the wait it stated over HTTP ${status}: ${got.until}`,
+        )
     }
   }
 })

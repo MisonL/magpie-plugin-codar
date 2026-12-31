@@ -25,7 +25,7 @@
 // must carry for the packages to be reached.
 
 import { spawnSync } from "node:child_process"
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -168,6 +168,29 @@ export function checkPackages({ dir, version, targets = buildTargets, bin = null
     } catch {
       return { name: p.name, state: "broken", reason: `bin/${p.file} missing` }
     }
+    // A staged build is a file the packer will copy, not a pointer: `statSync`
+    // follows a link, and npm packs the target's bytes from wherever it points,
+    // so a symlink read as the platform's build (2026-12-31 review, from the same
+    // shape --check already refuses in native/bin).
+    let self
+    try {
+      self = lstatSync(join(where, "bin", p.file))
+    } catch {
+      return { name: p.name, state: "broken", reason: `bin/${p.file} cannot be lstat'ed` }
+    }
+    if (!self.isFile()) return { name: p.name, state: "broken", reason: `bin/${p.file} is a link, not a staged file` }
+    // And the directory holds exactly that one file. A second build next to it
+    // is packed too — npm packs the whole `bin` entry — so a linux binary
+    // riding along in the darwin package passed the check (measured: the pack
+    // grew by 6.2 MB) while `--check` still said `present` (2026-12-31 review).
+    let binRows = []
+    try {
+      binRows = readdirSync(join(where, "bin"))
+    } catch {
+      return { name: p.name, state: "broken", reason: "no bin directory" }
+    }
+    const extra = binRows.filter((n) => n !== p.file)
+    if (extra.length) return { name: p.name, state: "broken", reason: `bin holds ${extra.join(", ")} beside ${p.file}` }
     if (stat.size < 4096) return { name: p.name, state: "broken", reason: `bin/${p.file} only ${stat.size} bytes` }
     if (process.platform !== "win32" && (stat.mode & 0o111) === 0) return { name: p.name, state: "broken", reason: `bin/${p.file} not executable` }
     // With the build directory in hand, the staged file must BE that build:
@@ -393,6 +416,24 @@ function main(argv) {
   // the registry holds with these bytes are done; the rest are published now
   // (2026-11-28 review).
   if (plan.skip.length) console.log(`already published with this build's digest: ${plan.skip.join(", ")}`)
+  if (plan.unverified.length) {
+    // Stop rather than claim a comparison that never happened: an operator must see that this
+    // run did not check what the registry holds.
+    throw new Error(
+      `native-packages: ${plan.unverified.join(", ")} is already in the registry and this build's digest could not be read ` +
+        "(npm not on PATH, a locked npm cache, or a new npm pack --json shape). Nothing was compared and nothing published; " +
+        "make npm answer and re-run, or verify the published integrity by hand.",
+    )
+  }
+  // Before anything is uploaded: the binary has to ship executable. Read from
+  // the tarball npm would write, not from this machine's stat, so a release made
+  // on Windows is asked the same question as one made here (2026-12-31 review).
+  const modes = modeProblems(wrote.map((p) => ({ name: p.name, file: `bin/${p.file}`, mode: packModes(p.dir, `bin/${p.file}`) })))
+  if (modes.length) {
+    console.error(`native-packages: nothing was published:`)
+    for (const m of modes) console.error(`  ${m}`)
+    return modes.some((m) => m.includes("npm did not say")) ? 2 : 1
+  }
   for (const p of wrote.filter((p) => plan.pending.includes(p.name))) {
     // --access public: a scoped name defaults to private, and these are
     // unscoped, but the flag is what npm documents for a first publish.
@@ -451,6 +492,53 @@ function main(argv) {
 // would write, and writes nothing). An answer this cannot read is "" — the
 // publish fallback then checks the version alone, as before, rather than
 // refusing a release over a tool that did not speak.
+// packedOf reads what `npm pack --dry-run --json` says about one staged
+// package: its integrity and, since 2026-12-31, the mode each file would ship
+// with. The mode is the half the exec-bit question needs. `checkPackages` asks
+// the file's own mode and skips the question on Windows, because a Windows
+// `stat` mode means nothing here — which left the actual failure unguarded: a
+// release made on Windows would have staged all five builds without an exec bit
+// in the tarball, which is the 0.2.1 bug the chmod in stagePackages exists to
+// prevent, and no check would have said so. npm records the mode it packs, and
+// that is the same on every platform, so the publish path now reads it from
+// there. An npm that does not answer is "" / null, and the publish refuses.
+const packedOf = (dir) => {
+  const argv = ["pack", "--dry-run", "--json"]
+  const shell = process.platform === "win32"
+  const out = shell
+    ? spawnSync(["npm", ...argv].join(" "), { cwd: dir, encoding: "utf8", shell: true })
+    : spawnSync("npm", argv, { cwd: dir, encoding: "utf8" })
+  if (out.status !== 0) return null
+  try {
+    const said = JSON.parse(String(out.stdout ?? "").trim())
+    const one = Array.isArray(said) ? said[0] : said
+    return one ?? null
+  } catch {
+    return null
+  }
+}
+
+// modeProblems is the guard as a question, so a row can ask it about a tarball
+// this machine cannot build: an exec bit is what the runtime needs, and "npm did
+// not say" is not "npm said it is fine".
+export const modeProblems = (rows) => {
+  const problems = []
+  for (const { name, file, mode } of rows) {
+    if (mode === null || mode === undefined) problems.push(`${name}: npm did not say what mode ${file} ships with`)
+    else if ((mode & 0o111) === 0) problems.push(`${name}: ${file} would ship at ${(mode & 0o777).toString(8)}, without an exec bit`)
+  }
+  return problems
+}
+
+export const packModes = (dir, file) => {
+  const one = packedOf(dir)
+  const rows = Array.isArray(one?.files) ? one.files : []
+  const hit = rows.find((r) => String(r?.path ?? "").replace(/^\//, "") === file)
+  if (!hit) return null
+  const mode = typeof hit.mode === "number" ? hit.mode : Number.parseInt(String(hit.mode ?? ""), 8)
+  return Number.isFinite(mode) ? mode : null
+}
+
 export const packIntegrity = (dir) => {
   const argv = ["pack", "--dry-run", "--json"]
   const shell = process.platform === "win32"
@@ -475,20 +563,34 @@ export const packIntegrity = (dir) => {
 // version cannot be published again); one it holds with another digest is a
 // conflict nothing can repair (npm refuses to overwrite a version), and the run
 // stops before uploading anything. A registry that states no digest is answered
-// on the version alone, as landed() is (2026-11-28 review).
+// on the version alone, as landed() is (2026-11-28 review). What may NOT be read as a match is
+// our own side being unreadable: packIntegrity returns "" when npm is not on PATH, when
+// npm pack --dry-run fails (this repository's own cache-lock note) or when npm changes its JSON
+// shape — and a run that computed no digest reported "already published with this build's digest"
+// over whatever bytes the registry held, calling somebody else's build ours (2026-12-31 review).
+// An unreadable local digest is unverified, and the publish stops on it.
 export const publishPlan = (wrote, taken, digests, integrityOf = () => "") => {
   const skip = []
   const conflicts = []
+  const unverified = []
   for (const name of taken) {
     const want = integrityOf(name) || ""
     const got = (digests ?? {})[name] ?? ""
-    if (want && got && want !== got) conflicts.push({ name, got, want })
+    if (!want) {
+      // Nothing to compare with. The version cannot be published again, but no run may say the
+      // bytes already there are these bytes.
+      unverified.push(name)
+      continue
+    }
+    if (got && want !== got) conflicts.push({ name, got, want })
     else skip.push(name)
   }
+  const held = [...skip, ...unverified]
   return {
     skip,
     conflicts,
-    pending: wrote.map((p) => p.name).filter((name) => !skip.includes(name)),
+    unverified,
+    pending: wrote.map((p) => p.name).filter((name) => !held.includes(name)),
   }
 }
 

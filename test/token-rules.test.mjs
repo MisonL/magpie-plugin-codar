@@ -5,8 +5,10 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { spawnSync } from "node:child_process"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 // The sweep's audit is a child process: state its budget and then a larger one for the test
 // that waits on it, as this repository's rule about children requires (Bun gives a test 5 s and
@@ -196,7 +198,7 @@ test(
       ? false
       : "the packed package carries no scripts/member-sweep.mjs; the audit guard runs in a checkout",
   },
-  () => {
+  async () => {
   // The words that name a dead sign-in lived in six places with five lists:
   // `token_invalid` was in three of them and in none of the others, so a
   // renewal refused with that word was a plain failure on one path and an
@@ -255,6 +257,52 @@ test(
     )
     assert.match(child.stdout, /audit holes 0 over (\d+) parsed groups \((\d+) declared\)/, "it says how much it actually looked at")
     assert.match(child.stdout, /(covered|SKIPPED)/, "and it distinguishes covered groups from structural ones")
+    // The driver's own two rules, both measured by a lane rather than asserted in
+    // prose (2026-12-31 review).
+    //
+    // One: a mutation that breaks the syntax has to put the file back. The first
+    // version returned from the `node --check` catch before the restore, so the
+    // leftover became the next case's baseline and both its RED and its GREEN
+    // described a tree the repository does not have.
+    const { runCase } = await import("../scripts/member-sweep.mjs")
+    const drv = mkdtempSync(join(tmpdir(), "codar-sweep-driver-"))
+    try {
+      mkdirSync(join(drv, "test"), { recursive: true })
+      writeFileSync(join(drv, "test", "plugin.test.mjs"), 'import { test } from "node:test"\ntest("probe", () => {}\n')
+      const file = join(drv, "x.mjs")
+      const original = "export const re = /(a|b)/\n"
+      writeFileSync(file, original)
+      const broken = runCase(drv, "x.mjs", (t) => t.replace("re = /(a|b)", "re = //;"), "probe")
+      assert.equal(broken.status, "SYNTAX", "a mutation that does not compile is named, not silently skipped")
+      assert.equal(readFileSync(file, "utf8"), original, "and the file it mutated came back whole")
+      // The property is the file, not the child's verdict: under Bun the child
+      // `--test` does not take --test-name-pattern, so the same case reports
+      // RED-NOROW there and GREEN here. What both runtimes must show is that the
+      // second case did not inherit the first one's mutant — it read a file that
+      // compiled, which is what the leftover used to prevent.
+      const next = runCase(drv, "x.mjs", (t) => t.replace("(a|b)", "(b)"), "probe")
+      assert.notEqual(next.status, "SYNTAX", `the case after a syntax break saw a broken file: ${JSON.stringify(next)}`)
+      assert.equal(readFileSync(file, "utf8"), original, "and it too left the file as it found it")
+      // Two: an argument the driver does not know is refused, and so is a
+      // selection that names nothing. `--auditt` used to run the ordinary sweep,
+      // and `--group nope` printed an empty tally with exit 0.
+      const stray = spawnSync(process.execPath, ["scripts/member-sweep.mjs", "--auditt"], {
+        cwd: new URL("..", import.meta.url),
+        encoding: "utf8",
+        timeout: AUDIT_MS,
+        env: { ...process.env, CODAR_OFFLINE: "1" },
+      })
+      assert.equal(stray.status, 2, `an unknown sweep flag ran a sweep: ${stray.stdout.slice(0, 200)}`)
+      const nothing = spawnSync(process.execPath, ["scripts/member-sweep.mjs", "--group", "no-such-group"], {
+        cwd: new URL("..", import.meta.url),
+        encoding: "utf8",
+        timeout: AUDIT_MS,
+        env: { ...process.env, CODAR_OFFLINE: "1" },
+      })
+      assert.equal(nothing.status, 2, `a group that selects nothing exited ${nothing.status}: ${nothing.stdout.slice(0, 200)}`)
+    } finally {
+      rmSync(drv, { recursive: true, force: true })
+    }
   const pluginCode = plugin.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n")
   assert.equal(/token_expired|invalid_token/.test(pluginCode), false, "index.mjs keeps its own copy of the list")
 })

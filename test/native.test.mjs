@@ -9,7 +9,7 @@ import { execFile, execFileSync, spawn, spawnSync } from "node:child_process"
 import { test } from "node:test"
 import { createServer } from "node:net"
 import { createServer as createServer2 } from "node:http"
-import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
+import {appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync} from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -837,30 +837,39 @@ test("a bodiless status is complete at the head, and a bad length fails fast", N
     await low.close()
   }
 
-  // Transfer-Encoding is a list of codings and only *chunked* as the last one
-  // frames the body: a substring test took "xchunked" for chunked, dropped the
-  // Content-Length beside it and read the answer as a chunk stream that is not
-  // one (2026-12-31 review; net/http's readTransfer is the rule being mirrored).
-  const te = await listen((r, socket) => {
-    socket.on("error", () => {})
-    socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: xchunked\r\nContent-Length: 7\r\n\r\n{\"a\":1}")
-  })
-  try {
-    const ans = await request(te.path, { timeoutMs: 500 })
-    assert.equal(await ans.text(), "{\"a\":1}", "a coding that is not chunked leaves the length in charge")
-  } finally {
-    await te.close()
+  // Transfer-Encoding has exactly one coding this client, and Go, understands: a
+  // header saying `chunked` and nothing else. The first cut read the *last* token
+  // of the list, so "gzip, chunked" was framed as a chunk stream and "xchunked"
+  // took the Content-Length away — and net/http's readTransfer, which this file
+  // exists to mirror, answers "unsupported transfer encoding" for every other
+  // shape, listed alone or in a list (measured against Go's own ReadResponse:
+  // gzip+chunked, chunked+gzip, chunked+identity, chunked+chunked and xchunked
+  // all error, 2026-12-31 re-review). Each case names itself, so one failure
+  // cannot stand in for three rules.
+  const framed = [
+    ["xchunked beside a length", "Transfer-Encoding: xchunked\r\nContent-Length: 7", "codar-proxy: unsupported transfer encoding"],
+    ["gzip then chunked", "Transfer-Encoding: gzip, chunked", "codar-proxy: unsupported transfer encoding"],
+    ["chunked then gzip", "Transfer-Encoding: chunked, gzip", "codar-proxy: unsupported transfer encoding"],
+    ["chunked twice", "Transfer-Encoding: chunked, chunked", "codar-proxy: unsupported transfer encoding"],
+    ["identity", "Transfer-Encoding: identity\r\nContent-Length: 7", "codar-proxy: unsupported transfer encoding"],
+    ["a lone chunked", "Transfer-Encoding: chunked", null],
+  ]
+  const frameMiss = []
+  for (const [name, headers, want] of framed) {
+    const body = want === null ? "5\r\nhello\r\n0\r\n\r\n" : "7\r\n{\"a\":1}\r\n0\r\n\r\n"
+    const srv = await listen((r, socket) => {
+      socket.on("error", () => {})
+      socket.write(`HTTP/1.1 200 OK\r\n${headers}\r\n\r\n${body}`)
+    })
+    try {
+      const e = await request(srv.path, { timeoutMs: 500 }).then((x) => x.text()).catch((x) => x?.message ?? String(x))
+      const got = want === null ? (e === "hello" ? null : `framed as ${JSON.stringify(e)}`) : e === want ? null : `answered ${JSON.stringify(e)}`
+      if (got) frameMiss.push(`${name}: ${got}`)
+    } finally {
+      await srv.close()
+    }
   }
-  const teLast = await listen((r, socket) => {
-    socket.on("error", () => {})
-    socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
-  })
-  try {
-    const ans = await request(teLast.path, { timeoutMs: 500 })
-    assert.equal(await ans.text(), "hello", "chunked last in the list frames the body")
-  } finally {
-    await teLast.close()
-  }
+  assert.deepEqual(frameMiss, [], `Transfer-Encoding read the wrong way: ${JSON.stringify(frameMiss)}`)
 
   // The same length written twice is one length, which is what Go's readTransfer
   // accepts; two different values are no length at all. The head parser joins
@@ -1077,6 +1086,21 @@ test("a release refuses a package without every platform's build", { timeout: 12
       for (const arch of ["arm64", "amd64"]) utimesSync(join(full, binaryFile(os, arch)), now, now)
     }
     utimesSync(join(full, binaryFile("win32", "amd64")), now, now)
+
+    // A pointer reads as a build through `statSync`, so the gate said "this is
+    // the build" about a symlink while a *directory* of that name was refused
+    // (2026-12-31 review). Inert for the artifact — staging copies bytes — but it
+    // is the difference between a gate and a name lookup.
+    const linkTarget = join(full, "real-darwin-arm64")
+    const target = join(full, binaryFile("darwin", "arm64"))
+    renameSync(target, linkTarget)
+    symlinkSync(linkTarget, target)
+    const linked = inspectTarget(full, { os: "darwin", arch: "arm64", goos: "darwin" }, freshSource)
+    assert.equal(linked.state, "broken", "a symlink passed as this target's build")
+    assert.match(linked.reason, /is a link, not a file of this directory/)
+    unlinkSync(target)
+    renameSync(linkTarget, target)
+    assert.equal(inspectTarget(full, { os: "darwin", arch: "arm64", goos: "darwin" }, freshSource).state, "present", "and the real file is a build again")
 
     const refused = await run(empty)
     assert.equal(refused.code, 1, "the strict check passed with no builds")
@@ -2143,6 +2167,36 @@ test("the release digest refuses the builds --check refuses", { skip: process.pl
     const swapped = digest(out)
     assert.notEqual(swapped.status, 0, `the digest passed another target's bytes: ${swapped.stdout}${swapped.stderr}`)
     assert.match(swapped.stdout + swapped.stderr, /codar-proxy-darwin-amd64 built for arm64, not amd64/, "and names the target it is")
+    // the byte flip with the manifest re-recorded: every gate that reads its
+    // evidence out of native/bin passes, because builds.json is gitignored and
+    // sits beside the bytes it vouches for. The committed seal is the copy that
+    // cannot be moved with them (2026-12-31 review).
+    // A fresh copy: the case above left another fault in `out`, and the ordered
+    // gates name that one first. This case is about a directory whose only fault
+    // is one the manifest agrees with.
+    rmSync(join(out, binaryFile("darwin", "amd64")))
+    copyFileSync(join(bin, binaryFile("darwin", "amd64")), join(out, binaryFile("darwin", "amd64")))
+    cpSync(join(bin, "builds.json"), manifestPath)
+    const agree = digest(out)
+    assert.equal(agree.status, 0, `the restored copy should pass: ${agree.stdout}${agree.stderr}`)
+    const flipped = join(out, binaryFile("darwin", "arm64"))
+    const bytes = Buffer.from(readFileSync(flipped))
+    bytes[3_000_000] ^= 0xff
+    writeFileSync(flipped, bytes)
+    const reSealed = JSON.parse(readFileSync(manifestPath, "utf8"))
+    reSealed.builds[binaryFile("darwin", "arm64")].sha256 = sha256Of(flipped)
+    writeFileSync(manifestPath, JSON.stringify(reSealed, null, 2))
+    const tampered = digest(out)
+    assert.notEqual(tampered.status, 0, `the digest passed a tampered build whose manifest agreed: ${tampered.stdout}${tampered.stderr}`)
+    assert.match(tampered.stdout + tampered.stderr, /is not the sealed build/, "and names the seal as what disagrees")
+    // a directory the seal says nothing about is not a pass either
+    chmodSync(join(out, binaryFile("darwin", "amd64")), 0o644)
+    const noSeal = spawnSync(process.execPath, [join(root, "scripts", "release-digest.mjs"), out], {
+      encoding: "utf8",
+      env: { ...process.env, CODAR_SEAL_FILE: join(out, "absent.lock.json") },
+    })
+    assert.notEqual(noSeal.status, 0, "an unreadable seal refuses the release, like a missing manifest")
+    chmodSync(join(out, binaryFile("darwin", "amd64")), 0o755)
     // a build older than the source it claims to come from: --check refuses it
     // as stale, and the digest passed it while inspectTarget ran without the
     // source's clock (2026-12-22 re-review). A fresh copy of the real builds,
@@ -2288,6 +2342,37 @@ test("a staged package that is not the build it claims is refused", async () => 
     const rows = checkPackages({ dir: out, version, bin, targets })
     assert.equal(rows[0].state, "broken", "a package carrying bytes that are not the build passed")
     assert.match(rows[0].reason, /is not the build in/)
+
+    // The other package, untouched: what sits in `bin` is the answer, not just
+    // the one file the manifest names. A symlink reads as a file through
+    // `statSync`, and npm packs the bytes it points at; a second build beside it
+    // is packed too, so a linux binary rode along in a darwin package while
+    // --check said `present` (measured 2026-12-31: that pack grew by 6.2 MB and
+    // nothing named it).
+    const other = join(out, wrote[1].name, "bin", targets[1].file)
+    const real = join(bin, targets[1].file)
+    unlinkSync(other)
+    symlinkSync(real, other)
+    const linked = checkPackages({ dir: out, version, bin, targets })
+    assert.equal(linked[1].state, "broken", "a staged build that is a pointer passed for a build")
+    assert.match(linked[1].reason, /is a link, not a staged file/)
+    unlinkSync(other)
+    copyFileSync(real, other)
+    chmodSync(other, 0o755)
+    writeFileSync(join(out, wrote[1].name, "bin", "codar-proxy-freebsd-amd64"), Buffer.alloc(8192, 2))
+    const stray = checkPackages({ dir: out, version, bin, targets })
+    assert.equal(stray[1].state, "broken", "a second build in the package's bin passed")
+    assert.match(stray[1].reason, /bin holds codar-proxy-freebsd-amd64 beside/, "and names the intruder")
+    unlinkSync(join(out, wrote[1].name, "bin", "codar-proxy-freebsd-amd64"))
+    assert.deepEqual(checkPackages({ dir: out, version, bin, targets }).map((r) => r.state), ["broken", "present"], "removing the intruder leaves only the byte change above")
+
+    // The exec bit is read from the tarball npm would write, not from this
+    // machine's stat, because the release that ships a mode 0o666 binary is the
+    // one made on a platform whose stat says nothing (2026-12-31 review).
+    const { modeProblems } = await import("../scripts/native-packages.mjs")
+    assert.deepEqual(modeProblems([{ name: "p", file: "bin/x", mode: 0o755 }]), [], "an executable entry is what ships")
+    assert.match(modeProblems([{ name: "p", file: "bin/x", mode: 0o644 }])[0] ?? "", /without an exec bit/, "a non-executable one is named")
+    assert.match(modeProblems([{ name: "p", file: "bin/x", mode: null }])[0] ?? "", /npm did not say/, "and an npm that did not answer is not a pass")
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -2348,12 +2433,20 @@ test("a half-published version is finished, not refused, and a foreign tarball s
   const wrote = [{ name: "a", dir: "a" }, { name: "b", dir: "b" }, { name: "c", dir: "c" }]
   const want = { a: "sha-a", b: "sha-b", c: "sha-c" }
   const integrityOf = (n) => want[n]
-  assert.deepEqual(publishPlan(wrote, [], {}, integrityOf), { skip: [], conflicts: [], pending: ["a", "b", "c"] }, "an untouched version must publish all five")
-  assert.deepEqual(publishPlan(wrote, ["a"], { a: "sha-a" }, integrityOf), { skip: ["a"], conflicts: [], pending: ["b", "c"] }, "a package with this digest must be skipped, not refused")
-  assert.deepEqual(publishPlan(wrote, ["a", "b"], { a: "sha-a", b: "sha-b" }, integrityOf), { skip: ["a", "b"], conflicts: [], pending: ["c"] }, "a run that stopped after two must finish the third")
+  assert.deepEqual(publishPlan(wrote, [], {}, integrityOf), { skip: [], conflicts: [], unverified: [], pending: ["a", "b", "c"] }, "an untouched version must publish all five")
+  assert.deepEqual(publishPlan(wrote, ["a"], { a: "sha-a" }, integrityOf), { skip: ["a"], conflicts: [], unverified: [], pending: ["b", "c"] }, "a package with this digest must be skipped, not refused")
+  assert.deepEqual(publishPlan(wrote, ["a", "b"], { a: "sha-a", b: "sha-b" }, integrityOf), { skip: ["a", "b"], conflicts: [], unverified: [], pending: ["c"] }, "a run that stopped after two must finish the third")
   const clash = publishPlan(wrote, ["a"], { a: "sha-other" }, integrityOf)
   assert.deepEqual(clash.conflicts, [{ name: "a", got: "sha-other", want: "sha-a" }], "another tarball under the version was not a conflict")
   assert.deepEqual(publishPlan(wrote, ["a"], {}, integrityOf).pending, ["b", "c"], "a registry that states no digest must be answered on the version, as landed() is")
+  // The other side of that line, and the one that let a release claim a match it never computed:
+  // when THIS build's digest cannot be read (npm missing, a locked cache, a new --json shape), an
+  // already-present version is not "published with this build's digest" (2026-12-31 review).
+  const unreadable = publishPlan(wrote, ["a"], { a: "sha512-SOMEONE-ELSE" }, () => "")
+  assert.deepEqual(unreadable.unverified, ["a"], "an unreadable local digest is unverified")
+  assert.deepEqual(unreadable.skip, [], "and it is never reported as a match")
+  assert.deepEqual(unreadable.pending, ["b", "c"], "the rest still waits its turn")
+  assert.deepEqual(publishPlan(wrote, ["a"], {}, integrityOf).conflicts, [], "a registry that states no digest is still not a conflict")
 })
 
 test("a publish that failed is asked about, and only a version the registry has counts", async () => {

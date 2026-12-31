@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The release docs tell the truth about their own order. The tag's `release-digest` job runs **after** `npm publish`, so the comparison it prints is a confirmation and the pre-publish local run is the gate; a difference found on the tag is a deprecation, and the step says so with the command that redirects `SHA256SUMS` out of the tree (which is also ignored now, so a hand-run `> SHA256SUMS` cannot ride into the next commit). `sha256sum -c SHA256SUMS` is run from `native/bin`, where the five names in it resolve: from the repository root every line reads NO SUCH FILE (measured 2026-12-23), which looks exactly like a broken digest. The issue-closing step no longer closes #9 and #10 as plainly completed — #9 and #11 are the 403 form of the vendor's client gate and #10 the 429 form, and a plain 429 keeps the vendor's own `Retry-After` by design, so the comment a release leaves has to say what changed and what was left. A fresh clone skips nine build-dependent tests (measured 2026-12-24 on a tree with no `native/bin`). In the README, the list the package carries (`lib/catalog.mjs`, generated, refreshed weekly) and the list the host is handed back marked as a fallback (its own table, so an outage cannot replace it) are two sentences instead of one, and the renewal note says what the vendor's `400 Token is not close to expiration` means for a sign-in that has run down.
 
-- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 55.0% of *this* tree re-packed with them put back (1,519,152 B of 2,763,435 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 412 kB and unpacks to 1.24 MB (1,244,238 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 798 kB packed and 2.76 MB unpacked (2,763,435 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
+- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.9% of *this* tree re-packed with them put back (1,538,611 B of 2,804,474 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 419 kB and unpacks to 1.27 MB (1,265,818 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 810 kB packed and 2.80 MB unpacked (2,804,474 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
 - The fallback catalog was regenerated as the vendor moved: `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `glm-5.4`, `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra`, `kimi-k3.1-pro` and `qwen4-max` came in, `gemini-4-argon`, `gemini-4-argon-official`, `glm-5.2`, `gpt-5.6-sol`, `gpt-6-sol` and `deepseek-v4-flash` went, and 23 records ship. Five GPT records' credit multiples moved with the vendor's prices on 2026-12-18, and `kimi-k3.1-pro`'s went 2.67 → 2.43 on 2026-12-23. `lib/catalog.mjs` is the fallback; the live read is primary.
 - The models hook caches the catalog per account for five minutes (keyed by credential, true LRU), so settings and model pickers stop waiting on a round trip; failed reads never fill it, and one credential's list is not reused for another.
 - The plugin declares no concurrency limit (`maxConcurrency` and the catalog's `max_concurrency` read are gone): the vendor's 429 reaches magpie as itself. Set a queue in provider settings if you know your account.
@@ -71,6 +71,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A test browser, its profile and a gate's scratch no longer outlive a run killed hard.** Two headless Chrome processes spawned by the browser suite sat for a day and a half after a run was killed with SIGKILL (no handler can run then; the windowed cleanup in `finally` never ran either), each still holding its `magpie-page-*` profile, and a `codar-tarball-*` scratch directory from the same night stayed empty (2026-12-28, reported by the system-disk check). `test/signinpage-ui.test.mjs` now records its test and browser pid in each profile, sweeps the marked profiles whose owner pid is gone before it starts (a live sibling run is left alone), kills its own browser groups and removes their profiles on `exit`, `SIGTERM`, `SIGINT` and `SIGHUP`; `scripts/tarball.mjs` writes a `.codar-owner` pid, sweeps dead-owned scratch and removes its own on the same signals. Both are pinned by a row, and `CODAR_UI_TESTS=0` remains the switch for a run that does not need the browser. One Chrome now serves the file instead of one per test (measured 2026-12-28: 10 `code_sign_clone` copies of the app bundle per run with one browser per test, 1 with the shared one; `CODAR_UI_REUSE=0` asks for a clean profile per test again), a skipped file prints `[ui] browser tests skipped: <reason>` with the real cause (the switch, no browser, the packed run, bun) rather than the stale one, and `npm run test:ui` drives the page on its own.
 
+- A forty-fourth read, on the gates themselves and on what the last two rounds claimed at d61a603
+  (2026-12-31 review): five bullets, and the first lane that read `scripts/` instead of `lib/`.
+- **The release gate read its evidence out of the directory it was attesting.** `native/bin` is
+  gitignored and holds both the binaries and `builds.json`, so flipping a byte in two builds and writing
+  the new sha256 back into that manifest left `--check --strict`, `--buildinfo`, `release-digest`,
+  `native-packages --check` and the tarball gate's install half all green — the digest printed as a
+  release fact was computed from the tampered bytes. `native/builds.lock.json` is the committed copy,
+  written by `npm run native:seal` only from a directory that already passes its own manifest, and
+  `release-digest` now refuses any byte that disagrees with it. A commit that changed both would still
+  pass, which is said here instead of implied: what this removes is a quiet *local* tamper, and the
+  registry's own integrity is the outside anchor once a version is published.
+- **A publish could report a match it never computed, and a staging check could pass a pointer.**
+  `packIntegrity` answers "" when npm is missing, when the cache is locked or when npm changes its JSON
+  shape, and `publishPlan` read an empty local digest as "the registry already holds this build's
+  digest" — a run could say `published 5 package(s)` over somebody else's bytes; that case is
+  `unverified` and stops the run. `native-packages --check` asked `statSync` about `bin/<build>`, which
+  follows a symlink, and never listed the directory, so a pointer read as a staged build and a second
+  binary inside `bin` rode along into the tarball while the check said `present`; both are refused now,
+  and the exec bit is read from `npm pack --dry-run --json` instead of from the releasing machine's
+  `stat`, which is the half that a Windows release could never have been asked.
+- **The sweep driver had the bug this file's own traps describe.** `runCase` restored the file in a
+  `finally` attached to the second child, so a mutation that broke the syntax returned from the first
+  catch and left the mutant behind: the next case read it as its baseline, wrote it back as its
+  "restore", and both its RED and its GREEN described a tree that does not exist. One `try` covers both
+  children now, `runCase` is exported so a row can plant a syntax breaker and demand the file back, and
+  the driver refuses an unknown flag and a `--group` that selects nothing (both used to exit 0).
+- **Two ceilings were wrong, and one of them was pinned on purpose.** A check-in wait was trusted up to a
+  week; the endpoint's day rolls 24 hours, `until` means "when this answer stops holding", and a row said
+  six days is "a wait the window can produce" — so a day that reopened every morning sat claimed for up
+  to six days, which is the expensive side. The ceiling is 26 hours, the row pins 23 hours as handed on
+  and six days as refused, and every refusal road that writes 「（约 N 后可重试）」 now carries that same `until`
+  (bounded by the same rule) instead of promising a wait magpie's cadence never kept. Separately,
+  `mapsAuthority` scanned for `//` anywhere in a `Location`, so a relative path holding an empty segment
+  (`/a//下一`) was refused on the JS road and followed by Go — a new drift in the round whose job was to
+  end them — and `chunkFramed` accepted `gzip, chunked`, which net/http refuses: Transfer-Encoding is now
+  a lone `chunked` or nothing, and both halves name their own rows.
+- **Three claims from the last two rounds were re-measured and two did not survive.** The sweep figure in
+  the forty-second entry (229 red / 69 silent) reproduces nowhere; the run is 228 / 70, corrected in place
+  with the current 297-case numbers above it. `LIMIT_NOUNS`' `拦截` was written up as an arm shadow that no
+  row needs; deleting it changed three sentences, so it was load-bearing in the over-permissive direction —
+  it has left the list, 「（拦截正常）」 「（拦截可控）」 「（拦截规则正常）」 「（拦截规则已关闭）」 refuse and 「（规则已关闭）」
+  lifts, four rows deep. And `scrubLine` at the plain-text refusal site turned out to be invisible to the
+  whole suite: the check-in road scrubs its message again on the way out, so the claim needed a row on
+  `request` itself — which is where it also showed that `scrubLine` does not touch a quoted `Location`, so
+  a `cutQuoted` guard now removes a quoted address from any sentence we print. AGENTS.md had grown past the
+  size at which it is read whole (measured again: at 65,536 B the tail was still cut), and is 65,384 B.
 - A forty-third read, on the transport a lane walked at 437911a (2026-12-31 review): five bullets,
   and the first round in a while whose most serious finding was not in a word list at all.
 - **One vendor answer, two transports, four different outcomes** — and the fallback was the one that
@@ -180,8 +226,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of by a paragraph. `--audit` splits each declared literal at its top level and prints
   every branch no member names; it is green today because the lists were filled in (24 groups,
   295 members), which is the only way this entry can stay true. The run it now reports is 298 cases
-  (295 members plus the driver's three tighten/widen cases): 229 name a red row, 69 do not, and every
-  one of the 69 has a named mechanism rather than an adjective.
+  (295 members plus the driver's three tighten/widen cases): **228 name a red row, 70 do not** — this
+  bullet first said 229/69, which no tree reproduced, and the next read found the figure and the
+  拦截 story below both wrong (2026-12-31 re-review; the current run is 297 cases, 228 red, 69 silent).
+  Every silent one has a named mechanism rather than an adjective.
 - **Two more single-spelling slips, one avoided.** The lift head's clause arm knew 下线 and
   `LIFT_VERBS` did not. Adding the word there would have let a busy system's noun take it as a
   lift — 「网关已下线」 is the outage, not its end — so it came out of the arm instead and both

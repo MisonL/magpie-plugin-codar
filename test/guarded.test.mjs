@@ -369,16 +369,38 @@ test("a Location the two parsers do not read alike is not a hop", () => {
   // checkRedirect). The raw header is what carries the control character, so it
   // is read before parsing — after parsing the tab is gone.
   // (the `at` above is the same address this second half reads)
-  assert.equal(hopOf(vendor, at, "https://api.claw.speedai.com\t/next"), null, "a tab inside the address")
-  assert.equal(hopOf(vendor, at, "ht\ttps://api.claw.speedai.com/next"), null, "a tab inside the scheme")
-  assert.equal(hopOf(vendor, at, "/next\u0000"), null, "a NUL at the end")
-  assert.equal(hopOf(vendor, at, "/a\n/b"), null, "a newline in the middle")
-  assert.equal(hopOf(vendor, at, "https://api.co\u200bm/next"), null, "an ignorable code point in the host")
-  assert.equal(hopOf(vendor, at, "https://ａpi.claw.speedai.com/next"), null, "a full-width letter mapped onto the vendor's name")
+  // One assert per case would abort the row at its first failure and report one
+  // name for three rules, so each half collects what disagrees (2026-12-31
+  // re-review). `no tab inside the address` and `no full-width host` name the
+  // control-character rule and the IDNA rule respectively; deleting either guard
+  // turns this row red with the case that needs it.
+  const refused = [
+    ["a tab inside the address", "https://api.claw.speedai.com\t/next"],
+    ["a tab inside the scheme", "ht\ttps://api.claw.speedai.com/next"],
+    ["a NUL at the end", "/next\u0000"],
+    ["a newline in the middle", "/a\n/b"],
+    // Refused because the host is not this host, not because of the mapping
+    // guard: with mapsAuthority deleted this case stays green, so it is labelled
+    // for what it pins (2026-12-31 re-review).
+    ["an ignorable code point makes another host", "https://api.co\u200bm/next"],
+    ["a full-width letter mapped onto the vendor's name", "https://ａpi.claw.speedai.com/next"],
+    ["a protocol-relative full-width name", "//ａpi.claw.speedai.com/next"],
+    ["a full-width user in the authority", "https://ａpi@api.claw.speedai.com/next"],
+  ]
+  const refusedMiss = refused.filter(([name, location]) => hopOf(vendor, at, location) !== null)
+  assert.deepEqual(refusedMiss.map(([name]) => name), [], `a Location the two parsers do not read alike was taken as a hop: ${JSON.stringify(refusedMiss.map(([name]) => name))}`)
   // A path is not an authority: Go escapes those and follows, and the vendor's
-  // own answers carry Chinese paths, so refusing them would be an over-refusal.
-  assert.equal(hopOf(vendor, at, "/\u4e0b\u4e00"), vendor + "/%E4%B8%8B%E4%B8%80", "a non-ASCII path is still a hop")
-  assert.equal(hopOf(vendor, at, "/a%20b"), vendor + "/a%20b", "and so is a percent-spaced one")
+  // own answers carry Chinese paths, so refusing them would be a new JS-only
+  // over-refusal — which is exactly what the first cut of the guard did with a
+  // Location holding `//` inside its path (2026-12-31 re-review).
+  const hopped = [
+    ["a non-ASCII path", "/\u4e0b\u4e00", vendor + "/%E4%B8%8B%E4%B8%80"],
+    ["a percent-spaced path", "/a%20b", vendor + "/a%20b"],
+    ["an empty path segment with a non-ASCII tail", "/a//\u4e0b\u4e00", vendor + "/a//%E4%B8%8B%E4%B8%80"],
+    ["a query holding a double slash", "/next?x=//\u4e0b", vendor + "/next?x=//%E4%B8%8B"],
+  ]
+  const hoppedMiss = hopped.filter(([, location, want]) => hopOf(vendor, at, location) !== want)
+  assert.deepEqual(hoppedMiss.map(([name]) => name), [], `a path the proxy would follow was refused here: ${JSON.stringify(hoppedMiss.map(([name, l]) => [name, l, hopOf(vendor, at, l)]))}`)
 })
 
 test("a hop after a trailing-dot spelling of the vendor's host is still on its origin", () => {

@@ -1943,6 +1943,14 @@ export async function CodarPlugin(input) {
           // that reads the body: the non-JSON path answers from here too, and a
           // block-scoped const left it a ReferenceError whose message became the
           // card (2026-12-12 review).
+          // A refusal that states how long it lasts has to say the same thing
+          // twice: in the sentence the person reads and in the `until` the host
+          // schedules by. Both roads below wrote 「约 3 天后可重试」 with no `until`,
+          // so magpie re-asked on its own half-hour cadence while the card
+          // promised a wait the schedule never kept (2026-12-31 review). The
+          // number is the clamped one: checkinWaitSecs refuses a wait past a day
+          // and a bit, so a refusal cannot settle a day that reopens in 24 h.
+          const waitHeld = (secs) => (secs ? { until: safeTime(Date.now() + secs * 1000) } : {})
           const failureLine = () => {
             const said = scrub(whyOf(e), token)
             return said && !successSaidIn(said) ? said : ""
@@ -2039,12 +2047,12 @@ export async function CodarPlugin(input) {
             // refusal in another node settled the day over a body that says
             // 失败 (2026-12-20 review).
             if (deep && deepAlready(deep) && !failedAnywhere && !deniedSomewhere) return alreadyAnswer(deepSecs(deep, secs))
-            if (deep) return deepAnswer(deep, secs ? waitIn(failureLine() || "签到失败", secs) : failureLine() || "签到失败")
+            if (deep) return { ...deepAnswer(deep, secs ? waitIn(failureLine() || "签到失败", secs) : failureLine() || "签到失败"), ...waitHeld(secs) }
             // A numeric refusal under error/detail, at any wrapper depth, is a
             // refusal by the same rule the root code follows: the send refused
             // {code:200, message:"签到成功", error:{code:500}} while this
             // reader claimed the same body (2026-12-19 review).
-            if (nestedRefusalCode(body)) return { outcome: "failed", message: secs ? waitIn(failureLine() || "签到失败", secs) : failureLine() || "签到失败" }
+            if (nestedRefusalCode(body)) return { outcome: "failed", message: secs ? waitIn(failureLine() || "签到失败", secs) : failureLine() || "签到失败", ...waitHeld(secs) }
             // On the error branch a success word is this attempt's claim only
             // when the body also states a business code that can carry one:
             // 200 (the business layer said yes, whatever the hop in front of it
@@ -2099,7 +2107,7 @@ export async function CodarPlugin(input) {
             // claim. The two spellings of the day's statement must not answer
             // differently (2026-12-19 review).
             if (alreadyWordNode && !claimFirst && !dayRefused && !failedAnywhere && !claimDenied(words, codeClaim) && !deniedSaid && !deniedSomewhere && (bc === 200 || bc === 400 || Number.isNaN(bc))) return alreadyAnswer(secs)
-            if (deniedSaid) return { outcome: "failed", message: (secs ? waitIn(scrub(whyOf(e), token), secs) : scrub(whyOf(e), token)) || "签到失败" }
+            if (deniedSaid) return { outcome: "failed", message: (secs ? waitIn(scrub(whyOf(e), token), secs) : scrub(whyOf(e), token)) || "签到失败", ...waitHeld(secs) }
             // The words that name the day ("24小时内仅可领取一次") are the day's
             // statement on the codes that can carry it: 200 (it already went
             // through), 400 (today's wording), or no code. A flat
@@ -2115,7 +2123,10 @@ export async function CodarPlugin(input) {
             // body at HTTP 200 read `claimed` (2026-12-19 review).
             const claimStated = claimedWord(words) && !wRefused && !(wordCode && !isDayWord(wordCode)) && !failedAnywhere && !deniedSomewhere && alreadyFirst(words) && (bc === 400 || bc === 200 || Number.isNaN(bc))
             if (claimStated) return alreadyAnswer(secs)
-            if (deniedFlat) return { outcome: "failed", message: secs ? waitIn(failureLine() || "签到失败", secs) : failureLine() || "签到失败" }
+            if (deniedFlat) {
+              const said = failureLine() || "签到失败"
+              return { outcome: "failed", message: secs ? waitIn(said, secs) : said, ...waitHeld(secs) }
+            }
             // The body's own code 200 is the business layer saying the attempt
             // landed, whatever the hop in front of it answered — the 2xx road
             // reads the same body the same way, and a bare {code:200} read
@@ -2125,7 +2136,7 @@ export async function CodarPlugin(input) {
             if (bc === 200 && !claimDenied(words, codeClaim) && !successDenied(words) && !deniedSomewhere && !failedAnywhere) {
               return await claimAnswer(scrub(words, token), secs)
             }
-            if (secs) return { outcome: "failed", message: waitIn(failureLine() || "签到失败", secs) }
+            if (secs) return { outcome: "failed", message: waitIn(failureLine() || "签到失败", secs), ...waitHeld(secs) }
           }
           return { outcome: "failed", message: failureLine() || "签到失败" }
         }
@@ -2246,6 +2257,19 @@ export async function CodarPlugin(input) {
         // with its own wait, and never states the same wait twice.
         const wroteWait = /(?:retry|try)\s+(?:again|later)|[0-9]+\s*(?:分钟|小时|秒)后/i.test(words)
         const waitSaid = earlySecs ? (wroteWait ? "" : `（约 ${humanSecs(earlySecs)}后可重试）`) : ""
+        // The number the card states is the number the schedule keeps. Every 2xx
+        // refusal road below wrote 「（约 N 后可重试）」 and returned no `until`, so
+        // magpie re-asked on its own cadence while the card named a wait: two
+        // halves of one answer disagreeing, and the sentence the vendor stated
+        // (2026-12-31 review). `earlySecs` is already capped by checkinWaitSecs,
+        // so this cannot hold a rolling 24-hour day shut for a week — the other
+        // half of the same review.
+        const heldCard = (msg) => ({
+          outcome: "failed",
+          message: msg,
+          ...(earlySecs ? { until: safeTime(Date.now() + earlySecs * 1000) } : {}),
+        })
+        const heldDeep = (said) => ({ ...deepAnswer(deep, said), ...(earlySecs ? { until: safeTime(Date.now() + earlySecs * 1000) } : {}) })
         // The "400 plus a readable retry_after" pair only counts on 400, and
         // only when the wording does not say failure: the vendor's risk
         // control and rate limits also answer 400 with seconds, and that is
@@ -2309,7 +2333,7 @@ export async function CodarPlugin(input) {
           if (expiredWord(wordCode) || code === 401 || code === 403) return { outcome: "failed", message: "登录已过期，请重新登录" }
           if (restrictedWord(wordCode)) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
           if (wordCode === "client_not_supported") return { outcome: "failed", message: CLIENT_GATED }
-          return { outcome: "failed", message: saneCard(waitSaid) || "签到失败" }
+          return heldCard(saneCard(waitSaid) || "签到失败")
         }
         // A refusal one wrapper deeper than `data` ({data:{data:{code:500,
         // success:false}}}): the envelope says 200 and the refusal is two
@@ -2320,12 +2344,12 @@ export async function CodarPlugin(input) {
         // another node settled the day over a body that says 失败
         // (2026-12-20 review).
         if (deep && deepAlready(deep) && !failedAnywhere && !deniedSomewhere) return alreadyAnswer(deepSecs(deep, earlySecs))
-        if (deep) return deepAnswer(deep, saidCard(waitSaid) || "签到失败")
+        if (deep) return heldDeep(saidCard(waitSaid) || "签到失败")
         // A numeric refusal under error/detail, at any wrapper depth, is a
         // refusal by the same rule the root code follows: the send refused
         // {code:200, message:"签到成功", error:{code:500}} while this reader
         // claimed the same body (2026-12-19 review).
-        if (nestedRefusalCode(r)) return { outcome: "failed", message: saneCard(waitSaid) || "签到失败" }
+        if (nestedRefusalCode(r)) return heldCard(saneCard(waitSaid) || "签到失败")
         // The day's own word (`already_claimed` under data) is the day's
         // statement, as the wording is: it settles the day unless a success
         // word names this attempt first. Without this the bare code:200
@@ -2366,7 +2390,7 @@ export async function CodarPlugin(input) {
           if (wrappedCode === 401 || wrappedCode === 403) return { outcome: "failed", message: "登录已过期，请重新登录" }
           if (restrictedWord(errorCodeOf(wrapped))) return { outcome: "failed", message: ACCOUNT_RESTRICTED }
           if (gateWithin(wrapped)) return { outcome: "failed", message: CLIENT_GATED }
-          return { outcome: "failed", message: saneCard(waitSaid) || (Number.isFinite(wrappedCode) ? `签到失败（code ${wrappedCode}）` : "签到失败") }
+          return heldCard(saneCard(waitSaid) || (Number.isFinite(wrappedCode) ? `签到失败（code ${wrappedCode}）` : "签到失败"))
         }
         // One place does not follow the client: when the answer itself says
         // `success: false` (the flag the vendor uses on its activity
@@ -2382,7 +2406,7 @@ export async function CodarPlugin(input) {
         // claimed answer is kept until the moment the vendor stated. No
         // balance read for credit on a refusal — credit is for a claim that
         // actually landed.
-        if (saidNo(r?.success) && !already) return { outcome: "failed", message: saneCard(waitSaid) || (Number.isFinite(code) ? `签到失败（code ${code}）` : "签到失败") }
+        if (saidNo(r?.success) && !already) return heldCard(saneCard(waitSaid) || (Number.isFinite(code) ? `签到失败（code ${code}）` : "签到失败"))
 
         // The code gate follows the vendor's client, which only treats a
         // non-200 number as failure. A 400 that spells this attempt's success
@@ -2390,7 +2414,7 @@ export async function CodarPlugin(input) {
         // is this attempt's claim, not a refusal: the success word decides, as
         // the order rule above says. Other codes keep refusing — a 500 that
         // happens to carry a success word is still a server failure.
-        if (refusedCode(code) && !already && !(code === 400 && successSaid)) return { outcome: "failed", message: saneCard(waitSaid) || `签到失败（code ${code}）` }
+        if (refusedCode(code) && !already && !(code === 400 && successSaid)) return heldCard(saneCard(waitSaid) || `签到失败（code ${code}）`)
         if (already) return alreadyAnswer(earlySecs)
         // At this point, only two shapes can still be a real claim: code:200,
         // or a code-less answer with success:true (the vendor's activity
@@ -2414,7 +2438,7 @@ export async function CodarPlugin(input) {
         // have not already claimed today" used to settle the day as claimed.
         const positive = ((code === 200 || r?.success === true) && !claimDenied(words, codeClaim) && !successDenied(words) && !deniedSomewhere) && !failedAnywhere
         if (!(positive || successSaid))
-          return { outcome: "failed", message: saneCard(waitSaid) || "签到失败（应答没有说明结果）" }
+          return heldCard(saneCard(waitSaid) || "签到失败（应答没有说明结果）")
         // The claim answer carries until too, when the vendor stated the next
         // window beside the success: the README promises "the answer reports
         // the claim ... and carries until", and without it magpie fell back to
