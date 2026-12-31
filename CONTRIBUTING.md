@@ -273,7 +273,7 @@ since nothing is ever going to appear in it.
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.83–6.66 MB build (2.43–2.81 MB of tarball — the win32 build
 sits at the top of the unpacked range, so re-measure these numbers whenever the
-proxy grows — plus the main package's 424 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
+proxy grows — plus the main package's 430 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
 (31,068,286 B) became 5.83–6.66 MB on disk and a 13.1 MB download (13,085,999 B) became 2.43–2.81 MB.
 The five platform ranges were re-measured byte for byte on 2026-12-31 from the staged packages under
 `native/packages` — uncompressed 5,834,288 / 5,984,957 / 6,223,402 / 6,364,661 / 6,660,978 B, npm's own
@@ -397,7 +397,8 @@ meant two things, each landing on the expensive side from the JS road:
   interim, which ate the real head and then reported the socket as closed. The length rule and the
   framing rule are measured against `http.ReadResponse`, not guessed: a lone `chunked` (in either
   case) frames, every other coding and every comma shape (`gzip, chunked`, `chunked, gzip`,
-  `chunked, identity`, `chunked, chunked`, `chunked,`, `,chunked`, `xchunked`, `identity`) is
+  `chunked, identity`, `chunked, chunked`, `chunked,`, `,chunked`, `chunked ,`, `xchunked`, `identity`,
+  and a field that is present but empty (`unsupported transfer encoding: \"\"` there, a refusal here) is
   "unsupported transfer encoding" in both, and `7`/`7` is one length where `7`/`8` is none. The
   re-review corrected two things here: the first cut took the *last token* of the list, and this
   paragraph claimed all three rules mirrored Go. They do not. A status below 100 is the plugin's own
@@ -428,10 +429,14 @@ under a `provider.api` the person had re-pointed to their own proxy, while the m
 moved the very same row on the same run. Both arms call `dropOwnAddress` now; the row uses a
 non-catalog id and asserts the *absence* of the URL (that is what the rule means for a row
 there is no record to merge into), and it keeps a person's own address where they wrote one.
-The row needed a second lesson written down: its first version spread the listed row with
-`{ ...row, id: stray }`, which shares the `api` **object**, so the merge wrote through the
-pointer and the fixture could not see the branch it was about — a green row that tests
-nothing. Give the sibling its own `api`.
+The sibling row got its own `api` object, because the first version spread it shallowly
+(`{ ...row, id: stray }`) and shared the `api` **object** with the listed row. That is hygiene,
+not a pinned property, and the story first told about it was wrong: the re-review shallow-ed
+the spread again and **no row turned red**, because the assertion reads the stray row's own
+`api`, which the merge had already rewritten through the shared pointer in the same pass — so
+the row caught the reverted hook either way. Writing "a green row that tests nothing" from
+reading the code, when the experiment says otherwise, is the mistake this loop keeps making;
+the measured claim is "one less way for a future assertion to be blind".
 
 **`closeProxy` scheduled its escalation instead of waiting for it.** `stopChild`'s
 SIGKILL-after-2s was an unref'd timer nobody awaited, which is fine for the shipped binary
@@ -447,7 +452,9 @@ test in the file as cancelled — "Promise resolution is still pending but the e
 resolved" (CI run 53010009758, 2026-12-31; it passed locally on macOS under Node 22 and only showed up on
 the runner, which is why the fix came with a comment rather than a theory).
 The row starts that stand-in through the transport and asserts the pid is dead when
-`closeProxy` resolves; dropping the `await` turns it red in 2.6 s.
+`closeProxy` resolves; dropping the `await` turns it red in about a second (measured 1.00 s;
+the first line here said 2.6 s, which is what the same row costs when the file runs with its
+neighbours and the machine is busy).
 
 Also: when a row is driven by `--test-name-pattern`, **print the test's name in the output and
 read it**. A pattern is a substring regex over test names, not over assertion messages: an
@@ -781,9 +788,9 @@ its generator, the tarball gate, the build script and the platform-package
 stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
-the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.8% of the unpacked
-package (1,549,488 B of its 2,828,757 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
-1,549,488 B against 2,828,768 B instead — so compare a run against itself, not against this sentence) and no user imports them.
+the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.6% of the unpacked
+package (1,557,788 B of its 2,854,112 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
+1,557,788 B against 2,854,123 B instead — so compare a run against itself, not against this sentence) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are

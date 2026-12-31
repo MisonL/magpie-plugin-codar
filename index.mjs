@@ -1317,6 +1317,9 @@ export async function CodarPlugin(input) {
         // instead of the host asking the person to sign in again
         // (2026-11-28 review).
         if (expired(token)) return {}
+        // `loaderBase` is "" only before this hook has ever run, so the arm below
+        // is a real branch only for a host that loads before it configures (it has
+        // happened: a second `CodarPlugin()` whose loader was reached first).
         return { apiKey: token, ...(loaderBase ? { baseURL: loaderBase } : {}), fetch: chatTransport }
       },
 
@@ -2512,6 +2515,9 @@ export async function CodarPlugin(input) {
         // when no points at all were read does the whole card become one
         // error line.
         let points
+        // Set when one balance read said "signed out" and the other handed back a
+        // number: the card keeps the account's state without an error line.
+        let signedOutLive = false
         if (pointsR.status === "fulfilled") {
           points = pointsR.value
           // General points and Agent points are two reads: use what gettoken
@@ -2528,6 +2534,19 @@ export async function CodarPlugin(input) {
             return { error: CLIENT_GATED, signIn: "" }
         } else {
           const e = pointsR.reason
+          // A number the same bearer gave is the vendor saying this credential
+          // still answers, so a 401 on the *other* read cannot be the whole
+          // card's verdict: the figure is drawn and the sign-in mark is kept
+          // without an error line, which is the shape the host hides nothing
+          // behind. Both reads failing on a sign-out is still the error card
+          // below (2026-12-31 review — the mirror case, a live first read beside
+          // a sign-out second one, has been answered this way since 2026-12-22;
+          // the two adjacent rows disagreed about one body).
+          // A figure of 0 beside a 401 says nothing the 401 did not say (and 0 is
+          // this file's spelling of "not stated" on several roads), so only a
+          // positive number contradicts the sign-out verdict (2026-12-31 review,
+          // from the row that pins `{data:{code:401,…}}` beside an agent read of 0).
+          const liveAgent = agentR.status === "fulfilled" && Number(agentR.value) > 0
           // An expired sign-in is the whole card's answer: the other two reads
           // would say the same, retrying elsewhere does not help, and the only
           // thing the user can do is sign in again. Keep this the original
@@ -2536,7 +2555,8 @@ export async function CodarPlugin(input) {
           // say it the way the vendor does.
           if (restrictedError(e)) return { error: ACCOUNT_RESTRICTED, signIn: "" }
           if (gatedError(e)) return { error: CLIENT_GATED, signIn: "" }
-          if (signedOut(e)) return { error: "登录已过期，请重新登录", signIn: "expired" }
+          if (signedOut(e) && liveAgent) signedOutLive = true
+          else if (signedOut(e)) return { error: "登录已过期，请重新登录", signIn: "expired" }
           // The general-points read failed: if the other balance endpoint
           // answered an Agent number, still draw the check-in row, activities
           // and Agent points — skip the wallet row, since general points are
@@ -2846,6 +2866,9 @@ export async function CodarPlugin(input) {
           user: cleanText(username),
           balance: parts.length ? `${parts.join(" · ")} 可用` : "",
           windows,
+          // the account's state is still said — it is just not the only thing
+          // the card has, and magpie hides the rest behind an error line
+          ...(signedOutLive ? { signIn: "expired" } : {}),
         }
       },
     },
@@ -3214,6 +3237,21 @@ export async function CodarPlugin(input) {
       // answers with a 405 page (issue #3, measured 2026-11-16). Read it in
       // magpie's internal/provider/plugins.go (pluginRequestBase, pluginFetch).
       loaderBase = api
+      // Two owners of "where does this model's traffic leave from", and they are
+      // not the same owner: `apiBase` (lib/internal.mjs) answers a model's own
+      // address, per model, and this field answers the provider once for all of
+      // them. Which of them magpie's host reads first is asserted above from
+      // `pluginRequestBase`'s order — and that order cannot be re-read on this
+      // machine any more (there is no `assets/kernel.js` in the installed app,
+      // 2026-12-31 review), so a person's per-model relay is honoured on the
+      // roads this package runs and is *unmeasured* on the host's own road.
+      // Neither candidate change is free, which is why nothing was changed here:
+      // dropping `baseURL` when the table holds a hand-written address returns
+      // the bare-host spelling for the plugin's own chat rows and re-opens
+      // issue #3's 405, and making `apiBase` ignore a model-level address deletes
+      // the reason that rule was written. The divergence is pinned by a row in
+      // `test/plugin.test.mjs` as measured, not as correct, and named in
+      // CONTRIBUTING.md's known unknowns.
       // If models itself is not an object (an array is also an "object" but
       // yields no model by id), treat it as absent.
       const own = was.models && typeof was.models === "object" && !Array.isArray(was.models) ? was.models : {}

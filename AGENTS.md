@@ -42,7 +42,7 @@ a small Go proxy that reproduces the desktop sidecar's HTTP transport.
   are read from a clone and not carried over): under Node 756 tests, 747 pass, 9 skipped; under
   `bun test` 756 tests, 733 pass, 23 skipped —
   the ten Chrome page tests (Bun reports no `CHROME`), the nested `node --test` sweep row, three
-  Bun-only gate tests, and the nine build-dependent ones (four skip inside the test body, five by the
+  gate rows that only run under Node, and the nine build-dependent ones (four skip inside the test body, five by the
   top-level option). The same six files in a tree *with* the builds report 756 / 742 pass / 14 skipped under bun (and 756 /
 756 under Node). A copy without `.git` (rsync, not a clone) skips one more,
   the CHANGELOG-heading check, so read a count together with the kind of tree. Expected either way.
@@ -145,8 +145,8 @@ sentence, that holds the current words (e.g. 限流/风控/限制/阈值/规则/
 系统/服务/维护/错误/超时/拥堵/网关 for a busy one) — mixed with adverbs (e.g. 已/均/都/还/尚/仍/完全/基本/彻底/
 自动/暂时) in any order,
 followed by a lift verb or adjective (正常/良好/无误/可控/稳定/尚可/恢复正常 — the clause's rest-word arm carries the same list, and a trailing lift behind a rest word or an expiry takes 恢复正常 too — /解除/结束/完成/恢复/关闭/取消/
-跳过/处理/解决/剔除/清理/排除/修复/移除 — the verbs are `LIFT_VERBS`, read by the clause arm and this
-arm; 到期/到/过 are not in it, they are the separate expiry arm, which needs the window it names), and not merely a noun short enough to fit: a deny-list
+跳过/处理/解决/剔除/清理/排除/修复/移除 — the verbs are `LIFT_VERBS`, read by the clause arm and this arm; 到期/到/过 are not in it, they are the separate
+expiry arm, which needs the window it names), and not merely a noun short enough to fit: a deny-list
 cannot cover the subjects, so 「限流（缓存服务正常）」, 「（支付通道正常）」, 「（告警已解除）」,
 「（风控模型正常）」, 「（白名单正常）」 refuse while 「（黑名单已清理）」, 「（冷却时间已结束）」,
 「（已恢复正常）」, 「（均已解除）」, 「（限制已解除）」, 「（冷却已过）」 lift (2026-12-28 re-review). A bare expiry verb needs the window it names, and its clause has
@@ -316,7 +316,12 @@ drifted" and "What the gates themselves were checked against".
 - The 403 `client_not_supported` gate is the vendor's policy about which
   clients may use a login credential. It is not a defect and is never worked
   around; the plugin only says so in words the person can act on.
-- A success answer carries no error object. The public catalog answer is `{config_version, data, object, schema_version}` — no `code`, no `error`, no `detail` (measured 2026-12-20). The family's rule reads a 0 under `error`/`detail` as a refusal everywhere, so a success answer carrying `error:{code:0}` would cost the catalog, the balances and the sign-in at once. Nothing of that shape has been seen.
+- A success answer carries no error object: the public catalog answer is `{config_version, data, object,
+  schema_version}` (measured 2026-12-20), and the family reads a 0 under `error`/`detail` as a refusal
+  everywhere, so a success carrying `error:{code:0}` would cost the catalog, the balances and the sign-in at
+  once. Nothing of that shape has been seen. A token naming no `exp` is the same kind of "not stated":
+  `signedInToken` saves `expires: 0`, read here as no date rather than as 1970 — the 2026-12-22 host
+  reading, not a re-measurement.
 - The catalog grows and shrinks on the vendor's side. Regenerate, do not edit.
 
 ## Known unknowns
@@ -328,19 +333,16 @@ Measured gaps, not open bugs. Do not "fix" them by guessing:
   token is only answerable near expiry — the dated check is below. What is
   settled: the early refusal is not a failure (the hook hands the same token
   back), and nothing rotated.
-- **The QR scene.** Answered 2026-12-07: drawing a second code does not
-  invalidate the first, and the status poll answers `waiting` for both. The
-  page drops a replaced scene's answer anyway — that guard is about showing
-  the right code.
-- **Which reading of the sidecar's proxy branch is historic.** The 2026-12-24 re-read
-  against 0.3.27 corrected `main.go`: the branch that zeroes `Proxy` is
-  `CODAR_MODE != "desktop" && requiresDirect(base)`, and the function ends by wrapping the
-  transport in cloudnet's scoped transport on both platforms. The 0.3.13 and 0.3.21 packages
-  were not kept, so whether the vendor changed it or the first read mis-said it is unknown.
-  Settled either way by the 2026-12-25 read: a desktop-mode request reaches all four
-  forwarded hosts directly (the scoped transport routes the official set to a manager
-  transport whose `Proxy` is nil), so `applyProxyPolicy` decides off `officialHosts` and the
-  gateway host, not off the mode.
+- **The QR scene.** Answered 2026-12-07: drawing a second code does not invalidate the first, and the
+  status poll answers `waiting` for both. The page drops a replaced scene's answer anyway — that guard is
+  about showing the right code.
+- **Which reading of the sidecar's proxy branch is historic.** The 2026-12-24 re-read against 0.3.27
+  corrected `main.go`: the branch that zeroes `Proxy` is `CODAR_MODE != "desktop" && requiresDirect(base)`,
+  and the function ends by wrapping the transport in cloudnet's scoped transport on both platforms. The
+  0.3.13 and 0.3.21 packages were not kept, so whether the vendor changed it or the first read mis-said it
+  is unknown. Settled by the 2026-12-25 read: a desktop-mode request reaches all four forwarded hosts
+  directly (the scoped transport routes the official set to a transport whose `Proxy` is nil), so
+  `applyProxyPolicy` decides off `officialHosts` and the gateway host, not off the mode.
 - **The write paths**, measured 2026-12-07 with a real credential: the
   check-in's "already claimed" road is real (settled `done` with the
   vendor's own retry time); chat answers `403 account_restricted` and login
@@ -395,7 +397,7 @@ audit covers only the alternations it has an anchor for. A word added outside ev
 invisible to the audit *and* to the sweep, because both are driven by declared lists; that hole is closed
 by the review loop, not by the tool.
 The full run on this tree: **297 cases (294 members + the driver's 3 tighten/widen cases), 228 of
-which name a red row, 69 which do not** (seven to nine minutes; measured 398 s and 555 s on two runs of it). A lane deleted 40 of `NOT_CLAIMED`'s class modifiers, saw every row answer the same, and was
+which name a red row, 69 which do not** (398 s, 416 s and 555 s over three runs of one tree). A lane deleted 40 of `NOT_CLAIMED`'s class modifiers, saw every row answer the same, and was
 right about the rows but wrong about the reason: the rows stood where the class gate is never asked —
 「所有用户还没有签到」 names no day, 「所有用户今天还没有签到」 does not. 65 rows later, class modifiers, the bracket lift head's nouns, five lift verbs, the two
 machinery-breach shapes and the transport's card words are pinned, and 57 members moved to red. What is left has a mechanism,
@@ -425,13 +427,12 @@ prints vendor prose must reach for `scrubLine`; no test can say so for you, sinc
 site that does not exist yet.
 - **A negated outcome noun still reads as a refusal.** 「签到成功，没有失败」, 「签到成功，无失败」, 「未发生失败」,
 「限流未发生失败」 and 「token 即将失效」 all refuse (rows since 2026-12-31; 失效 lives in the unconditional tier, and
-the SMS endpoint uses it for a code already gone). Adding 无 to the Han negator class was tried and changed
-nothing: those arms deny *phrases* (未发生错误), not a negator beside a bare noun. Cheap side, pinned as
-measured, no live body of that shape seen.
+the SMS endpoint uses it for a code already gone). Adding 无 to the Han negator class changed nothing:
+those arms deny *phrases* (未发生错误), not a negator beside a bare noun. Cheap side, pinned as measured.
 - **A 19-digit run is not masked.** The scrub masks a mobile number and an identity number, which is what
 the vendor's own SMS sentence names; a bank-card-shaped run reaches the card whole (measured 2026-12-31 on
-both balance roads). Nothing of that shape has been seen, and guessing at a fourth mask is how a real
-figure gets eaten — recorded, not fixed.
+both balance roads). Nothing of that shape has been seen, and a fourth guess is how a real figure gets
+eaten — recorded, not fixed.
 - **A renamed activity field is indistinguishable from an absent one.** `remaining_quota` missing reads as
 「免费使用中（不限量）」 — today's production shape, stated in the hook — so a vendor that renames the field is answered
 the same way as one that omits it, and the card claims an unlimited pool. Nothing in the tree can tell the two
@@ -503,7 +504,11 @@ watcher — so a check nobody runs is a check that does not exist.
 
 | When | What | How |
 | --- | --- | --- |
-| with the next live credential | whether any endpoint's success answer carries a `code` of 0 on a wrapper node (`{code:200,data:{code:0,token}}`) — the shared walk now refuses a stated 0 at every node; only the SMS send endpoint (whose measured success word is 0, 2026-12-19) asks for the 0 reading (`zeroOk`). A wrapped 0 in a real success would therefore be refused, while accepting it was the spelling that let a refusal carry a stale token through (the QR status gate refuses a 0 at its own every level, measured 2026-12-13) | sign in with a live credential and read the login, token-refresh, points, agent-balance, status and QR-scene answers, looking at `data.code` |
+| with the next live credential | whether any endpoint's success answer carries a `code` of 0 on a wrapper
+node (`{code:200,data:{code:0,token}}`) — the shared walk refuses a stated 0 at every node, and only the
+SMS send endpoint (measured success word 0, 2026-12-19) asks for the 0 reading (`zeroOk`), so a wrapped 0
+would be refused; accepting it was the spelling that let a refusal carry a stale token through (the QR
+gate refuses a 0 at every level, measured 2026-12-13) | sign in with a live credential and read the login, token-refresh, points, agent-balance, status and QR-scene answers, looking at `data.code` |
 | with the next live credential | whether a success answer ever carries an `error` or `detail` object — the family refuses a 0 there (`{code:200, error:{code:0}}` costs the catalog, the balances and the sign-in at once), and the public catalog answer carries no such object (measured 2026-12-20) | sign in with a live credential and read the login, points and check-in answers, looking at their `error`/`detail` fields |
 | from 2026-12-26, before the token's own expiry (2026-12-28T07:41Z) | whether a renewed sign-in retires the previous token — the vendor refuses to renew early (`400 "Token is not close to expiration"`), so the window is the last day or two of the token's life | back up `~/.config/magpie/plugin-auth.json`, call the refresh hook, then ask the vendor with **both** tokens (check-in is the cheapest read) and note which one answers; write the new token back either way and delete the backup |
 
@@ -511,8 +516,13 @@ watcher — so a check nobody runs is a check that does not exist.
 
 Each one has already cost an afternoon; the rule is what to do next time.
 
-- `magpie plugin list` can hang (host side, not this plugin). Verify an install
-  by importing the installed copy instead of asking the CLI.
+- **This file arrives cut.** It is injected under a byte budget shared with the profile's other
+  instruction files, and the harness said so at 65,528 B — 65,143 B kept, the tail gone (measured
+  2026-12-31; a previous round's claim that a size under 65,536 made it whole was wrong). What a
+  reader must not miss stays above the Known-unknowns heading; below it, treat a cut as likely.
+
+- `magpie plugin list` can hang (host side, not this plugin): verify an install by importing the
+  installed copy instead of asking the CLI.
 - The browser tests spawn Chrome, but only under Node (`CHROME` is empty under
   Bun, so a `bun test` run skips them). Kill them as a **process group**: a
   plain SIGKILL leaves helpers re-parented to 1 holding the stderr pipe and
@@ -574,30 +584,21 @@ Each one has already cost an afternoon; the rule is what to do next time.
   after the job is queued — measured at 15m01s with both a 15-minute and a
   45-minute budget on the same workflow, while the rerun finished in 2m14s — so
   no job budget prevents it. The answer is `gh run rerun --failed`.
-- A rolling magpie update can leave the old app process alive while the new
-  one serves: two plugin hosts then fight over the same config, and every
-  plugin call fails with `starting plugins: context deadline exceeded` while
-  each host loads the whole list (2026-12-21, after 0.1.6994 updated itself to
-  0.1.7036). Check `pgrep -fl "/Applications/magpie.app/Contents/MacOS/magpie"`;
-  once the old process is gone the remaining host loads in seconds and the
-  next check-in succeeds. Do not diagnose this as a plugin defect: the same
-  package loads under Bun on its own.
-- The weekly catalog cron is not punctual: the 2026-12-14 03:17 UTC slot
-  arrived at 19:24 UTC, about sixteen hours late, and failed on real drift
-  (a later regeneration fixed it); the 2026-12-21 slot arrived at 10:40 UTC,
-  about seven hours late, and passed. "No run" at the slot is not a broken
-  trigger; check the next day, and run `node scripts/catalog.mjs --check` by
-  hand before a release.
-- magpie's plugin panel flagged this package (2026-12-17). Every flag was a fixture: "向外发送数据"
-  is `httptest.NewServer` on loopback in `main_test.go`, "隐藏文字" is the cleaner's own bidi and
-  zero-width fixtures. Do not obfuscate fixtures to quiet a scanner — the shipped runtime carries
-  none, and the package no longer ships the suite. "更新于 1985-10-26" is `npm pack`'s
-  reproducibility timestamp; touching the copy changes the display and nothing else.
-- An optimisation with no number behind it is a comment, not a change. The
-  readings memo (2026-12-13) was dead code from the day it landed — the
-  `return` sat above the assignment that stored the value — and stayed so for
-  four days because no test read a number. A performance change wants a test
-  that fails when the change is undone.
+- A rolling magpie update can leave the old app process alive while the new one serves: two plugin hosts
+fight over the same config and every call fails with `starting plugins: context deadline exceeded`
+(2026-12-21). Check `pgrep -fl "/Applications/magpie.app/Contents/MacOS/magpie"`; once the old process is
+gone the remaining host loads in seconds, and the same package loads under Bun alone.
+- The weekly catalog cron is not punctual: the 2026-12-14 slot ran about sixteen hours late and failed on
+real drift; the 2026-12-21 slot ran about seven hours late and passed. "No run" at the slot is not a
+broken trigger; check the next day, and run `node scripts/catalog.mjs --check` by hand before a release.
+- magpie's plugin panel flagged this package (2026-12-17). Every flag was a fixture: "向外发送数据" is
+`httptest.NewServer` on loopback in `main_test.go`, "隐藏文字" is the cleaner's own bidi and zero-width
+fixtures. Do not obfuscate fixtures to quiet a scanner — the shipped runtime carries none, and the
+package no longer ships the suite. "更新于 1985-10-26" is `npm pack`'s reproducibility timestamp.
+- An optimisation with no number behind it is a comment, not a change. The readings memo (2026-12-13)
+was dead code from the day it landed — the `return` sat above the assignment that stored the value — and
+stayed so for four days because no test read a number. A performance change wants a test that fails when
+the change is undone.
 - A test that spawns a child must state a budget of its own, and allow **more**
   time than the child's own numeric limit (Bun's default is 5 s, so the smaller
   budget decides, and the failure names the child's SIGTERM rather than the
@@ -625,12 +626,10 @@ Each one has already cost an afternoon; the rule is what to do next time.
   both operators now); and a driver that leaves the mutant in the file, which turns every following member into a
   false BADCONTEXT — measured on this driver's own first run, 13 of 14 in one group. Re-run one green by hand
   before writing "no row names this member", and re-run a BADCONTEXT by hand before writing "unmeasurable".
-- A figure a script measures goes stale the moment anything it counts is edited afterwards:
-  `c9870e7` shipped 「1,422,275 B of 2,573,944 B」 while that commit's own test blobs were
-  1,422,348 B, because a three-line comment in `test/signinpage-ui.test.mjs` landed *after* the
-  convergence loop had stabilised (2026-12-29 review — found by re-deriving the numbers, not by
-  reading the prose). Re-run the measurement as the last step before `git add`, and let nothing else
-  touch a counted file after it.
+- A figure a script measures goes stale the moment anything it counts is edited afterwards: `c9870e7`
+shipped 「1,422,275 B of 2,573,944 B」 while that commit's own test blobs were 1,422,348 B, because a
+comment landed after the convergence loop had stabilised (2026-12-29 — found by re-deriving the numbers,
+not by reading the prose). Re-run the measurement as the *last* step before `git add`.
 - A commit message or a doc line written through an **unquoted** heredoc runs its backticks before
   git ever sees them: `48f660a` lost a sentence that way (a `quota` invocation pasted its disk-usage
   table into the text, and a `LATIN_LABEL` reference vanished). Quote the delimiter (`<<'EOF'`) for

@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The release docs tell the truth about their own order. The tag's `release-digest` job runs **after** `npm publish`, so the comparison it prints is a confirmation and the pre-publish local run is the gate; a difference found on the tag is a deprecation, and the step says so with the command that redirects `SHA256SUMS` out of the tree (which is also ignored now, so a hand-run `> SHA256SUMS` cannot ride into the next commit). `sha256sum -c SHA256SUMS` is run from `native/bin`, where the five names in it resolve: from the repository root every line reads NO SUCH FILE (measured 2026-12-23), which looks exactly like a broken digest. The issue-closing step no longer closes #9 and #10 as plainly completed — #9 and #11 are the 403 form of the vendor's client gate and #10 the 429 form, and a plain 429 keeps the vendor's own `Retry-After` by design, so the comment a release leaves has to say what changed and what was left. A fresh clone skips nine build-dependent tests (measured 2026-12-24 on a tree with no `native/bin`). In the README, the list the package carries (`lib/catalog.mjs`, generated, refreshed weekly) and the list the host is handed back marked as a fallback (its own table, so an outage cannot replace it) are two sentences instead of one, and the renewal note says what the vendor's `400 Token is not close to expiration` means for a sign-in that has run down.
 
-- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.8% of *this* tree re-packed with them put back (1,549,488 B of 2,828,757 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 424 kB and unpacks to 1.28 MB (1,279,224 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 818 kB packed and 2.83 MB unpacked (2,828,757 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
+- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.6% of *this* tree re-packed with them put back (1,557,788 B of 2,854,112 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 430 kB and unpacks to 1.30 MB (1,296,279 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 827 kB packed and 2.85 MB unpacked (2,854,112 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
 - The fallback catalog was regenerated as the vendor moved: `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `glm-5.4`, `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra`, `kimi-k3.1-pro` and `qwen4-max` came in, `gemini-4-argon`, `gemini-4-argon-official`, `glm-5.2`, `gpt-5.6-sol`, `gpt-6-sol` and `deepseek-v4-flash` went, and 23 records ship. Five GPT records' credit multiples moved with the vendor's prices on 2026-12-18, and `kimi-k3.1-pro`'s went 2.67 → 2.43 on 2026-12-23. `lib/catalog.mjs` is the fallback; the live read is primary.
 - The models hook caches the catalog per account for five minutes (keyed by credential, true LRU), so settings and model pickers stop waiting on a round trip; failed reads never fill it, and one credential's list is not reused for another.
 - The plugin declares no concurrency limit (`maxConcurrency` and the catalog's `max_concurrency` read are gone): the vendor's 429 reaches magpie as itself. Set a queue in provider settings if you know your account.
@@ -71,6 +71,104 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A test browser, its profile and a gate's scratch no longer outlive a run killed hard.** Two headless Chrome processes spawned by the browser suite sat for a day and a half after a run was killed with SIGKILL (no handler can run then; the windowed cleanup in `finally` never ran either), each still holding its `magpie-page-*` profile, and a `codar-tarball-*` scratch directory from the same night stayed empty (2026-12-28, reported by the system-disk check). `test/signinpage-ui.test.mjs` now records its test and browser pid in each profile, sweeps the marked profiles whose owner pid is gone before it starts (a live sibling run is left alone), kills its own browser groups and removes their profiles on `exit`, `SIGTERM`, `SIGINT` and `SIGHUP`; `scripts/tarball.mjs` writes a `.codar-owner` pid, sweeps dead-owned scratch and removes its own on the same signals. Both are pinned by a row, and `CODAR_UI_TESTS=0` remains the switch for a run that does not need the browser. One Chrome now serves the file instead of one per test (measured 2026-12-28: 10 `code_sign_clone` copies of the app bundle per run with one browser per test, 1 with the shared one; `CODAR_UI_REUSE=0` asks for a clean profile per test again), a skipped file prints `[ui] browser tests skipped: <reason>` with the real cause (the switch, no browser, the packed run, bun) rather than the stale one, and `npm run test:ui` drives the page on its own.
 
+- A forty-eighth read, on the roads the previous round's lane left standing — the `config` hook's
+  non-model writes, `auth.loader` and the credential file, and concurrent hook calls against module
+  state (2026-12-31 review): four bullets, five findings, and the largest body of "checked and held"
+  this loop has recorded.
+- **The card no longer erases a figure the vendor just gave.** A 401 on the general-points read beside
+  an Agent balance that answered 200 on the *same bearer* used to return one error line, `signIn:
+  "expired"`, and drop the number that arrived. The mirror case — a live first read, a sign-out second —
+  has been answered the other way since 2026-12-22, so two adjacent rows read one body two ways, and the
+  row that pinned this one said so out loud ("whatever the other reads say", which is unsound when another
+  read of the same credential returned a figure). A positive figure now wins the *card* and keeps the
+  account's state: no error line, the Agent number drawn, `signIn: "expired"` still set, and the row is
+  renamed to what it actually tests ("on every read"). The threshold is measured, not aspirational: a
+  figure of 0 beside a 401 contradicts nothing, and the row that pins `{data:{code:401,…}}` with an Agent
+  read of `0` still expects the sign-out card — which is how the first cut of this guard was caught before
+  it shipped.
+- **Two readers of "is this field a key", one answer each.** `appToken` took the app's config file
+  through `String(…)`, and `String([token])` is the token: a one-element array in `provider.speedai.token`
+  was believed as a credential while `tokenOf` — the sibling reader of the same field, and the rule this
+  file states for a key — refuses it. A list, an object and a bare number are refused now, each its own
+  row. The same sweep found a comment claiming the address gate stops a key going "wherever it points": it
+  reads the *scheme* (a `file:`, a `javascript:`, a protocol-relative or empty-authority value falls back to
+  the gateway) and it does not screen hosts — `http://169.254.169.254/…` and a private relay are honoured,
+  deliberately, because `provider.api` exists to name a relay and the threat the comment gestured at
+  (another plugin rewriting this entry) can read the credential directly. The sentence was rewritten to
+  what the code does, and both sides are rows.
+- **A token that names no expiry saves `expires: 0`.** Read as "not stated" here, not as 1970 —
+  `expired()` says the credential is live, and a `1e300` exp reads the same — pinned for both. What magpie
+  does with the field cannot be re-read on this machine (no `assets/kernel.js` in the installed app); the
+  reading this file carries is the 2026-12-22 one, and omitting the key would be the same zero to a Go
+  reader, so the shape is recorded rather than prettified. Separately, the loader and `apiBase` were found
+  to own one model's address two ways — the loader states the provider's base for every model, `apiBase`
+  honours a row the person wrote. Neither half can be moved for free: dropping the loader's `baseURL`
+  returns the plugin's own bare-host spelling for catalog rows and re-opens issue #3's 405, and making
+  `apiBase` ignore model rows deletes the reason it exists. So no change, and a row that asserts the
+  disagreement stands as measured — it turns red the day either road moves, which is the point of pinning a
+  thing you cannot yet resolve.
+- **What the lane walked and could not break.** `config` on `undefined`/`null`/a string/a number/an array,
+  on a frozen or sealed table (copied, never written into), with other providers' entries left
+  byte-identical and same-object, a person's `options`/`headers`/`npm`/`name` kept, non-object model rows
+  and `__proto__` dropped without touching a prototype, two runs on one object stable; `auth.loader`
+  against nineteen damaged credential shapes (every one answers `{}`, no key invented, no throw, 0–1 ms),
+  and `readConfigText` against 0 bytes, a truncated file, an unterminated string, a directory, a symlink
+  loop, an unreadable mode and a 1 MiB file — plus 40 rounds against a rewriting writer, 0 torn reads,
+  because shape is decided from the descriptor and size-and-mtime are re-checked after the read. And under
+  concurrency: two check-ins in flight → one POST with per-caller copies; a caller holding a renewed token
+  does not inherit the old one's 「登录已过期」; an aborted call really cancels (0 attempts) and the next
+  call lands the day; cancelling one of two waiters leaves the other's write; `refresh` racing `checkin`
+  answers both; two plugin instances share the in-flight maps as designed; the catalog's newest-read fence
+  holds; two accounts isolated.
+
+- A forty-seventh read, the re-review of the two rounds before it, run against `ab1dcc8` (2026-12-31
+  review): five bullets, and — for the third round running — most of them about sentences this loop
+  wrote about itself.
+- **Two stories about the last round's fix did not survive being run.** The first was told from reading
+  the code: that the vendor-only fixture shared its `api` object with the listed row, so the row "tested
+  nothing". Shallow-ing the spread turns **no** row red, and the reverted hook is caught either way,
+  because the assertion reads the stray row's own `api` after the merge has rewritten it. The deep copy
+  stays — sharing one object with a neighbour is how a *future* assertion goes blind — but the claim about
+  it is now the measured one. The second: the seal was refused by two owners at once (`--seal`'s own loop
+  and `writeSeal`'s private digest comparison), so neither could be turned red alone; the CLI pass now
+  asks only `inspectTarget`, `writeSeal` asks `manifestProblems` — the same function `--check` uses — and
+  unwiring it produces "sealing agreed with a manifest the bytes contradict".
+- **The `cutQuoted` line moved where it had to be.** Its anchor named three schemes, so a quoted
+  protocol-relative address, a quoted `mailto:` and a quoted `data:` URI went out whole, and a code parked
+  in a URL *fragment* was unreachable because only a query was cut. Any quoted span that opens with a
+  scheme or `//` is cut now, a bare address loses a parameter-shaped fragment and keeps a heading
+  (`…/guide#安装` survives), and two quoted addresses in one sentence are both cut. Six shapes are rows;
+  one of them is kept as measured rather than as correct — a quote *inside* a quoted address ends the span
+  where it stands, so what follows it stays and the sentence keeps a residue. No vendor sentence of that
+  shape has been seen.
+- **`Transfer-Encoding` had one more fork, and it was in the laxer direction:** Go's `ReadResponse`
+  answers `unsupported transfer encoding: ""` for a field that is present but empty, while this parser
+  tested the *value* for emptiness, read "no header", and waited for a close that did not come. Framing is
+  asked by presence now. The table gained the empty field, ` chunked ` and `chunked ,` (all three agree
+  with the measured Go answer), and the entry said earlier that every case names itself under the old
+  token split — two of the three do; a capitalised `Chunked` does not, because the split lowercases before
+  comparing, and that is written down instead of smoothed.
+- **Numbers and wordings, corrected against the runs:** the stand-in row is red in about a second, not
+  2.6 s; the transport-off guard's absence is not "only the packed gate" (any transport-off run sees it,
+  and in a tree *with* builds three rows go red); `AGENTS.md` is 65,476 B and now says in its own words
+  that the file arrives cut (65,528 B reported as 65,143 B kept), which the previous entry claimed and the
+  file did not do; the sweep is timed at 398 s, 416 s and 555 s over three runs of one tree rather than
+  "seven to nine minutes"; `three gate rows that only run under Node` replaces "Bun-only gate tests", which
+  named three rows in the wrong direction; the address gate's comment no longer claims it stops a key
+  going "wherever it points" — it reads the *scheme*, and a person's own host, loopback or link-local, is
+  honoured by design, now pinned both ways by rows. What did reproduce, exactly: packed 423,533 B over 17
+  files, 24 files restored, tests 1,549,488 B at 54.8%, the five platform packages at 31,068,286 B and
+  13,085,999 B, the sweep at 297 cases / 228 red / 69 silent / 0 BADCONTEXT / 0 SYNTAX, `--audit` at 0
+  holes over 19 parsed groups of 24 declared, `LIMIT_NOUNS` at 29 members with 29/29 red, all four test
+  counts and the per-file `^test(` sum of 756, the twelve `until`-against-card shapes agreeing in every
+  case with nothing above 26 h handed on, and CI metadata confirming the seal step runs before the suite
+  on the macOS job and nowhere else.
+- **One finding stayed open on purpose.** The lane that walked `closeProxy` found the awaited
+  escalation could end the process before the child's `exit` event arrived, which is what `24f3201` fixed
+  on `main` a few minutes later; nothing in `ab1dcc8` caught it, which is said here rather than counted as
+  the earlier round's win — an unref'd handle plus an awaited promise is not a reason for a loop to stay
+  alive, and that lesson is in CONTRIBUTING.md with the run number.
+
 - A forty-sixth read, on the three roads nobody had walked — the proxy's lifecycle, the
   `provider`/`chat.headers` hooks, and the sign-in page's own trust boundary (2026-12-31 review):
   three bullets, and a long list of things that held.
@@ -80,11 +178,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verbatim, so `providers.json` kept naming `api.claw.speedai.com` under a `provider.api` the
   person had re-pointed to their own proxy, while the models hook moved the same row on the same
   run. The line's own comment promised "the same rule as the models hook". Both arms drop now.
-  The row that pins it taught something on its own: its first version spread the listed row
-  shallowly, so the two rows shared one `api` object, the merge wrote through the pointer, and
-  the fixture could not see the branch it was written for — a green row that tests nothing. It
-  asserts the *absence* of the URL now, which is what the rule means for a row there is no
-  record to merge into, and it keeps a person's own address where they wrote one.
+  The row asserts the *absence* of the URL, which is what the rule means for a row there is no
+  record to merge into, and it keeps a person's own address where they wrote one. What this entry
+  first said about its fixture was wrong: the sibling row shares its `api` **object** with the
+  listed one when spread shallowly, and the story told from reading the code was that the merge
+  therefore wrote through the pointer and the row could not see the branch — "a green row that
+  tests nothing". The re-review shallow-ed it and no row turned red: the assertion reads the stray
+  row's own `api`, already rewritten in the same pass either way, so the revert is caught with or
+  without the deep copy. The copy stays as hygiene, one less way for a *future* assertion to be
+  blind, and the claim about it is now the measured one (2026-12-31 re-review).
 - **`closeProxy` scheduled its escalation instead of waiting for it.** The
   SIGKILL-after-2s in `stopChild` was an unref'd timer that nobody awaited, which is harmless
   for the shipped binary — it reaps itself on stdin EOF, measured again here, with the host
@@ -132,7 +234,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`chunkFramed` was looser than the Go it was said to mirror**, on `chunked,` and `,chunked`:
   splitting on commas and dropping the empty ones made both a lone `chunked`, where `readTransfer`
   answers "unsupported transfer encoding". The field is compared whole now, with the two comma shapes
-  and a capitalised `Chunked` added to the six-case table — deleting the exact comparison names them.
+  a capitalised `Chunked`, a spaced ` chunked ` and a present-but-empty `Transfer-Encoding:` —
+  where the exact comparison goes back to a token split, two of those name themselves and
+  `Chunked` does not (the split lowercases before comparing), which is said rather than smoothed
+  (2026-12-31 re-review). The empty field was the real finding: Go's `readTransfer` answers
+  `unsupported transfer encoding: ""` and this parser treated an empty header as no header, so a
+  framing claim that names no coding was answered by waiting for a close.
   The same probe corrected the paragraph that said three rules mirror Go: the status below 100 is the
   plugin's own refusal (`ReadResponse` hands `099` back), and the framing rule is not stricter, it is
   equal. A `Transfer-Encoding` is hop-by-hop and dropped before the child's response is written, so
@@ -147,8 +254,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   AGENTS.md was 65,384 B because that is what fits the budget — the harness truncated it at that size
   too (reported 65,384 → 65,143), since the budget is shared with the profile's other instruction files.
   The file says what is true instead: keep what must not be cut near the top and read the tail as
-  advisory. It is 65,528 B and the sweep timing is stated as seven to nine minutes (398 s and 555 s
-  measured), and a stale "caps a wait at a week" comment four lines above `MAX_CHECKIN_WAIT_SECS` was
+  advisory — and that sentence is in AGENTS.md's own words now, not only in this file, which the
+  previous entry claimed and the file did not do (measured again: 65,528 B at this commit, truncated
+  to 65,143 B by the harness). The sweep timing is stated as it measures (398 s, 416 s, 555 s over
+  three runs of one tree), and a stale "caps a wait at a week" comment four lines above
+  `MAX_CHECKIN_WAIT_SECS` was
   corrected the same way the 26-hour ceiling's own residual is: a claimed answer carrying 25–26 hours
   is still handed on, so a day that reopened up to two hours early can read 今天已领 until then. Delay,
   not loss, and no live body of that shape.

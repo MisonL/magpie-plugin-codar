@@ -52,6 +52,7 @@ const {
   splitAcross,
   signMessage,
   scrub,
+  apiBase,
   cut,
   readAnswer,
   payloadOf,
@@ -170,6 +171,22 @@ test("a token's claims give the account name and the expiry", () => {
   assert.equal(usernameOf(numeric(123)), "", "a number is not an account name")
   assert.equal(usernameOf(numeric(null)), "")
   assert.equal(usernameOf(numeric({ name: "u" })), "")
+
+  // A token that names no expiry. The saved record carries `expires: 0` for it
+  // (`signedInToken`, index.mjs), which is *not* the epoch to this plugin: 0 is
+  // "not stated", so the credential is not treated as lapsed and no road reads
+  // that zero back as a date. What magpie does with the field cannot be re-read
+  // here (no `assets/kernel.js` in the installed app, 2026-12-31 review); the
+  // reading this file carries is the one measured against host.js on 2026-12-22
+  // — "a token that states no exp keeps 0, which the host reads as no renewal
+  // due" — and a field omitted outright is the same zero to that reader, which is
+  // why the shape is pinned as measured rather than prettified.
+  const noExp = mkToken({ username: "user_1" })
+  assert.equal(expiresAt(noExp), 0, "no claim, no date")
+  assert.equal(expired(noExp), false, "and 0 is not 'already expired' on any road here")
+  const hugeExp = mkToken({ username: "user_1", exp: 1e300 })
+  assert.equal(expiresAt(hugeExp), 0, "a date the calendar cannot write is the same no-date answer")
+  assert.equal(expired(hugeExp), false, "and it does not make the credential dead")
 })
 
 // A key with anything but visible ASCII would make fetch throw with the whole
@@ -4927,6 +4944,28 @@ test("the transport's own refusals reach the card as words, not as its error cod
     'unbalanced "https://api.kuaipaper.com/x?… : broken',
     "and an unbalanced quote still does not carry the code out",
   )
+  // The rest of the shapes a re-review walked, each now a line: the anchor named
+  // three schemes and let a quoted protocol-relative address, a `mailto:` and a
+  // `data:` URI through whole, and a code parked in a fragment was unreachable
+  // because only a query was cut (2026-12-31).
+  assert.equal(cutQuoted('"//evil.test/p?code=123456" next'), "… next", "a quoted address with no scheme is still an address")
+  assert.equal(cutQuoted("'mailto:me@example.com?subject=code123456' next"), "… next", "a quoted mailto is cut too")
+  assert.equal(cutQuoted('"data:image/png;base64,AAAAcode=123456" next'), "… next", "and a quoted data URI")
+  assert.equal(
+    cutQuoted("see https://a.test/reset#code=123456 now"),
+    "see https://a.test/reset#… now",
+    "a code parked in a fragment is cut where a heading is not",
+  )
+  assert.equal(cutQuoted("详见 https://help.example.com/guide#安装 的说明"), "详见 https://help.example.com/guide#安装 的说明", "a Chinese heading stays")
+  assert.equal(
+    cutQuoted('"https://a.test/x?code=1" and "https://b.test/y?code=2" back'),
+    "… and … back",
+    "two quoted addresses in one sentence are both cut",
+  )
+  // Measured, not claimed correct: a quote inside a quoted address ends the span
+  // where it stands, so what follows it survives and the sentence keeps its
+  // residue. No vendor sentence of this shape has been seen.
+  assert.equal(cutQuoted('"https://a.test/x?t="cb"&u=1" ignored'), '…cb"&u=1" ignored', "a nested quote bounds the span it is in")
 })
 
 test("the plugin's timeouts land before magpie's own deadlines", () => {
@@ -5218,6 +5257,17 @@ test("the token sign-in reads this machine's Codar login, and takes a pasted one
 
     writeFileSync(file, JSON.stringify({ provider: { speedai: { token: "eyJ\u200Babc" } } }))
     assert.match(appToken(file).error, /无法识别/, "an invisible character is refused here, not by fetch")
+
+    // A list is not a credential. `String([token])` is the token itself, so the
+    // first cut accepted a one-element array from the app's file while `tokenOf`
+    // — the sibling reader of the same field, and the rule this file states for a
+    // key — refuses it (2026-12-31 review: two readers, one answer each).
+    writeFileSync(file, JSON.stringify({ provider: { speedai: { token: [token] } } }))
+    assert.match(appToken(file).error, /没有 provider\.speedai\.token/, "a list-shaped token is not a token")
+    writeFileSync(file, JSON.stringify({ provider: { speedai: { token: { token } } } }))
+    assert.match(appToken(file).error, /没有 provider\.speedai\.token/, "nor is an object-shaped one")
+    writeFileSync(file, JSON.stringify({ provider: { speedai: { token: 12345678901234 } } }))
+    assert.match(appToken(file).error, /没有 provider\.speedai\.token/, "nor a bare number")
 
     const old = mkToken({ username: "user_1", exp: Math.floor(Date.now() / 1000) - 60 })
     writeFileSync(file, JSON.stringify({ provider: { speedai: { token: old } } }))
@@ -9789,13 +9839,15 @@ test("both balance reads failing is still the card's error, with its reason", as
   assert.equal(u.windows, undefined, "and nothing is drawn beside it")
 })
 
-test("a sign-in the vendor turns away is the card's answer, whatever the other reads say", async () => {
-  // A 403 means every read of this account says the same thing, and the card
-  // must keep the "sign in again" mark that is the only thing the user can
-  // act on. The balance read still goes out with the rest — the vendor's own
-  // client asks all three together (S0) — so what this pins is that a
-  // sign-out answer wins over a balance the same batch happened to return,
-  // rather than being reported as a partial read.
+test("a sign-in the vendor turns away on every read is the card's answer", async () => {
+  // A 403 on both balance reads means every road of this account says the same
+  // thing, and the card becomes the one line the user can act on. The shape this
+  // row used to pin was the *mixed* one: a 403 beside an agent balance the same
+  // bearer had just returned, answered as a sign-out card with the figure
+  // dropped. That is the expensive side — the vendor's 200 is evidence the
+  // sign-in works, and the mirror case (a live first read, a sign-out second)
+  // has been answered the other way since 2026-12-22 (2026-12-31 review: two
+  // adjacent rows, one body, two answers).
   const p = await CodarPlugin()
   const seen = []
   const real = globalThis.fetch
@@ -9806,10 +9858,19 @@ test("a sign-in the vendor turns away is the card's answer, whatever the other r
   }
   try {
     const u = await p.auth.usage(auth)
-    assert.equal(u.signIn, "expired")
-    assert.equal(u.error, "登录已过期，请重新登录")
-    assert.equal(u.windows, undefined, "no row is drawn beside a sign-out answer")
+    assert.equal(u.error, undefined, "a figure the vendor gave is not hidden by the other read's sign-out")
+    assert.match(u.balance, /Agent 1 点/, "the number that arrived is drawn")
+    assert.equal(u.signIn, "expired", "and the account's state is still said, without an error line")
+    assert.ok(Array.isArray(u.windows), "the card is a card")
     assert.ok(seen.some((u2) => u2.includes("/v1/agent/balance")), "the balance read went out with the batch, not after it")
+
+    // Both reads turning the account away is still the one-line card.
+    globalThis.fetch = async () => new Response(JSON.stringify({ code: 403, message: "Forbidden" }), { status: 200 })
+    const both = await p.auth.usage(auth)
+    assert.equal(both.signIn, "expired")
+    assert.equal(both.error, "登录已过期，请重新登录", "with nothing to draw, the sign-out is the card")
+    assert.equal(both.windows, undefined, "no row is drawn beside it")
+
   } finally {
     globalThis.fetch = real
   }
@@ -10501,6 +10562,35 @@ test("the auth hook carries a loader, and it hands the request the account's key
   assert.deepEqual(await p.auth.loader(async () => ({ type: "api", key: "  " })), {}, "no key, no credential")
   assert.deepEqual(await p.auth.loader(async () => undefined), {}, "and no auth at all is the same")
 
+  // Two owners of one model's address, and the row that says they disagree.
+  // A person who points one model at a relay of their own: `apiBase` — the road
+  // this package runs on — honours that row. The loader states the provider's
+  // base once, for every model, and index.mjs cites the host's order as putting
+  // that ahead of the model's. Whether the current host really does cannot be
+  // re-read here: there is no `assets/kernel.js` in the installed app
+  // (2026-12-31 review). So this pins both halves *as measured* — neither road
+  // changed under the last round's `dropOwnAddress` fix, and if a future host
+  // reading makes the pair agree, the assert below is where the file learns it.
+  const relay = "https://person-relay.test/v1"
+  const strayId = CATALOG[0].id
+  const oursRow = modelOf(CATALOG.find((m) => m.id === strayId), "https://api.claw.speedai.com/v1")
+  const relayCfg = { provider: { codar: { id: "codar", api: "https://api.claw.speedai.com/v1", models: {} } } }
+  relayCfg.provider.codar.models[strayId] = { ...hostRow(strayId, oursRow, {}), api: { url: relay } }
+  await withFetch({ "/v1/codar/models": () => vendorList([vendorRecord(strayId)]) }, async () => withProxy.config(relayCfg))
+  assert.equal(relayCfg.provider.codar.models[strayId].api.url, relay, "a hand-written model address is kept")
+  assert.equal(
+    apiBase(relayCfg.provider.codar, strayId),
+    "https://person-relay.test/v1",
+    "apiBase reads the row the person wrote, ahead of the provider",
+  )
+  const loadedRelay = await withProxy.auth.loader(async () => auth())
+  assert.equal(loadedRelay.baseURL, "https://api.claw.speedai.com/v1", "the loader still answers the provider's base")
+  assert.notEqual(
+    loadedRelay.baseURL,
+    apiBase(relayCfg.provider.codar, strayId),
+    "the two roads disagree on this row: measured, not claimed correct",
+  )
+
   // The fetch the loader answers is handed to the host and used in place of
   // its own: with the native chat transport off (the null at the top of this
   // file), it has to reach the host's fetch — a loader fetch that failed
@@ -10620,7 +10710,9 @@ test("Retry-After reaches the card, as seconds or as a date", () => {
   assert.equal(retryAfterOf(""), 0, "no header, no wait")
   assert.equal(retryAfterOf("soon"), 0, "words are not a wait")
   assert.equal(retryAfterOf("-5"), 0, "a negative wait is no wait")
-  assert.ok(retryAfterOf(String(10 ** 9)) <= 7 * 24 * 3600, "a wait past a week is capped like the check-in's own")
+  assert.equal(retryAfterOf(String(26 * 3600)), 26 * 3600, "a day's window plus its hour is still handed on")
+  assert.equal(retryAfterOf(String(26 * 3600 + 1)), 0, "one second past it is not a wait this endpoint gives")
+  assert.equal(retryAfterOf(String(7 * 24 * 3600)), 0, "a week is not a wait either: the day rolls in 24 hours")
 
   return (async () => {
     const p = await CodarPlugin()
@@ -10659,6 +10751,20 @@ test("an address the plugin will send a key to is an http(s) URL or the gateway"
   assert.equal(baseURL("https:/v1"), "https://api.claw.speedai.com/v1", "nor is one written with a single slash")
   assert.equal(baseURL("https://user:pw@proxy.example/v1"), "https://user:pw@proxy.example/v1", "credentials in the authority are the user's business")
   assert.equal(baseURL(""), "https://api.claw.speedai.com/v1", "and nothing said is the vendor's gateway")
+  // Where the line actually is: the gate reads the *scheme*, not the host. A
+  // link-local or private address the person wrote down is honoured like any
+  // other http(s) origin — the comment used to claim the gate stops a key going
+  // "wherever it points", which this line disproves (2026-12-31 review). Saying
+  // it out loud is the point: `provider.api` exists to name a relay, a host
+  // denylist would break that feature, and the threat it would protect against
+  // (another plugin rewriting this entry) can read the credential directly.
+  assert.equal(baseURL("http://169.254.169.254/latest/meta-data"), "http://169.254.169.254/latest/meta-data/v1", "the gate does not screen hosts")
+  assert.equal(baseURL("http://10.0.0.5:8080/v1"), "http://10.0.0.5:8080/v1", "a private range is the person's own choice too")
+  // The scheme and host are lowercased by the URL parser; the path is not, and
+  // "already ends in /v1" is a case-sensitive test, so an uppercase path gets
+  // another /v1. Measured, not claimed as the nicer reading — a vendor path
+  // spelled `/V1` on a relay that is not the gateway's is nobody's sentence yet.
+  assert.equal(baseURL("HTTPS://Proxy.Example/V1/"), "https://proxy.example/V1/v1", "the scheme is read case-wise, the path is not")
 })
 
 test("an address without a path gets the vendor's /v1, as the gateway does", () => {

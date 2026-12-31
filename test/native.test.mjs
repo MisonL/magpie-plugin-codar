@@ -862,6 +862,12 @@ test("a bodiless status is complete at the head, and a bad length fails fast", N
     ["chunked twice", "Transfer-Encoding: chunked, chunked", "codar-proxy: unsupported transfer encoding"],
     ["identity", "Transfer-Encoding: identity\r\nContent-Length: 7", "codar-proxy: unsupported transfer encoding"],
     ["a lone chunked", "Transfer-Encoding: chunked", null],
+    ["spaces around the one coding", "Transfer-Encoding:  chunked ", null],
+    ["a coding list with a space before the comma", "Transfer-Encoding: chunked ,", "codar-proxy: unsupported transfer encoding"],
+    // Present but empty: Go's ReadResponse says `unsupported transfer encoding: ""`,
+    // and a rule that tested the string for emptiness read this as no header and
+    // waited for a close that never came (2026-12-31).
+    ["an empty Transfer-Encoding field", "Transfer-Encoding:", "codar-proxy: unsupported transfer encoding"],
     ["Chunked spelled with a capital", "Transfer-Encoding: Chunked", null],
     // The comma shapes Go refuses and the token split used to accept.
     ["chunked with a trailing comma", "Transfer-Encoding: chunked,", "codar-proxy: unsupported transfer encoding"],

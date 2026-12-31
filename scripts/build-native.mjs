@@ -445,11 +445,23 @@ export const writeSeal = (dir = out) => {
   if (!held) return [`no ${BUILD_MANIFEST} to seal from; run node scripts/build-native.mjs --all first`]
   const builds = {}
   const problems = []
-  for (const name of buildTargets.map(binaryName)) {
+  for (const t of buildTargets) {
+    const name = binaryName(t)
     const entry = held.builds?.[name]
     const now = sha256Of(join(dir, name))
-    if (!entry || !now || entry.sha256 !== now) {
-      problems.push(`${name} is not this tree's recorded build`)
+    // One owner of "these bytes are the recorded ones": `manifestProblems` is the
+    // same check `--check` runs, and it already covers a missing entry, an
+    // unreadable file and a digest that moved. The first cut of this arm compared
+    // `entry.sha256 !== now` beside it, which a re-review found could never be the
+    // reason a seal was refused — an unpinned second copy of a rule is where the
+    // two halves of a gate drift apart (2026-12-31 review).
+    const mine = manifestProblems(dir, t)
+    if (mine.length) {
+      problems.push(...mine.map((m) => `${name}: ${m}`))
+      continue
+    }
+    if (!now) {
+      problems.push(`${name}: its bytes could not be read`)
       continue
     }
     builds[name] = { sha256: now, goos: entry.goos ?? "", goarch: entry.goarch ?? "", go: entry.go ?? "" }
@@ -601,7 +613,13 @@ function build(argv) {
       const name = binaryName(t)
       const row = inspectTarget(out, t, stamp, mine)
       if (row.state !== "present") problems.push(`${name} ${row.reason ?? "is not a build of this target"}`)
-      else problems.push(...manifestProblems(out, t, mine).map((m) => `${name}: ${m}`))
+      // The manifest and digest questions are asked once, inside writeSeal — the
+      // row below prints them with the same names. Asking them here *and* there is
+      // how a re-review found an arm of writeSeal that no test could ever reach:
+      // whichever half a mutation removed, the other half answered, so neither was
+      // pinned (2026-12-31). One owner, and the row that plants a byte the manifest
+      // disowns now names writeSeal's check specifically: writeSeal is called below
+      // with the same directory and answers the manifest questions itself.
     }
     if (!problems.length) problems.push(...writeSeal(out))
     if (problems.length) {
