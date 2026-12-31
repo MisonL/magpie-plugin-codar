@@ -84,7 +84,11 @@ request failed — unconditional) and `REFUSAL_STATE` (a condition was there —
 only where its own clause does not disclaim it and where the word is the clause's
 predicate, not the head of a noun — and the noun reading holds only while the clause
 stops there: 「错误率 0%」 is a measure, 「未触发任何限流」 is a denial, 「限流阈值已触发」
-is a refusal). The state-tier windows stop at a comma either width, a full stop either width,
+is a refusal). The quota match inside the state tier reads a space of either width and up to *eight* characters
+of adverb — 「配额 不足」 and 「配额到今天已经全部不足」 are the same sentence said with a breath in it — and it cuts on
+the marks every other window cuts on, because the width of a mark and the length of an adverb had both been
+deciding the day (2026-12-31 review); past eight characters the gap is another clause's business and unpinned.
+The state-tier windows stop at a comma either width, a full stop either width,
 a colon, a semicolon, an exclamation, a question mark, an ideographic comma, a newline and an
 opening bracket, because a window that crossed them let some *other* clause lend the verb
 (2026-12-26 and 2026-12-27 reviews). The negation walk stops at the same edges *and* at an
@@ -140,7 +144,9 @@ to end there: 「限流（冷却已过）」 lifts while 「限流（已到）�
 not. The head is scoped in *both* roads and from one set of three noun lists — 「系统繁忙冷却已过」 refuses exactly
 as 「系统繁忙（冷却已过）」 does, and 「限流窗口已过」 lifts as 「限流（窗口已过）」 does — because a second spelling
 of a word list is how the two roads drifted apart twice (2026-12-28 re-review). 频率 and 限频 are the
-limit's own words; only 频繁 names a degree and asks its bracket to name what was frequent. When adding
+limit's own words; only 频繁 names a degree and asks its bracket to name what was frequent. 触发器 joined the
+limit's nouns the day `NOMINAL_HEAD` learned 器: the veto could see the trigger noun while the lift head could
+not name it, so 「限流（触发器状态正常）」 refused while 「限流阈值触发器状态正常」 landed (2026-12-31 review). When adding
 a head noun, add it to `LIMIT_NOUNS`/`FREQ_NOUNS`/`BUSY_NOUNS` once; a lift verb goes into
 `LIFT_VERBS`, which the clause arm and the lift arm of `bracketDenies` read. A window noun has
 to be in the same family's noun list as it is in `WINDOW_WORDS`, or the bracket road cannot reach
@@ -178,10 +184,15 @@ whole word **with its plurals**: an unanchored `rate` matched 「generated」, a
 missed 「quotas exceeded」 (2026-12-31 reviews). A clause
 whose own subject is a meter of somebody else (汇率, 带宽, the fuse, a rating) is not this account's
 breach even when its object is a threshold (`FOREIGN_SUBJECT`, read in either alphabet), while a clause with no subject of its own refers back
-to the sentence's machinery: 「限流已解除，然后超出了」 refuses, 「限流已解除，汇率超标」 lands. The noun-head veto (`NOMINAL_HEAD`) takes 次 as well as 数 and 器 as well as 机: 「触发器状态正常」 is the
+to the sentence's machinery: 「限流已解除，然后超出了」 refuses, 「限流已解除，汇率超标」 lands. The gate reads
+that clause's *subject*, so 「流量超出上限」 — a sentence about the meter — lands while 「上限被流量超出」, which
+makes the ceiling its subject and names the meter as the agent of a 被, refuses: a lane read the pair as the
+word order deciding the day, and the answer is that the order is how the subject is marked (a row for each,
+2026-12-31 review). The noun-head veto (`NOMINAL_HEAD`) takes 次 as well as 数 and 器 as well as 机: 「触发器状态正常」 is the
 aside AGENTS.md has called it since 2026-12-26, and the veto's missing 器 turned it into a refusal the
 day the assertion look started reading *ahead* of the state word (2026-12-31 review — the compound road
-had had 器 all along). The veto's
+had had 器 all along). 人 is not in the class on purpose: 人数 after a verb is the count of hits, and the count
+says the bound was crossed. The veto's
 English twin reads `hit ratio`, `trigger count`, `the hit counter` the way 「命中率」 reads (the Han veto
 could not see those because the English verbs are read on the spaced text and the character after the
 verb there is always a space), and both roads now read one demotion guard (`verbDemoted`: 的/以内/以下/不超过, plus
@@ -211,7 +222,12 @@ rule settles an attempt yet says nothing about whether today landed, which the r
 Inside the hook the order is one's own too: a claim stated in words, then a claim stated by code,
 then the day stated open, then a bare cap — 「今日未签到，每日仅可领取一次」 is an open day, a negated
 cap ahead of 「今日已领」 is a claimed one, and a rule stated in the negative alone (「不能重复领取」) is
-still a cap rather than a denial. A claim in one node outranks a denial in another: the body is
+still a cap rather than a denial. The send road's scope test reads the machinery nouns out of `MACHINERY`
+itself (`machineryNamed`) since 2026-12-31, because it kept a second copy of that list and every word the
+state tier gained had to be added here by hand — `cap` and `restriction` reaching one road and not the other
+is how 「验证码已发送，cap exceeded」 began its countdown over a code the vendor refused. The sharing is
+structural: unwiring that call turns no row red, because the page's whole-body road answers the machinery
+bodies first, while the two words only the veto can see do have rows (2026-12-31 sweep). A claim in one node outranks a denial in another: the body is
 read whole for that before the per-sentence walk (2026-12-27 re-review). The card's open-day
 question is the hook's: it asks `negatedDayClaim` too, or 「没有今日已签到」 draws 今天已领 beside a
 check-in that answered failed (2026-12-27 re-review). A denial written *after*
@@ -222,8 +238,9 @@ the claim alone: 「Check-in successful - no points were added」 stays a claim 
 Deriving the row's list from the hook's turned 「今日未签到，每日仅可领取一次」 into 今天已领 beside the
 vendor's own `isSigned:false` (2026-12-26 review). A flat list refused 「签到成功，无效时段不计入」 while
 the card's row said 今天已领 (2026-12-25 reviews). When adding a word to the state tier, ask
-what a sentence saying that condition *did not apply* looks like, and what a
-sentence naming some other thing with the same noun looks like.
+what a sentence saying that condition *did not apply* looks like, what a
+sentence naming some other thing with the same noun looks like, and whether the send road's scope list can see
+the word at all — the machinery half of it is shared now, the bare state words are not.
 
 ## Vendor facts worth not re-deriving
 
@@ -310,9 +327,21 @@ informational bodies this loop could write — 「the cap is 100 requests」, �
 plans」 — which is the cost the entry used to cite for *not* adding the word. Both bare words are pinned
 **as measured, not as correct**: 「This limit is not enforced…」 lands, and no live English body of
 either shape has been seen.
+- **Some list members have no sentence that names them.** 风控/频率/限频 are state words in their own right and
+`黑名单` sits behind `名单`, which matches inside it, so deleting any of them from `MACHINERY` turns no row red;
+so does dropping 用尽 from the quota tails (the standalone 用尽 refuses the same sentence), `no one` from the
+scope nouns (its own `no` is read as a negator first), `limits?`/`restrictions?` from the cap phrase and the
+`hit` of its verb-first arm, the send road's 耗尽 (the page's whole-body road answers that body first),
+and `服务器错误` behind `错误`. Unwiring `machineryNamed` from the send's scope test is the same case.
+Each has a row for the *answer*, which is the difference between an alias and a gap; none can have a row that
+names the member (2026-12-31 sweep: 137 mutations, 125 named a row, 11 could not — and a twelfth, the send
+road's 余额, was left unmeasured when trimming that list broke the sweep's own anchor, the same failure the
+`内?` line below records).
 - **A containment beside a bare state word reads as a refusal.** 「限流在可控范围内」 refuses on every tree
 measured (row since 2026-12-31), because a containment is not one of the disclaimer arms; whether it
-should be an aside is a reading, not a bug, until a live body says it. See also "A demoted verb is not a
+should be an aside is a reading, not a bug, until a live body says it. The doubled negative is the same
+question on the other side: 「限流已解除，用量不在可控范围外」 refuses (the positive arm sees 在…范围外 inside the
+denial), which is the cheap side and is pinned as measured, not as correct. See also "A demoted verb is not a
 disclaimer" for the crossed-range side.
 - **Whether the status road should read the state tier.** `refusalWithin` reads a node's codes and
 the unconditional outcome words, not the condition-tier prose, so 「限流已解除，阈值已触发」 beside
@@ -478,7 +507,10 @@ Each one has already cost an afternoon; the rule is what to do next time.
 - The reader table collects its misses now; until 2026-12-31 it asserted row by row, so a mutation that
   broke four rows **reported one** and the reviewer read the other three as unpinned (that is how one
   lane concluded a new row proved nothing while the same mutation flipped it two lines later in the same
-  array). If a mutation names one row, say which; if it names none, the site is not pinned.
+  array). If a mutation names one row, say which; if it names none, the site is not pinned — *unless the sweep's
+own anchor was wrong*: `内?` on the denied containment was reported unpinned by a scripted sweep whose search
+string did not occur in the file, and the same deletion by hand turns two rows red (2026-12-31). Re-run one
+green by hand before writing "no row names this member".
 - A figure a script measures goes stale the moment anything it counts is edited afterwards:
   `c9870e7` shipped 「1,422,275 B of 2,573,944 B」 while that commit's own test blobs were
   1,422,348 B, because a three-line comment in `test/signinpage-ui.test.mjs` landed *after* the

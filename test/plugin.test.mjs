@@ -1730,6 +1730,17 @@ test("the send reads the vendor's sentence, and refuses alike whatever carried i
     // refusal, not a sent code, and rejoining the tail with a commas hid it (2026-12-28 re-review)
     ["a bracket opened by a stop in the tail", { code: 0, message: "验证码已发送，限流（。未触发）" }, "限流"],
     ["a lifted state and a live list", { code: 0, message: "验证码已发送，限流已解除，黑名单生效" }, "黑名单"],
+    // the words that joined the state tier in the two latest rounds were never added to the send
+    // road's own copy of the list, so a body the check-in refused started the page's countdown
+    // (2026-12-31 review); the last row names a noun only the shared machinery list carries
+    ["a sent claim over a cap", { code: 0, message: "验证码已发送，cap exceeded" }, "cap"],
+    ["a sent claim past a restriction", { code: 0, message: "验证码已发送，restriction exceeded" }, "restriction"],
+    ["a sent claim on an empty balance", { code: 0, message: "验证码已发送，余额已耗尽" }, "耗尽"],
+    ["a sent claim with the usage over", { code: 0, message: "验证码已发送，用量超限" }, "超限"],
+    // the noun is in the shared machinery list and nowhere in the send road's own copy; the page's
+    // whole-body road answers this one first, so the row pins the answer, not the sharing
+    // (2026-12-31 review, measured by unwiring `machineryNamed` and watching every send row stay green)
+    ["a sent claim over a broken quota", { code: 0, message: "验证码已发送，配额被击穿" }, "击穿"],
   ]) {
     const got = await send(body)
     assert.equal(got.status, 429, `${label} is a refusal, not a sent code (${got.status})`)
@@ -7599,6 +7610,7 @@ test("a wording the plugin has never seen is still the day already claimed", asy
       },
       async () => p.auth.checkin(auth),
     )
+  const openDayMisses = []
   for (const [label, body] of [
     ["English words", { code: 400, message: "You can only claim once every 24 hours" }],
     ["a plain 400 with a wait", { code: 400, data: { retry_after: 3600 } }],
@@ -7619,9 +7631,10 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["the day's own 打卡", { code: 200, message: "今日已打卡", data: { retry_after: 3600 } }],
   ]) {
     const r = await read(body)
-    assert.equal(r.outcome, "done", `${label}: this day is claimed, not a failure`)
-    assert.ok(r.until > Date.now(), `${label}: and it says when the window opens again`)
+    if (r.outcome !== "done") openDayMisses.push(`${label}: wanted done, got ${r.outcome}`)
+    if (!(r.until > Date.now())) openDayMisses.push(`${label}: and it says when the window opens again`)
   }
+  assert.deepEqual(openDayMisses, [], "every claimed day reads as claimed and names the window")
   // the other side of the same rule: a day that stated itself claimed keeps that
   // statement against a denial about something else in the body. The first version
   // of the open-day list had no subject, so 「今天已签到，昨天还没签到」 and "Checked in
@@ -8300,6 +8313,173 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["no longer counted", { code: 200, message: "签到成功，超时不再计入" }, "claimed"],
     ["an unrelated error", { code: 200, message: "签到成功，其他系统错误与此无关" }, "claimed"],
     ["a cleaned record", { code: 200, message: "签到成功，发送记录中的异常已清理" }, "claimed"],
+    // the machinery nouns, one row each: a list whose members have no rows can be shortened in
+    // silence, and the plural was the half that had none (2026-12-31 review). The leading clause
+    // names no machinery of its own, so only the noun in the tail answers
+    ["the plural thresholds", { code: 200, message: "系统繁忙已恢复，the thresholds were exceeded" }, "failed"],
+    ["the plural limits", { code: 200, message: "系统繁忙已恢复，the daily limits were reached" }, "failed"],
+    ["the plural rates", { code: 200, message: "系统繁忙已恢复，the rates exceeded their ceiling" }, "failed"],
+    ["the plural rules", { code: 200, message: "系统繁忙已恢复，the rules were tripped" }, "failed"],
+    ["the plural windows", { code: 200, message: "系统繁忙已恢复，the windows exceeded their bound" }, "failed"],
+    ["the plural counters", { code: 200, message: "系统繁忙已恢复，the counters exceeded their bound" }, "failed"],
+    ["the plural lists", { code: 200, message: "系统繁忙已恢复，the lists were tripped" }, "failed"],
+    ["the noun 配额", { code: 200, message: "系统繁忙已恢复，the 配额 was exceeded" }, "failed"],
+    ["the noun 用量", { code: 200, message: "系统繁忙已恢复，用量 was exceeded" }, "failed"],
+    ["the noun 接口", { code: 200, message: "系统繁忙已恢复，the 接口 exceeded its bound" }, "failed"],
+    ["the noun 调用", { code: 200, message: "系统繁忙已恢复，the 调用 exceeded its bound" }, "failed"],
+    ["the noun 请求", { code: 200, message: "系统繁忙已恢复，the 请求 exceeded its bound" }, "failed"],
+    ["the noun 访问", { code: 200, message: "系统繁忙已恢复，the 访问 exceeded its bound" }, "failed"],
+    ["the noun 冷却", { code: 200, message: "系统繁忙已恢复，the 冷却 exceeded its bound" }, "failed"],
+    // the quota nouns and the state tails, each one on its own: 「额度已经用尽」 is the same sentence as
+    // 「配额已耗尽」 with two different members of the two lists (2026-12-31 review)
+    ["the noun 额度 with a tail", { code: 200, message: "限流已解除，额度已经用尽" }, "failed"],
+    ["the noun 上限 with a tail", { code: 200, message: "限流已解除，上限已满" }, "failed"],
+    ["the noun 金额 with a tail", { code: 200, message: "限流已解除，金额超限" }, "failed"],
+    ["the noun 点数 with a tail", { code: 200, message: "限流已解除，点数不足" }, "failed"],
+    ["the tail 用尽", { code: 200, message: "限流已解除，配额用尽" }, "failed"],
+    ["the tail 已满", { code: 200, message: "限流已解除，额度已满" }, "failed"],
+    ["the tail 超限", { code: 200, message: "限流已解除，配额超限" }, "failed"],
+    ["the tail 不足 with a space", { code: 200, message: "限流已解除，配额 不足" }, "failed"],
+    ["the tail 不足 with a full-width space", { code: 200, message: "限流已解除，配额　不足" }, "failed"],
+    ["a long adverb inside the quota gap", { code: 200, message: "限流已解除，配额到今天已经全部耗尽" }, "failed"],
+    ["the quota stated ahead of the verb", { code: 200, message: "限流已解除，超出限额" }, "failed"],
+    // the cap in its other order, and a word or two between the verb and the noun: the arm that
+    // reads 「exceeded the cap」 had no row at all, so reversing the phrase was the same as not
+    // writing it (2026-12-31 review)
+    ["the cap exceeded, verb first", { code: 200, message: "限流已解除，the cap was exceeded" }, "failed"],
+    ["the cap crossed", { code: 200, message: "限流已解除，exceeded the cap" }, "failed"],
+    ["the restrictions crossed", { code: 200, message: "限流已解除，exceeded the restrictions" }, "failed"],
+    ["the limits hit", { code: 200, message: "限流已解除，hit the limits" }, "failed"],
+    ["the cap tripped two words off", { code: 200, message: "限流已解除，we reached the daily cap" }, "failed"],
+    ["a cap the sentence denies", { code: 200, message: "限流已解除，the cap is not exceeded" }, "claimed"],
+    ["a cap denied in Han", { code: 200, message: "限流已解除，配额未被超出" }, "claimed"],
+    // the negator a verb cannot see, spelled with the cap: reading past the verb is what
+    // 「hit, not the counter」 makes dangerous, so 「hit no cap」 stays a refusal (2026-12-31 review)
+    ["the negator behind the verb", { code: 200, message: "限流已解除，hit no cap" }, "failed"],
+    // every meter that is somebody else's number, one row each: the list had two rows and eleven
+    // members (2026-12-31 review)
+    ["费用 is not this account", { code: 200, message: "限流已解除，费用超标" }, "claimed"],
+    ["价格 is not this account", { code: 200, message: "限流已解除，价格超标" }, "claimed"],
+    ["成本 is not this account", { code: 200, message: "限流已解除，成本超标" }, "claimed"],
+    ["评分 is not this account", { code: 200, message: "限流已解除，评分超标" }, "claimed"],
+    ["预算 is not this account", { code: 200, message: "限流已解除，预算超标" }, "claimed"],
+    ["房价 is not this account", { code: 200, message: "限流已解除，房价超标" }, "claimed"],
+    ["油价 is not this account", { code: 200, message: "限流已解除，油价超标" }, "claimed"],
+    ["水位 is not this account", { code: 200, message: "限流已解除，水位超标" }, "claimed"],
+    ["流量 is not this account", { code: 200, message: "限流已解除，流量超标" }, "claimed"],
+    ["磁盘 is not this account", { code: 200, message: "限流已解除，磁盘超标" }, "claimed"],
+    ["连接数 is not this account", { code: 200, message: "限流已解除，连接数超标" }, "claimed"],
+    ["a rating in English", { code: 200, message: "限流已解除，the rating exceeded its level" }, "claimed"],
+    ["a price in English", { code: 200, message: "限流已解除，the price exceeded its level" }, "claimed"],
+    ["a cost in English", { code: 200, message: "限流已解除，the cost exceeded its level" }, "claimed"],
+    ["an exchange in English", { code: 200, message: "限流已解除，the exchange exceeded its level" }, "claimed"],
+    ["an invoice in English", { code: 200, message: "限流已解除，the invoice exceeded its level" }, "claimed"],
+    // the scope nouns, one row each: the sentence denies that the limit applies to *them*, which
+    // says this account is still under it (2026-12-31 review)
+    ["scoped to another", { code: 200, message: "限流 is not in effect for another user" }, "failed"],
+    ["scoped to others", { code: 200, message: "限流 is not in effect for others" }, "failed"],
+    ["scoped to anybody else", { code: 200, message: "限流 is not in effect for anybody else" }, "failed"],
+    ["scoped to free plans", { code: 200, message: "限流 is not in effect for free plans" }, "failed"],
+    ["scoped to premium accounts", { code: 200, message: "限流 is not in effect for premium accounts" }, "failed"],
+    ["scoped to new users", { code: 200, message: "限流 is not in effect for new users" }, "failed"],
+    ["scoped to vip users", { code: 200, message: "限流 is not in effect for vip users" }, "failed"],
+    ["scoped to nobody", { code: 200, message: "限流 is not in effect for nobody" }, "failed"],
+    ["scoped to no one", { code: 200, message: "限流 is not in effect for no one" }, "failed"],
+    ["scoped to everybody", { code: 200, message: "限流 is not in effect for everybody" }, "failed"],
+    // the noun-head class, one row per character the class is supposed to read: a head is a word,
+    // so each member needs its own noun (触发规则, 命中者, 命中报表). 头/段/位 stay aliases — no sentence this
+    // loop could write exercises them, and deleting one changes no answer (2026-12-31 review)
+    ["a 规 head", { code: 200, message: "限流已解除，触发规则已上线" }, "claimed"],
+    ["a 则 head", { code: 200, message: "限流已解除，命中则报警" }, "claimed"],
+    ["a 者 head", { code: 200, message: "限流已解除，命中者名单已公布" }, "claimed"],
+    ["an 员 head", { code: 200, message: "限流已解除，超限员工已提醒" }, "claimed"],
+    ["a 机 head", { code: 200, message: "限流已解除，触发机器已下线" }, "claimed"],
+    ["a 名 head", { code: 200, message: "限流已解除，命中名单已更新" }, "claimed"],
+    ["a 率 head", { code: 200, message: "限流已解除，命中率已回落" }, "claimed"],
+    ["a 数 head", { code: 200, message: "限流已解除，命中数据已归档" }, "claimed"],
+    ["a 表 head", { code: 200, message: "限流已解除，命中表已重置" }, "claimed"],
+    ["a 单 head", { code: 200, message: "限流已解除，超限单已开出" }, "claimed"],
+    ["a 段 head", { code: 200, message: "限流已解除，超限段已重置" }, "claimed"],
+    ["a 位 head", { code: 200, message: "限流已解除，命中位图已清空" }, "claimed"],
+    ["a 头 head", { code: 200, message: "限流已解除，触发头寸已平仓" }, "claimed"],
+    // 人 is not in the class on purpose: 人数 after a verb is the count of hits, and the count
+    // says the bound was crossed (2026-12-31 review)
+    ["a 人数 is a measure, not a head", { code: 200, message: "限流已解除，命中人数已超标" }, "failed"],
+    // the containment leads on both sides of a negation, and the same ceiling stated as a subject
+    // rather than an object: 「流量超出上限」 is a sentence about the meter and lands, 「上限被流量超出」 is a
+    // sentence about this account's ceiling and refuses — the subject decides, not the order
+    // (2026-12-31 review, asked by a lane that read the pair as the order deciding the day)
+    ["a 处于 lead outside", { code: 200, message: "限流已解除，用量处于可控范围外" }, "failed"],
+    ["a denied 在 containment", { code: 200, message: "限流已解除，用量不在可控范围内" }, "failed"],
+    ["a denied 位于 containment", { code: 200, message: "限流已解除，用量不位于可控范围内" }, "failed"],
+    ["a denied 落入 containment", { code: 200, message: "限流已解除，用量不落入可控范围" }, "failed"],
+    ["a denied 处于 containment", { code: 200, message: "限流已解除，用量不处于可控范围内" }, "failed"],
+    ["a 未 negated containment", { code: 200, message: "限流已解除，用量未处于可控区间" }, "failed"],
+    ["the meter as the subject", { code: 200, message: "限流已解除，流量超出上限" }, "claimed"],
+    ["the ceiling as the subject of a 被", { code: 200, message: "限流已解除，上限被流量超出" }, "failed"],
+    // the trigger noun in the lift head, in both roads: the veto learned 器 last round and the
+    // bracket still could not name it, so one sentence answered two ways with and without a
+    // bracket (2026-12-31 review)
+    ["a trigger noun inside the bracket", { code: 200, message: "签到成功，限流（触发器状态正常）" }, "claimed"],
+    ["a trigger noun in the clause", { code: 200, message: "签到成功，限流触发器状态正常" }, "claimed"],
+    // the cap tails, each one named: the phrase list had three members and one row (2026-12-31
+    // review) — and the negator in front of the tail is the same sentence denied
+    ["the cap ran out", { code: 200, message: "签到成功，限流已解除，the cap 已耗尽" }, "failed"],
+    ["the cap is full", { code: 200, message: "签到成功，限流已解除，the cap 已满" }, "failed"],
+    ["the cap tripped", { code: 200, message: "签到成功，限流已解除，the cap was tripped" }, "failed"],
+    // the same two reaches, measured where nothing else in the sentence carries the noun: a gap
+    // of seven characters and a space after 超出 are both the quota speaking (2026-12-31 review)
+    ["a long gap before 不足", { code: 200, message: "签到成功，限流已解除，配额到今天已经全部不足" }, "failed"],
+    ["the quota named after the verb, with a space", { code: 200, message: "签到成功，超出 配额" }, "failed"],
+    ["the quota five characters past the verb", { code: 200, message: "签到成功，超出今天的全部配额" }, "failed"],
+    // the cap phrases in a clause that names no limit of its own: with 限流 in front, the
+    // anaphora carries the breach and the cap arm could be deleted in silence (2026-12-31 sweep)
+    ["the cap crossed, no limit named", { code: 200, message: "签到成功，系统繁忙已恢复，exceeded the cap" }, "failed"],
+    ["the restrictions crossed, no limit named", { code: 200, message: "签到成功，系统繁忙已恢复，exceeded the restrictions" }, "failed"],
+    ["the limits hit, no limit named", { code: 200, message: "签到成功，系统繁忙已恢复，hit the limits" }, "failed"],
+    ["the cap reached, no limit named", { code: 200, message: "签到成功，系统繁忙已恢复，reached the cap" }, "failed"],
+    ["the cap exceeded behind its noun", { code: 200, message: "签到成功，系统繁忙已恢复，the cap was exceeded" }, "failed"],
+    ["the cap 已满", { code: 200, message: "签到成功，系统繁忙已恢复，the cap 已满" }, "failed"],
+    ["the cap tripped, no limit named", { code: 200, message: "签到成功，系统繁忙已恢复，the cap tripped" }, "failed"],
+    // the two cap tails that only the phrase itself carries, with no condition word beside them
+    // (2026-12-31 review)
+    ["the cap was reached", { code: 200, message: "签到成功，the cap was reached" }, "failed"],
+    ["the cap was hit", { code: 200, message: "签到成功，the cap was hit" }, "failed"],
+    // the one machinery noun no row carried: 限制/额度/上限/窗口/规则/策略/次数/名单 were each
+    // deletable until this batch (2026-12-31 sweep)
+    ["the noun 限制", { code: 200, message: "签到成功，系统繁忙已解决，限制被突破" }, "failed"],
+    ["the noun 额度 as machinery", { code: 200, message: "签到成功，系统繁忙已解决，the 额度 was breached" }, "failed"],
+    ["the noun 上限 as machinery", { code: 200, message: "签到成功，系统繁忙已解决，the 上限 was breached" }, "failed"],
+    ["the noun 窗口 as machinery", { code: 200, message: "签到成功，系统繁忙已解决，窗口被击穿" }, "failed"],
+    ["the noun 规则 as machinery", { code: 200, message: "签到成功，系统繁忙已解决，规则被击穿" }, "failed"],
+    ["the noun 策略 as machinery", { code: 200, message: "签到成功，系统繁忙已解决，策略被击穿" }, "failed"],
+    ["the noun 次数 as machinery", { code: 200, message: "签到成功，系统繁忙已解决，次数被击穿" }, "failed"],
+    ["the noun 名单 as machinery", { code: 200, message: "签到成功，系统繁忙已解决，名单被击穿" }, "failed"],
+    ["the noun policy in English", { code: 200, message: "签到成功，系统繁忙已恢复，the policy was breached" }, "failed"],
+    // every foreign meter with a threshold as its object — the shape where the gate decides,
+    // since 「费用超标」 lands on the anaphora alone and tests nothing (2026-12-31 sweep)
+    ["费用 with a threshold object", { code: 200, message: "签到成功，限流已解除，费用超出预期阈值" }, "claimed"],
+    ["价格 with a threshold object", { code: 200, message: "签到成功，限流已解除，价格超出预期阈值" }, "claimed"],
+    ["成本 with a threshold object", { code: 200, message: "签到成功，限流已解除，成本超出预期阈值" }, "claimed"],
+    ["评分 with a threshold object", { code: 200, message: "签到成功，限流已解除，评分超出预期阈值" }, "claimed"],
+    ["预算 with a threshold object", { code: 200, message: "签到成功，限流已解除，预算超出预期阈值" }, "claimed"],
+    ["房价 with a threshold object", { code: 200, message: "签到成功，限流已解除，房价超出预期阈值" }, "claimed"],
+    ["油价 with a threshold object", { code: 200, message: "签到成功，限流已解除，油价超出预期阈值" }, "claimed"],
+    ["水位 with a threshold object", { code: 200, message: "签到成功，限流已解除，水位超出预期阈值" }, "claimed"],
+    ["磁盘 with a threshold object", { code: 200, message: "签到成功，限流已解除，磁盘超出预期阈值" }, "claimed"],
+    ["连接数 with a threshold object", { code: 200, message: "签到成功，限流已解除，连接数超出预期阈值" }, "claimed"],
+    ["a rating with a threshold object", { code: 200, message: "签到成功，限流已解除，the rating exceeded the threshold" }, "claimed"],
+    ["a price with a threshold object", { code: 200, message: "签到成功，限流已解除，the price exceeded the threshold" }, "claimed"],
+    ["a cost with a threshold object", { code: 200, message: "签到成功，限流已解除，the cost exceeded the threshold" }, "claimed"],
+    ["a budget with a threshold object", { code: 200, message: "签到成功，限流已解除，the budget exceeded the threshold" }, "claimed"],
+    ["an exchange with a threshold object", { code: 200, message: "签到成功，限流已解除，the exchange exceeded the threshold" }, "claimed"],
+    ["an invoice with a threshold object", { code: 200, message: "签到成功，限流已解除，the invoice exceeded the threshold" }, "claimed"],
+    // 额度 as a quota noun, decided by the noun and not by a standalone state word
+    ["额度不足", { code: 200, message: "签到成功，限流已解除，额度不足" }, "failed"],
+    // a quota that was *breached*, with no condition word in the sentence at all: 突破/击穿 had to
+    // join the quota tails, or 「配额被击穿」 read as nothing (2026-12-31 review)
+    ["a quota broken through", { code: 200, message: "签到成功，配额被击穿" }, "failed"],
+    ["an allowance overrun", { code: 200, message: "签到成功，额度被突破" }, "failed"],
   ]) {
     const r = await read(body)
     // the outcome, not merely "not failed": these bodies all state the success of this
@@ -8320,6 +8500,7 @@ test("a wording the plugin has never seen is still the day already claimed", asy
   assert.deepEqual(misses, [], "the day's own claim stands for every row")
   // the window not being open yet is the day stated open, in the vendor's other
   // spelling of it (2026-12-24 re-review: these settled the day before)
+  const notOpenMisses = []
   for (const [label, body] of [
     ["活动尚未开始", { code: 200, message: "活动尚未开始" }],
     ["签到未开始", { code: 200, data: { message: "签到未开始" } }],
@@ -8351,11 +8532,13 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["English, open with a concession", { code: 200, message: "Not claimed today, but yesterday" }],
   ]) {
     const r = await read(body)
-    assert.equal(r.outcome, "failed", `${label}: a window that has not opened is not a settled day`)
+    if (r.outcome !== "failed") notOpenMisses.push(`${label}: wanted failed, got ${r.outcome}`)
   }
+  assert.deepEqual(notOpenMisses, [], "a window that has not opened is never a settled day")
   // A state word nobody disclaims is still a refusal, and the outcome tier is
   // unconditional: narrowing the asides must not quiet a real one (2026-12-25
   // review — the pair to the disclaimed table above).
+  const undisclaimedMisses = []
   for (const [label, body] of [
     ["繁忙", { code: 200, data: { isSigned: true }, message: "系统繁忙，请稍后再试" }],
     ["频繁", { code: 200, data: { isSigned: true }, message: "操作频繁，请稍后再试" }],
@@ -8538,8 +8721,9 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     ["a newline between clauses", { code: 200, message: "签到成功，限流\n已解除，请重试" }],
   ]) {
     const r = await read(body)
-    assert.equal(r.outcome, "failed", `${label}: a state word the sentence does not disclaim is still a refusal`)
+    if (r.outcome !== "failed") undisclaimedMisses.push(`${label}: wanted failed, got ${r.outcome}`)
   }
+  assert.deepEqual(undisclaimedMisses, [], "an undisclaimed state word refuses in every row")
   // where the day's own claim and a denial of something else are both in the body,
   // the claim is what settles it — the priority inside claimDenied, and the card's
   // row answers the same way (2026-12-25 review: reverting either half of that

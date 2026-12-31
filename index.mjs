@@ -117,6 +117,7 @@ import {
   restricted,
   restrictedSaid,
   restrictedWithin,
+  machineryNamed,
   runningActivities,
   safeTime,
   saidBy,
@@ -697,8 +698,20 @@ export async function CodarPlugin(input) {
             // validity qualifier (「10分钟内有效，过期无效」 is a 无效), and that is not the
             // vendor taking the send back (2026-12-25 review: the first cut of the tail
             // veto below painted 429 over a code that had gone out).
+            // 耗尽/余额 sit in this list as the family's wording: a body carrying them is refused by the
+            // failure-list road before the tail veto is ever asked, so deleting them turns no row red
+            // (2026-12-31 sweep) — the rows for those bodies pin the answer, not the member.
             const SEND_SCOPED =
-              /发送|短信|验证码|号码|手机号|频率|频繁|限流|风控|维护|繁忙|超时|不可用|拒绝|错误|异常|系统|服务|网关|通道|上限|额度|用完|冻结|封禁|拥堵|限频|不存在|未注册|无效|失效|send|sms|delivery|rate|too many|gateway|daily limit|maintenance|busy|unavailable|system error|invalid|not registered|frozen|blocked|quota|limit|throttl/i
+              /发送|短信|验证码|号码|手机号|频率|频繁|限流|风控|维护|繁忙|超时|不可用|拒绝|错误|异常|系统|服务|网关|通道|用完|冻结|封禁|拥堵|限频|不存在|未注册|无效|失效|耗尽|用尽|不足|超限|超标|突破|击穿|余额|金额|点数|send|sms|delivery|rate|too many|gateway|daily limit|maintenance|busy|unavailable|system error|invalid|not registered|frozen|blocked|quota|limit|throttl|cap|restrict/i
+            // …and whatever the state tier calls this account's machinery, from the one list the
+            // readers share: the words above were a second copy of it, so each word that joined
+            // REFUSAL_STATE had to be added here by hand, and was not (2026-12-31 review). The
+            // nouns `MACHINERY` already carries (上限, 额度, 阈值, 窗口, 冷却, 名单) were taken out of
+            // this copy rather than kept in both. No row turns red when the shared call is unwired —
+            // those bodies are refused by the page's whole-body road first — so the sharing is written
+            // here as structural, not as pinned by a row (2026-12-31 sweep): the words that only the
+            // veto can see, `cap` and `restrict`, do have rows.
+            const inScope = (tail) => SEND_SCOPED.test(tail) || machineryNamed(tail)
             // …and not a clause about how long the code stays valid: 「验证码已发送，10分钟内
             // 有效，过期无效」 and 「旧的 code 无效」 state a shelf life, not a refusal to
             // send, and vetoing on them painted 429 over a code that went out
@@ -751,7 +764,7 @@ export async function CodarPlugin(input) {
                     // bracket broken across a newline into a clean denial the veto could not
                     // see (2026-12-28 re-review)
                     const onward = String(x).slice(offsets[1 + i] ?? 0)
-                    if (conditionalSaid(part) || !refusalSaid(onward) || !SEND_SCOPED.test(onward)) return false
+                    if (conditionalSaid(part) || !refusalSaid(onward) || !inScope(onward)) return false
                     // a shelf-life note exempts only itself: 「今日次数已达上限（过期不补）」 is
                     // still a refusal, because the cap was spoken before the note — while
                     // 「10分钟内有效，过期无效」 is the note saying the same thing twice
