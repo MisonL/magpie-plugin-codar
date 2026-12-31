@@ -181,6 +181,14 @@ test("only a key made of visible ASCII is one we can send", () => {
   assert.equal(tokenOf({ type: "api", key: "a\nb" }), "")
   assert.equal(tokenOf({ type: "api", key: "a\u00e9b" }), "")
   assert.equal(tokenOf({ type: "api", key: "   " }), "")
+  // a key spelled wholly in character references or escapes is not a key: the
+  // roads that recognise a credential decode these shapes, so sending one hands
+  // the vendor a string it can only answer 401 to (2026-12-31 review). One
+  // escape inside a real key still goes out as it was written.
+  assert.equal(tokenOf({ type: "api", key: "&#115;&#107;&#45;&#116;&#111;&#107;" }), "", "an entity run is no key")
+  assert.equal(tokenOf({ type: "api", key: "&#x73;&#x6b;" }), "", "and so is the hex spelling of it")
+  assert.equal(tokenOf({ type: "api", key: "%73%6b%2d%74%6f%6b" }), "", "a percent run is no key")
+  assert.equal(tokenOf({ type: "api", key: "sk%73%6b%2d" }), "sk%73%6b%2d", "one escape inside a key is kept")
   // an oauth sign-in (what a login or a renewal saves) carries the token
   // under access; one saved before that field existed has it under refresh
   assert.equal(tokenOf({ type: "oauth", access: " eyJabc.def.ghi ", refresh: "other" }), "eyJabc.def.ghi")
@@ -1683,7 +1691,7 @@ test("the send reads the vendor's sentence, and refuses alike whatever carried i
       ctl.abort()
     }
   }
-  for (const [label, body, keep] of [
+  const rows429 = [
     ["a 0 that states a refusal", { code: 0, message: "发送过于频繁，请稍后再试" }, "频繁"],
     // the keep token must be one only the vendor's sentence carries: "发送失败" is also
     // the plugin's own fallback line, so the row read the same either way (2026-12-27 review)
@@ -1740,16 +1748,23 @@ test("the send reads the vendor's sentence, and refuses alike whatever carried i
     // the noun is in the shared machinery list and nowhere in the send road's own copy; the page's
     // whole-body road answers this one first, so the row pins the answer, not the sharing
     // (2026-12-31 review, measured by unwiring `machineryNamed` and watching every send row stay green)
-    ["a sent claim over a broken quota", { code: 0, message: "验证码已发送，配额被击穿" }, "击穿"],
-  ]) {
+  ]
+  // the loop collects its misses: a mutation that broke five of these rows used to report
+  // one of them, which is how a lane read the four it did not name as unpinned
+  // (2026-12-31 review)
+  const sentMisses = []
+  for (const [label, body, keep] of rows429) {
     const got = await send(body)
-    assert.equal(got.status, 429, `${label} is a refusal, not a sent code (${got.status})`)
-    assert.equal(got.body.ok, undefined, `${label} must not answer ok`)
-    // the row's own word, not any word from any row: the generic 发送失败 the plugin writes
-    // for itself would satisfy an alternation, and then the test named for keeping the
-    // vendor's sentence would not be asking that question (2026-12-26 re-review)
-    assert.match(String(got.body.error ?? ""), new RegExp(keep), `${label} keeps the vendor's own word`)
+    if (got.status !== 429) sentMisses.push(`${label}: wanted 429, got ${got.status}`)
+    else if (got.body.ok !== undefined) sentMisses.push(`${label}: answered ok over a refusal`)
+    else if (!new RegExp(keep).test(String(got.body.error ?? "")))
+      // the row's own word, not any word from any row: the generic 发送失败 the plugin
+      // writes for itself would satisfy an alternation, and then the test named for
+      // keeping the vendor's sentence would not be asking that question
+      // (2026-12-26 re-review)
+      sentMisses.push(`${label}: lost the vendor's word ${keep}`)
   }
+  assert.deepEqual(sentMisses, [], "every refusal sentence on the send road is a 429 that keeps its word")
   const http = await send({ code: 429, message: "发送太频繁" }, 429)
   assert.equal(http.status, 429, `an HTTP refusal is the page's 429 too (${http.status})`)
   assert.match(String(http.body.error ?? ""), /发送太频繁/, "and it keeps the vendor's sentence")
@@ -1757,7 +1772,7 @@ test("the send reads the vendor's sentence, and refuses alike whatever carried i
   // …and an aside beside a sent claim is still a sent claim: the state tier's own
   // asides (「未触发任何限流」, 「错误率 0%」) and a validity qualifier that carries a
   // refusal word (「过期无效」) must not paint 429 over a code that went out.
-  for (const body of [
+  const okRows = [
     { code: 0 },
     { code: 200, data: { code: 0 } },
     { code: 200 },
@@ -1780,11 +1795,16 @@ test("the send reads the vendor's sentence, and refuses alike whatever carried i
     { code: 0, message: "验证码已发送，10分钟内有效，逾期无效" },
     // an old code's death is shelf life, not a refusal to send this one
     { code: 0, message: "验证码已发送，旧的验证码已失效" },
-  ]) {
+  ]
+  // the answer that must stay 200 collects too: one over-wide veto would otherwise
+  // report only the first body it refused (2026-12-31 review)
+  const okMisses = []
+  for (const body of okRows) {
     const got = await send(body)
-    assert.equal(got.status, 200, `a sent code answers 200: ${JSON.stringify(body)} (${got.status})`)
-    assert.equal(got.body.ok, true, `and the page may start its countdown: ${JSON.stringify(body)}`)
+    if (got.status !== 200) okMisses.push(`a sent code answered ${got.status}: ${JSON.stringify(body)}`)
+    else if (got.body.ok !== true) okMisses.push(`no countdown allowed: ${JSON.stringify(body)}`)
   }
+  assert.deepEqual(okMisses, [], "every success body on the send road still answers sent")
 })
 
 test("the send reads a refusal at any wrapper depth, and a code-less answer is not a sent code", async () => {
@@ -3609,6 +3629,49 @@ test("a balance that cannot be read fails the read, it does not become 0", async
   const p = await CodarPlugin()
   const u = await withFetch({ "/v1/gettoken": { status: 500, body: { detail: "boom" } } }, async () => p.auth.usage(auth))
   assert.ok(u.error, "an unreadable balance is an error, not an empty card")
+  // A 200 that says the quota ran out is the same question as the 500 above: the
+  // check-in's reader calls these bodies a refusal and this one drew a wallet from
+  // them — 「0 点」 on a funded account, which is the reading this test exists to
+  // keep out (2026-12-31 review). The code word shoved into a sentence
+  // (`msg:"quota_exceeded"`) is the same shape, so the road opens its joins.
+  for (const [label, body] of [
+    ["an underscore code in msg", { code: 200, msg: "quota_exceeded", token: 0 }],
+    ["a plain sentence", { code: 200, message: "配额已耗尽", token: 5 }],
+    ["a rate limit in words", { code: 200, message: "rate limit reached", token: 9 }],
+    ["an insufficient quota", { code: 200, message: "insufficient_quota", token: 12 }],
+  ]) {
+    const r = await withFetch({ "/v1/gettoken": { body } }, async () => p.auth.usage(auth))
+    assert.ok(r.error, `${label}: a refusal sentence is not a balance`)
+    assert.equal((r.windows ?? []).find((w) => w.name === "点数余额"), undefined, `${label}: and no number is drawn`)
+  }
+  // the second balance road answers the same way, or one card line refuses while
+  // the other counts
+  const agent = await withFetch(
+    {
+      "/v1/gettoken": { body: { code: 200, token: 40 } },
+      "/v1/agent/balance": { body: { code: 200, message: "quota exhausted", balance: 7 } },
+    },
+    async () => p.auth.usage(auth),
+  )
+  assert.equal(agent.balance, "40 点 可用", "the agent refusal costs the agent figure alone")
+  // and a success sentence that carries a state word the clause disclaims still
+  // reads its number: widening the prose gate must not eat a working balance
+  for (const [label, message] of [
+    ["a denial beside the figure", "查询成功，未触发任何限流"],
+    ["a measure beside the figure", "查询成功，错误率 0%"],
+    ["the day stated", "今日已签到"],
+  ]) {
+    const ok = await withFetch({ "/v1/gettoken": { body: { code: 200, message, token: 1000 } } }, async () => p.auth.usage(auth))
+    assert.equal(ok.windows?.find((w) => w.name === "点数余额")?.balance, 1000, `${label}: still a wallet`)
+  }
+  // a full-width figure is the same number spelled in the other digit set; a JS
+  // literal is a number the vendor never stated (2026-12-31 review — one road
+  // threw on the first and the other answered null, and the second read 0x10 as 16)
+  const fw = await withFetch({ "/v1/gettoken": { body: { code: 200, token: "１０００", agent_token: "５" } } }, async () => p.auth.usage(auth))
+  assert.equal(fw.windows?.find((w) => w.name === "点数余额")?.balance, 1000, "full-width digits fold")
+  const hx = await withFetch({ "/v1/gettoken": { body: { code: 200, token: "0x10" } } }, async () => p.auth.usage(auth))
+  assert.ok(hx.error, "a hex spelling is not a balance")
+  assert.equal(hx.windows?.find((w) => w.name === "点数余额"), undefined, "and it is not drawn as 16")
 })
 
 test("the claim row reads the vendor client's own spellings", async () => {
@@ -8479,6 +8542,48 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // a quota that was *breached*, with no condition word in the sentence at all: 突破/击穿 had to
     // join the quota tails, or 「配额被击穿」 read as nothing (2026-12-31 review)
     ["a quota broken through", { code: 200, message: "签到成功，配额被击穿" }, "failed"],
+    // the quota window stops at a time the sentence has not reached, which the
+    // assertion road has always done and the window did not (2026-12-31 review):
+    // the list is one marker per row, and no marker is implied by another — the
+    // modal characters (会/将/要) carry the readings an adverb used to spell
+    ["a day not reached", { code: 200, message: "签到成功，限流已解除，配额明天不足" }, "claimed"],
+    ["明日 is the same day", { code: 200, message: "签到成功，限流已解除，配额明日不足" }, "claimed"],
+    ["the day after tomorrow", { code: 200, message: "签到成功，限流已解除，配额后天不足" }, "claimed"],
+    ["a week not reached", { code: 200, message: "签到成功，限流已解除，配额下周不足" }, "claimed"],
+    ["a month not reached", { code: 200, message: "签到成功，限流已解除，配额下月不足" }, "claimed"],
+    ["a year not reached", { code: 200, message: "签到成功，限流已解除，配额明年不足" }, "claimed"],
+    // 将来 and 未来 are not members of the marker list: 将 and 未 already cut the gap, so
+    // these two rows pin the character rule rather than a word (2026-12-31 sweep)
+    ["将来 without the word in the list", { code: 200, message: "签到成功，限流已解除，配额将来不足" }, "claimed"],
+    ["未来 without the word in the list", { code: 200, message: "签到成功，限流已解除，配额未来不足" }, "claimed"],
+    ["from now on", { code: 200, message: "签到成功，限流已解除，配额今后不足" }, "claimed"],
+    ["afterwards", { code: 200, message: "签到成功，限流已解除，配额以后不足" }, "claimed"],
+    ["之后 names a later point", { code: 200, message: "签到成功，限流已解除，配额之后不足" }, "claimed"],
+    ["the bare modal before the tail", { code: 200, message: "签到成功，限流已解除，配额会不足" }, "claimed"],
+    ["将 before the tail", { code: 200, message: "签到成功，限流已解除，配额将不足" }, "claimed"],
+    ["要 before the tail", { code: 200, message: "签到成功，限流已解除，配额要不足" }, "claimed"],
+    // the same sentence with a breach verb instead of a state tail goes down the
+    // other road, which knows only a modal standing *right before* its verb: this
+    // is the asymmetry, recorded as measured (2026-12-31 review)
+    ["a breach tail with a time word but no modal", { code: 200, message: "签到成功，限流已解除，配额下周才耗尽" }, "failed"],
+    // four members the last round wrote off as aliases are not aliases: the
+    // anaphora route needs the *noun*, so each of these goes red when the word is
+    // deleted from MACHINERY even though the word is also a state word on its own
+    // (2026-12-31 review, the lane that broke the claim)
+    ["anaphora to 风控 as the machinery", { code: 200, message: "风控已解除，然后超出了" }, "failed"],
+    ["anaphora to 频率 as the machinery", { code: 200, message: "频率已解除，然后超出了" }, "failed"],
+    ["anaphora to 限频 as the machinery", { code: 200, message: "限频已解除，然后超出了" }, "failed"],
+    // the cap phrase's verb-first arm: 「reached the caps」 and 「hit the caps」 are one
+    // sentence said with a different verb, and only the verb list knows both
+    ["a cap hit rather than exceeded", { code: 200, message: "签到成功，hit the caps" }, "failed"],
+    // the 位 in the noun-head class is there for 单位, whose head 位 is; it also sees the
+    // leading character of 位图 and 位置, whose heads are elsewhere — a single-character
+    // class cannot tell the two apart, recorded rather than fixed (2026-12-31 review)
+    ["a 单位 head after the verb", { code: 200, message: "限流已解除，超限单位已重置" }, "claimed"],
+    ["a quota exhausted days ago", { code: 200, message: "签到成功，限流已解除，配额三天前就已耗尽" }, "failed"],
+    // the guard lives in the quota match, so a standalone state word beside a month
+    // is still read — recorded as measured, not as a solved shape
+    ["下个月 with a standalone word", { code: 200, message: "签到成功，限流已解除，配额下个月才用完" }, "failed"],
     ["an allowance overrun", { code: 200, message: "签到成功，额度被突破" }, "failed"],
   ]) {
     const r = await read(body)

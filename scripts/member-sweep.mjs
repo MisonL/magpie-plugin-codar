@@ -1,0 +1,276 @@
+#!/usr/bin/env node
+// scripts/member-sweep.mjs — ask, for one member of one word list, whether any row in the
+// suite names it.
+//
+// Why this exists in the repository instead of in a reviewer's /tmp: the sentence "every
+// member has a row" was written three times from three different private drivers, and each
+// driver measured something slightly different (one round reported 135 members, the next 137,
+// a third 136 with a different silent list). A number nobody can re-run is not evidence.
+//
+// What it does: for each member, it deletes that member from the source — or tightens an
+// optional quantifier over it, which is the only mutation that means anything for `内?` — in
+// a scratch copy of the tree, runs the one test that reads the shape, and reports the rows the
+// failure names. A member no row names is either an *alias* (another arm or another road
+// already answers every sentence this list can be reached through; it has a row for the answer)
+// or a *gap* (nothing pins it). The sweep cannot tell those apart; the person reading it has to
+// try to write the sentence, and AGENTS.md records the result.
+//
+// Run: CODAR_OFFLINE=1 node scripts/member-sweep.mjs [--group <name>] [--quick] [--list]
+// `--quick` runs one member per group, enough to prove the driver's anchors still resolve.
+// It never writes outside its own scratch directory.
+
+import { execFileSync, spawnSync } from "node:child_process"
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+const ROOT = process.cwd()
+const INTERNAL = "lib/internal.mjs"
+const INDEX = "index.mjs"
+const TABLE = "a wording the plugin has never seen"
+const SEND = "the send reads the vendor"
+const BALANCE = "a balance that cannot be read"
+const CHILD_MS = 240_000
+
+// The member lists. They are written out rather than parsed from the regexes because the
+// question asked is "does a row name *this* spelling", and a parser that normalises
+// `caps?` back to `cap` would answer a different question. A member whose anchor no longer
+// resolves is reported BADCONTEXT, never green.
+// The member lists and their anchors. They are written out rather than parsed from the
+// regexes, because the question asked is "does a row name *this* spelling", and a parser that
+// normalises `caps?` back to `cap` answers a different question. An anchor that does not
+// resolve to exactly one place in the file is reported BADCONTEXT, never green — a driver
+// that quietly matched nothing is how "no row names this member" got written twice (2026-12-31).
+// The full literal of each list, so a member that also stands inside another list is
+// still deleted from *this* one. `|限流|` occurs four times in the file; the MACHINERY
+// literal occurs once (2026-12-31 — the first version of this driver anchored per member
+// and every MACHINERY case came back BADCONTEXT).
+const MACHINERY_HAN = '"阈值|限流|风控|限制|配额|用量|额度|上限|请求|调用|访问|接口|冷却|频率|限频|窗口|名单|黑名单|规则|策略|次数|\\\\b(?:"'
+const LATIN_LIST = '"thresholds?|limits?|rates?|quotas?|rules?|polic(?:y|ies)|windows?|counters?|lists?"'
+const LIMIT_LIST = '"限流|风控|限制|拦截|防护|风险|阈值|规则|策略|冷却|时间|窗口|期限|有效|配额|用量|触发器|黑名单|名单|通道|服务|系统|流程|平台|功能|请求|接口|次数|调用|访问"'
+const SEND_LIST = '/发送|短信|验证码|号码|手机号|频率|频繁|限流|风控|维护|繁忙|超时|不可用|拒绝|错误|异常|系统|服务|网关|通道|用完|冻结|封禁|拥堵|限频|不存在|未注册|无效|失效|耗尽|用尽|不足|超限|超标|突破|击穿|余额|金额|点数|send|sms|delivery|rate|too many|gateway|daily limit|maintenance|busy|unavailable|system error|invalid|not registered|frozen|blocked|quota|limit|throttl|cap|restrict/i'
+const FOREIGN_HAN_LIST = "/汇率|费用|价格|成本|评分|预算|房价|油价|水位|带宽|流量|磁盘|连接数|"
+const GROUPS = [
+  {
+    name: "MACHINERY.han",
+    file: INTERNAL,
+    pattern: TABLE,
+    members: ["阈值", "限流", "风控", "限制", "配额", "用量", "额度", "上限", "请求", "调用", "访问", "接口", "冷却", "频率", "限频", "窗口", "名单", "黑名单", "规则", "策略", "次数"],
+    anchor: () => MACHINERY_HAN,
+  },
+  {
+    name: "LATIN_MACHINERY",
+    file: INTERNAL,
+    pattern: TABLE,
+    members: ["thresholds?", "limits?", "rates?", "quotas?", "rules?", "windows?", "counters?", "lists?"],
+    anchor: () => LATIN_LIST,
+  },
+  { name: "NOMINAL_HEAD", file: INTERNAL, pattern: TABLE, members: ["规", "则", "头", "者", "员", "机", "名", "率", "数", "段", "位", "单", "表", "次", "器"], anchor: () => null },
+  { name: "quota.nouns", file: INTERNAL, pattern: TABLE, members: ["配额", "额度", "用量", "上限", "余额", "金额", "点数"], anchor: () => "(?:配额|额度|用量|上限|余额|金额|点数)" },
+  { name: "quota.tails", file: INTERNAL, pattern: TABLE, members: ["不足", "耗尽", "用尽", "已满", "超出", "超限", "突破", "击穿"], anchor: () => "(?:不足|耗尽|用尽|已满|超出|超限|突破|击穿)" },
+  {
+    name: "quota.future",
+    file: INTERNAL,
+    pattern: TABLE,
+    members: ["明天", "明日", "后天", "下周", "下月", "明年", "今后", "以后", "之后", "会", "将", "要"],
+    anchor: () => "(?!(?:明天|明日|后天|下周|下月|明年|今后|以后|之后|会|将|要))",
+  },
+  {
+    name: "cap.forward.verbs",
+    file: INTERNAL,
+    pattern: TABLE,
+    members: ["exceeded", "reached", "hit", "tripped", "超出", "耗尽", "已满"],
+    anchor: () => "(?:exceeded|reached|hit|tripped|超出|耗尽|已满)",
+  },
+  { name: "cap.reverse.verbs", file: INTERNAL, pattern: TABLE, members: ["exceeded", "hit", "reached"], anchor: () => "(?:exceeded|hit|reached)" },
+  { name: "cap.reverse.nouns", file: INTERNAL, pattern: TABLE, members: ["caps?", "restrictions?", "limits?"], anchor: () => "(?:caps?|restrictions?|limits?)" },
+  {
+    name: "BREACH_HAN",
+    file: INTERNAL,
+    pattern: TABLE,
+    members: ["突破", "击穿", "耗尽", "超限", "超标", "超出"],
+    anchor: () => '"突破|击穿|耗尽|超限|超标|超出"',
+  },
+  {
+    name: "FOREIGN_SUBJECT.han",
+    file: INTERNAL,
+    pattern: TABLE,
+    members: ["汇率", "费用", "价格", "成本", "评分", "预算", "房价", "油价", "水位", "带宽", "流量", "磁盘", "连接数"],
+    anchor: () => FOREIGN_HAN_LIST,
+  },
+  {
+    name: "OTHER_SCOPED.noun",
+    file: INTERNAL,
+    pattern: TABLE,
+    members: ["other", "another", "others", "anyone else", "anybody else", "free", "premium", "new", "vip", "nobody", "no one", "none", "everyone", "everybody", "all"],
+    anchor: () => "(?:other|another|others|anyone else|anybody else|free|premium|new|vip|nobody|no one|none|everyone|everybody|all)",
+  },
+  {
+    name: "LIMIT_NOUNS",
+    file: INTERNAL,
+    pattern: TABLE,
+    members: ["触发器", "拦截", "防护", "风险", "期限", "通道"],
+    anchor: () => LIMIT_LIST,
+  },
+  {
+    name: "send.SEND_SCOPED",
+    file: INDEX,
+    pattern: SEND,
+    members: ["耗尽", "用尽", "不足", "超限", "超标", "突破", "击穿", "余额", "金额", "点数", "错误", "系统", "服务"],
+    anchor: () => SEND_LIST,
+  },
+  { name: "send.machinery", file: INDEX, pattern: SEND, members: ["no-shared-list"], anchor: () => null },
+  { name: "balance.prose", file: INTERNAL, pattern: BALANCE, members: ["points-road", "agent-road", "digit-fold", "decimal-shape"], anchor: () => null },
+  { name: "tokenOf.encoded", file: INTERNAL, pattern: "only a key made of visible ASCII", members: ["encoded-run"], anchor: () => null },
+]
+
+// Mutations that are not deletions, spelled one at a time because an operator over a
+// quantifier is the only way to ask about `X?`.
+const TIGHTEN = [
+  { name: "containment.tighten", file: INTERNAL, pattern: TABLE, frm: "(?:范围|区间)内?", to: "(?:范围|区间)内", row: "the 内 the reader may skip" },
+  {
+    name: "quota.space.tighten",
+    file: INTERNAL,
+    pattern: TABLE,
+    frm: "[^。；;，,！？!?、（）()《》「」不未没非勿别无]){0,8}?",
+    to: "[^。；;，,！？!?、（）()《》「」不未没非勿别无]){0,4}?",
+    row: "the eight-character reach, cut to four",
+  },
+  {
+    name: "quota.space.widen",
+    file: INTERNAL,
+    pattern: TABLE,
+    frm: "[^。；;，,！？!?、（）()《》「」不未没非勿别无]){0,8}?",
+    to: "[^。；;，,！？!?、（）()《》「」不未没非勿别无]){0,12}?",
+    row: "the far side of the reach (expected silent: no sentence there is not a denial)",
+  },
+]
+
+function scratch() {
+  const dir = mkdtempSync(join(tmpdir(), "codar-sweep-"))
+  cpSync(ROOT, dir, {
+    recursive: true,
+    filter: (src) => !/(^|\/)(\.git|node_modules)(\/|$)/.test(src),
+  })
+  // the build-freshness gates read mtime; a copied tree must not look stale
+  try {
+    execFileSync("bash", ["-c", `touch ${join(dir, "native/bin/*")}`])
+  } catch {}
+  return dir
+}
+
+function misses(out) {
+  // The four row loops collect into arrays and fail one deepEqual, so the rows a mutation
+  // broke are the strings of that array. Take every quoted item the reporter prints.
+  const found = []
+  const KEEP = /wanted|got|answers|lost|is not a balance|is no key|not drawn|fold|countdown|refusal|survives|still a wallet/
+  for (const line of out.split("\n")) {
+    const forms = [
+      line.match(/^\s*[-+]?\s*'([^']{4,140})'/),
+      line.match(/^\s*[-+]?\s*"([^"]{4,140})"/),
+      line.match(/^\s*message:\s*'([^']{4,140})'/),
+      line.match(/^\s*(AssertionError|TypeError).*?:\s*(.{4,140})$/),
+    ]
+    for (const m of forms) {
+      // the fourth form captures the error class first: the row is the last group
+      const text = m ? m[m.length - 1] : ""
+      if (text && KEEP.test(text)) found.push(text.trim())
+    }
+  }
+  return [...new Set(found)].slice(0, 6)
+}
+
+function runCase(dir, file, mutate, pattern) {
+  const path = join(dir, file)
+  const before = readFileSync(path, "utf8")
+  const after = mutate(before)
+  if (after === null) return { status: "BADCONTEXT", named: [] }
+  if (after === before) return { status: "NO-OP", named: [] }
+  writeFileSync(path, after)
+  try {
+    execFileSync("node", ["--check", file], { cwd: dir, stdio: "pipe" })
+  } catch (e) {
+    return { status: "SYNTAX", named: [String(e.stderr).slice(0, 120)] }
+  }
+  let r
+  try {
+    r = spawnSync("node", ["--test", `--test-name-pattern=${pattern}`, "test/plugin.test.mjs"], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: CHILD_MS,
+      env: { ...process.env, CODAR_OFFLINE: "1", CODAR_PLUGIN_DISABLE_NATIVE: "1" },
+    })
+  } finally {
+    // the next case reads the file again: leaving the mutant in place turns every
+    // later anchor into a false BADCONTEXT (measured on the first run of this driver)
+    writeFileSync(path, before)
+  }
+  if (r.error) return { status: "TIMEOUT", named: [String(r.error.message).slice(0, 80)] }
+  const named = misses(r.stdout || "")
+  return { status: r.status === 0 ? "GREEN" : named.length ? "RED" : "RED-NOROW", named }
+}
+
+// Each group spells its own mutation: a member inside an alternation is deleted from the
+// alternation, a character class loses one character, and the structural cases rewrite a call.
+function mutation(group, member) {
+  if (group.name === "NOMINAL_HEAD") {
+    const cls = "/^[规则头者员机名率数段位单表次器]/"
+    return (t) => {
+      if (t.split(cls).length !== 2) return null
+      const cut = cls.replace(member, "")
+      return t.includes(member) ? t.replace(cls, cut) : null
+    }
+  }
+  if (group.name === "send.machinery") return (t) => (t.split("|| machineryNamed(tail)").length === 2 ? t.replace("|| machineryNamed(tail)", "") : null)
+  if (group.name === "balance.prose") {
+    if (member === "points-road") return (t) => (t.split("if (saidBalanceRefusal(r)) throw new ApiError(`点数查询失败").length === 2 ? t.replace("if (saidBalanceRefusal(r)) throw", "if (false) throw") : null)
+    if (member === "agent-road") return (t) => (t.split("if (saidBalanceRefusal(r)) throw new ApiError(`Agent 点数查询失败").length === 2 ? t.replace("if (saidBalanceRefusal(r)) throw", "if (false) throw") : null)
+    if (member === "digit-fold") return (t) => (t.split('const raw = typeof v === "string" ? foldDigits(v.trim()) : v').length === 2 ? t.replace('typeof v === "string" ? foldDigits(v.trim()) : v', "v") : null)
+    if (member === "decimal-shape") return (t) => (t.split("&& (typeof raw !== \"string\" || /^\\+?\\d+(?:\\.0+)?$/.test(raw))").length === 2 ? t.replace("&& (typeof raw !== \"string\" || /^\\+?\\d+(?:\\.0+)?$/.test(raw))", "") : null)
+    return null
+  }
+  if (group.name === "tokenOf.encoded") return (t) => (t.split("!encodedRun.test(token)").length === 2 ? t.replace("&& !encodedRun.test(token)", "") : null)
+  const list = group.anchor(member)
+  // a member is cut with the separator that stands beside it: the first and last
+  // alternatives have one each, and a driver that only tried `|member` reported
+  // the first member of every alternation as BADCONTEXT on its first run
+  const cut = [`|${member}`, `${member}|`].find((c) => list.includes(c))
+  if (!cut) return null
+  const stripped = list.replace(cut, "")
+  return (t) => (t.split(list).length === 2 ? t.replace(list, stripped) : null)
+}
+
+const argv = process.argv.slice(2)
+const only = argv.includes("--group") ? argv[argv.indexOf("--group") + 1] : null
+const quick = argv.includes("--quick")
+const list = argv.includes("--list")
+const chosen = GROUPS.filter((g) => !only || g.name === only || g.name.startsWith(`${only}.`))
+if (list) {
+  for (const g of chosen) console.log(g.name, g.members.length, g.members.join(" "))
+  process.exit(0)
+}
+
+const dir = scratch()
+const started = Date.now()
+const tally = {}
+const silent = []
+console.log("# member sweep, scratch", dir)
+for (const group of chosen) {
+  const members = quick ? group.members.slice(0, 1) : group.members
+  for (const member of members) {
+    const mutate = mutation(group, member)
+    const r = mutate ? runCase(dir, group.file, mutate, group.pattern) : { status: "BADCONTEXT", named: [] }
+    tally[r.status] = (tally[r.status] ?? 0) + 1
+    if (r.status === "GREEN") silent.push(`${group.name} ${member}`)
+    console.log(`${group.name.padEnd(20)} ${String(member).padEnd(14)} ${r.status.padEnd(9)} ${r.named.join(" | ").slice(0, 150)}`)
+  }
+}
+for (const t of TIGHTEN.filter((x) => !only || x.name.startsWith(only))) {
+  const r = runCase(dir, t.file, (src) => (src.split(t.frm).length === 2 ? src.replace(t.frm, t.to) : null), t.pattern)
+  tally[r.status] = (tally[r.status] ?? 0) + 1
+  if (r.status === "GREEN") silent.push(`${t.name} ${t.row}`)
+  console.log(`${t.name.padEnd(20)} ${t.row.padEnd(14)} ${r.status.padEnd(9)} ${r.named.join(" | ").slice(0, 150)}`)
+}
+rmSync(dir, { recursive: true, force: true })
+console.log("TALLY", JSON.stringify(tally), "members", Object.values(tally).reduce((a, b) => a + b, 0), "seconds", Math.round((Date.now() - started) / 1000))
+if (silent.length) console.log("SILENT\n  " + silent.join("\n  "))

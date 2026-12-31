@@ -147,6 +147,15 @@ vendor's entries — that freezes the catalog at the day the plugin shipped.
 seconds and a check-in 2 minutes; the plugin's budgets (exported as `timing`
 on `testables`) and its per-request timeout are pinned against those figures.
 
+**`npm run sweep:members` asks whether a row names each member of each word list.**
+The suite's tables pin *answers*; this asks the second question — would anything go red
+if this word were deleted — one member at a time, in a scratch copy of the tree whose
+mutated file is restored after every case. It reports a member that names rows, one that
+names none (which the reader has to decide is an alias or a gap, and record), and
+BADCONTEXT when its own anchor no longer resolves: a driver that matched nothing used to be
+read as "unpinned", twice. Members under an optional quantifier (`内?`) need the tighten
+operator, not the delete one, because deleting them is the identity.
+
 ## Development
 
 ```bash
@@ -576,7 +585,8 @@ stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
 the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.9% of the unpacked
-package (1,466,421 B of its 2,671,914 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes, so compare it against the same run) and no user imports them.
+package (1,474,983 B of its 2,689,067 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
+1,474,983 B against 2,689,078 B instead — so compare a run against itself, not against this sentence) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are

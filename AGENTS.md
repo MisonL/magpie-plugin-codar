@@ -63,6 +63,7 @@ node scripts/build-native.mjs --check --strict   # every binary is from this sou
 node scripts/native-packages.mjs --check         # the five staged packages match
                                               # (stage first: native-packages --stage)
 CODAR_OFFLINE=1 node scripts/tarball.mjs --require-bun --require-builds   # pack, install, run inside
+npm run sweep:members                 # does a row name each member of each word list?
 node scripts/catalog.mjs --check                 # reads the public endpoint; no token needed
 ```
 
@@ -84,7 +85,12 @@ request failed — unconditional) and `REFUSAL_STATE` (a condition was there —
 only where its own clause does not disclaim it and where the word is the clause's
 predicate, not the head of a noun — and the noun reading holds only while the clause
 stops there: 「错误率 0%」 is a measure, 「未触发任何限流」 is a denial, 「限流阈值已触发」
-is a refusal). The quota match inside the state tier reads a space of either width and up to *eight* characters
+is a refusal). The gap also stops at a time the sentence has not reached: 「配额三天后才会耗尽」, 「配额明天不足」 and 「配额会不足」
+are informational where 「配额已耗尽」 is a refusal, because the assertion road has always excused 明天 and 之前 and the
+quota window came by the same rule late (2026-12-31 review). The markers are 明天/明日/后天/下周/下月/明年/今后/以后/之后
+plus the three modal characters; they live in the quota match only, so a *standalone* state word beside a month is
+still read — 「配额下周才耗尽」 refuses on the breach road, which knows a modal only standing right before its verb.
+The quota match inside the state tier reads a space of either width and up to *eight* characters
 of adverb — 「配额 不足」 and 「配额到今天已经全部不足」 are the same sentence said with a breath in it — and it cuts on
 the marks every other window cuts on, because the width of a mark and the length of an adverb had both been
 deciding the day (2026-12-31 review); past eight characters the gap is another clause's business and unpinned.
@@ -185,10 +191,11 @@ missed 「quotas exceeded」 (2026-12-31 reviews). A clause
 whose own subject is a meter of somebody else (汇率, 带宽, the fuse, a rating) is not this account's
 breach even when its object is a threshold (`FOREIGN_SUBJECT`, read in either alphabet), while a clause with no subject of its own refers back
 to the sentence's machinery: 「限流已解除，然后超出了」 refuses, 「限流已解除，汇率超标」 lands. The gate reads
-that clause's *subject*, so 「流量超出上限」 — a sentence about the meter — lands while 「上限被流量超出」, which
-makes the ceiling its subject and names the meter as the agent of a 被, refuses: a lane read the pair as the
-word order deciding the day, and the answer is that the order is how the subject is marked (a row for each,
-2026-12-31 review). The noun-head veto (`NOMINAL_HEAD`) takes 次 as well as 数 and 器 as well as 机: 「触发器状态正常」 is the
+that clause's *subject*, so 「流量超出上限」 — a sentence about the meter — lands while 「上限被流量超出」 refuses: a
+lane read the pair as the word order deciding the day, and the answer is that the order is how the subject is
+marked. What that lane also mis-said is *which* reader answers the 被 side: the gate never sees it (the clause
+before the verb is empty there) — 上限 is itself a quota noun, so the quota arm reads 被流量 as its gap, and
+「上限被汇率超出」 refuses for the same reason. A row for each order, 2026-12-31 review. The noun-head veto (`NOMINAL_HEAD`) takes 次 as well as 数 and 器 as well as 机: 「触发器状态正常」 is the
 aside AGENTS.md has called it since 2026-12-26, and the veto's missing 器 turned it into a refusal the
 day the assertion look started reading *ahead* of the state word (2026-12-31 review — the compound road
 had had 器 all along). 人 is not in the class on purpose: 人数 after a verb is the count of hits, and the count
@@ -222,7 +229,20 @@ rule settles an attempt yet says nothing about whether today landed, which the r
 Inside the hook the order is one's own too: a claim stated in words, then a claim stated by code,
 then the day stated open, then a bare cap — 「今日未签到，每日仅可领取一次」 is an open day, a negated
 cap ahead of 「今日已领」 is a claimed one, and a rule stated in the negative alone (「不能重复领取」) is
-still a cap rather than a denial. The send road's scope test reads the machinery nouns out of `MACHINERY`
+still a cap rather than a denial. A balance is the same kind of question: `pointsOf` read `errorCodeOf` and nothing else, so a 200 whose
+sentence said 「quota exceeded」 — or whose `msg` held the code word `quota_exceeded` — was drawn on the card as
+「0 点」 while the check-in called the same body a refusal (2026-12-31 review; the road had been fixed for
+受限 and for the client gate in 2026-12-22 and still asked the sentence of the *code* field only). Both balance
+roads now ask `refusalSaid` of the body's sentence with its underscores opened, since that is how a code word
+arrives in prose; the day readers keep the letter boundary they were built with. And a figure is read as a
+figure: `balanceOf` folds full-width digits and refuses `0x10`, because `Number` swallows either and one road
+used to throw on a full-width balance while the other answered null. A card that reads one balance and not
+the other is the same design twice over: `usage` reports no `error` when one road answered and the other did
+not, because magpie draws only the error line when it sees one (assets/kernel.js), so an "error" here would
+hide the figure that did arrive — measured 2026-12-31: a refused general read with a live agent figure gives
+「Agent 7 点 可用」 and no window row, which is the intended shape, not the blank the 2026-11 note was written
+against. What is not documented anywhere is a partial read with *nothing* to show, which is an error.
+The send road's scope test reads the machinery nouns out of `MACHINERY`
 itself (`machineryNamed`) since 2026-12-31, because it kept a second copy of that list and every word the
 state tier gained had to be added here by hand — `cap` and `restriction` reaching one road and not the other
 is how 「验证码已发送，cap exceeded」 began its countdown over a code the vendor refused. The sharing is
@@ -327,16 +347,32 @@ informational bodies this loop could write — 「the cap is 100 requests」, �
 plans」 — which is the cost the entry used to cite for *not* adding the word. Both bare words are pinned
 **as measured, not as correct**: 「This limit is not enforced…」 lands, and no live English body of
 either shape has been seen.
-- **Some list members have no sentence that names them.** 风控/频率/限频 are state words in their own right and
-`黑名单` sits behind `名单`, which matches inside it, so deleting any of them from `MACHINERY` turns no row red;
-so does dropping 用尽 from the quota tails (the standalone 用尽 refuses the same sentence), `no one` from the
-scope nouns (its own `no` is read as a negator first), `limits?`/`restrictions?` from the cap phrase and the
-`hit` of its verb-first arm, the send road's 耗尽 (the page's whole-body road answers that body first),
-and `服务器错误` behind `错误`. Unwiring `machineryNamed` from the send's scope test is the same case.
-Each has a row for the *answer*, which is the difference between an alias and a gap; none can have a row that
-names the member (2026-12-31 sweep: 137 mutations, 125 named a row, 11 could not — and a twelfth, the send
-road's 余额, was left unmeasured when trimming that list broke the sweep's own anchor, the same failure the
-`内?` line below records).
+- **Some list members have no sentence that names them.** `npm run sweep:members` asks the question
+and prints the answer; the answer today is 146 cases, 123 of which name a red row, and 22 members that do
+not — each because some *other* arm or *other* road already answers every sentence that could reach it, which
+is what makes it an alias and not a gap (a gap has no row for the answer either, and there is none here). The
+mechanisms, one per family: `黑名单` sits behind `名单`, which matches inside it; `用尽` in the quota tails sits
+behind the standalone `用尽`; `超限` in `BREACH_HAN` sits behind the quota tail of the same spelling;
+`restrictions?`/`limits?` in the cap phrase sit behind the phrase's noun-first arm and the state tier's own
+words; `服务器错误` sits behind `错误` in the same alternation, which a deletion test cannot see because the
+earlier arm matches inside it and only reading the arms finds; `no one` sits behind its own `no`, read as a
+negator first; `拦截`/`防护` in `LIMIT_NOUNS` are answered by
+the later-assertion walk's verb reading; and the whole Han half of the send road's scope list (耗尽, 用尽, 不足,
+超限, 超标, 突破, 击穿, 余额, 金额, 点数, 错误, 系统, 服务) is masked because the page's whole-body road answers those
+bodies before the tail veto is asked — which is the same reason unwiring `machineryNamed` from that veto names
+no row. The twenty-third silent case is the driver's own widening of the quota reach from eight characters to
+twelve: it is *meant* to be silent, because every sentence past eight that this loop could write is a denial,
+and a row there would pin a wrong refusal. Four members this entry used to call aliases were not: 风控, 频率,
+限频 (the anaphora route needs the noun even where the word is also a state word) and the `hit` of the cap
+phrase's verb-first arm — each has a row now (2026-12-31 review, and the sweep that could not be re-run from a
+/tmp driver is why the driver is in `scripts/` now).
+- **`cleanText` is not a credential scrubber.** It folds control characters and shortens; it does not know
+a token. The roads that echo a vendor sentence use `scrubLine`/`cutProjected`/`scrubShapes`, which do, and the
+id road wraps `cleanText` in exactly that guard (`echoesKey || decodedCarriesKey || scrubShapes(…)`), so a
+credential split by zero-width characters is caught where it matters (measured 2026-12-31: `cleanText` alone
+leaves 「eyJhbGciOi JIUzI1NiIs…」 recognisable). A new sink that prints vendor prose must reach for `scrubLine`,
+not for `cleanText`; nothing in the suite can say so for you, because the rule is about a call site that does
+not exist yet.
 - **A containment beside a bare state word reads as a refusal.** 「限流在可控范围内」 refuses on every tree
 measured (row since 2026-12-31), because a containment is not one of the disclaimer arms; whether it
 should be an aside is a reading, not a bug, until a live body says it. The doubled negative is the same
@@ -504,13 +540,17 @@ Each one has already cost an afternoon; the rule is what to do next time.
   test failed for the machine (2026-12-25). Ask until the observable changes, with a
   bound; and when a test pins a pair of changes, say which revert turns it red
   (reverting either half of f1bac65 alone kept that test green).
-- The reader table collects its misses now; until 2026-12-31 it asserted row by row, so a mutation that
-  broke four rows **reported one** and the reviewer read the other three as unpinned (that is how one
-  lane concluded a new row proved nothing while the same mutation flipped it two lines later in the same
-  array). If a mutation names one row, say which; if it names none, the site is not pinned — *unless the sweep's
-own anchor was wrong*: `内?` on the denied containment was reported unpinned by a scripted sweep whose search
-string did not occur in the file, and the same deletion by hand turns two rows red (2026-12-31). Re-run one
-green by hand before writing "no row names this member".
+- The row loops collect their misses: the reader table's four and both of the send road's. Until 2026-12-31 they
+  asserted row by row, so a mutation that broke four rows **reported one** and the reviewer read the other three as
+  unpinned (that is how one lane concluded a new row proved nothing while the same mutation flipped it two lines
+  later in the same array; the send loops were the last holdout, and the claim that all four collected was wrong
+  until a second lane counted the `Misses = []` declarations). If a mutation names one row, say which; if it names
+  none, the site is not pinned — *unless the sweep itself was wrong*. Three ways that has happened: a search string
+  that did not occur in the file; an operator that cannot bite, since deleting the member of `(?:范围|区间)内?` is the
+  identity and only tightening `内?` to `内` turns the two containment rows red (`scripts/member-sweep.mjs` carries
+  both operators now); and a driver that leaves the mutant in the file, which turns every following member into a
+  false BADCONTEXT — measured on this driver's own first run, 13 of 14 in one group. Re-run one green by hand
+  before writing "no row names this member", and re-run a BADCONTEXT by hand before writing "unmeasurable".
 - A figure a script measures goes stale the moment anything it counts is edited afterwards:
   `c9870e7` shipped 「1,422,275 B of 2,573,944 B」 while that commit's own test blobs were
   1,422,348 B, because a three-line comment in `test/signinpage-ui.test.mjs` landed *after* the
