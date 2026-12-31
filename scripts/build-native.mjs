@@ -460,10 +460,6 @@ export const writeSeal = (dir = out) => {
       problems.push(...mine.map((m) => `${name}: ${m}`))
       continue
     }
-    if (!now) {
-      problems.push(`${name}: its bytes could not be read`)
-      continue
-    }
     builds[name] = { sha256: now, goos: entry.goos ?? "", goarch: entry.goarch ?? "", go: entry.go ?? "" }
   }
   if (problems.length) return problems
@@ -771,6 +767,11 @@ function build(argv) {
     for (const r of rows) {
       console.log(r.state === "present" ? `present ${r.name}` : r.state === "missing" ? `missing ${r.name}` : `broken ${r.name}: ${r.reason}`)
     }
+    // One line, after the per-target rows: five "missing" from an *installed*
+    // package is not a broken build, it is a tree that never had one — npm ships no
+    // `native/bin`, and nothing here can tell the person which of the two they are
+    // looking at (2026-12-31 review).
+    if (!existsSync(out)) console.log("build-native: there is no native/bin here, so nothing was built in this tree; a checkout makes one with `npm run native:build`")
     for (const n of strays) console.log(`unknown ${n}: not one of this tree's targets; remove it`)
     const bad = rows.filter((r) => r.state !== "present")
     if (bad.length || strays.length) {

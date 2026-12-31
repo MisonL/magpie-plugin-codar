@@ -4949,6 +4949,23 @@ test("the transport's own refusals reach the card as words, not as its error cod
   // `data:` URI through whole, and a code parked in a fragment was unreachable
   // because only a query was cut (2026-12-31).
   assert.equal(cutQuoted('"//evil.test/p?code=123456" next'), "… next", "a quoted address with no scheme is still an address")
+  // The other side of the widening, which the re-review found broken: the first
+  // version accepted any `[a-z]+:` after a quote, and English has apostrophes and
+  // colons — 「"don't: the api's key was rotated"」 lost forty characters of prose,
+  // exactly the failure the rule must not cause. The scheme must now be followed by
+  // `//` or be one of the four no-authority schemes (2026-12-31).
+  assert.equal(cutQuoted('say "don’t: the api’s key was rotated" loudly'), 'say "don’t: the api’s key was rotated" loudly', "a contraction is not a scheme")
+  assert.equal(cutQuoted("isn't: a good day for it's sake"), "isn't: a good day for it's sake", "nor is the same shape outside quotes")
+  assert.equal(cutQuoted('"note: the daily cap applies" he said'), '"note: the daily cap applies" he said', "a quoted phrase that merely begins with a word and a colon stays")
+  // Recorded as measured, not fixed: a quoted bare domain has no scheme and cannot
+  // be told from a quoted phrase, so a code in it survives — the price of not
+  // eating prose, and the reason the sentence says so instead of claiming coverage.
+  assert.equal(cutQuoted('"a.test/p?code=123456" next'), '"a.test/p?code=123456" next', "a quoted address with no scheme is kept, along with its code")
+  assert.equal(
+    cutQuoted("see mailto:me@example.com?subject=code123456 now"),
+    "see mailto:me@example.com?… now",
+    "an unquoted mailto loses its query, which is where the value rides",
+  )
   assert.equal(cutQuoted("'mailto:me@example.com?subject=code123456' next"), "… next", "a quoted mailto is cut too")
   assert.equal(cutQuoted('"data:image/png;base64,AAAAcode=123456" next'), "… next", "and a quoted data URI")
   assert.equal(
@@ -7337,6 +7354,7 @@ test("a regeneration that put a __proto__ id in the catalog does not become the 
   const root = mkdtempSync(join(tmpdir(), "codar-cat-"))
   try {
     cpSync(join(here, "lib"), join(root, "lib"), { recursive: true })
+
     for (const f of ["index.mjs", "package.json"]) cpSync(join(here, f), join(root, f))
     const cat = readFileSync(join(root, "lib", "catalog.mjs"), "utf8")
     writeFileSync(join(root, "lib", "catalog.mjs"), cat.replace(/export const CATALOG = \[/, 'export const CATALOG = [\n  { "id": "__proto__", "name": "E", "context": 1, "maxOutput": 1, "input": ["text"], "output": ["text"], "protocol": "openai_chat_completions", "reasoning": false },') )
@@ -7349,6 +7367,35 @@ test("a regeneration that put a __proto__ id in the catalog does not become the 
     assert.equal(Object.getPrototypeOf(models), Object.prototype, "and the map's prototype is the map's own")
     assert.equal(models.name, undefined, "no planted field answers for the map")
     assert.ok(models["auto"], "the rest of the catalog is still there")
+
+    // A second copy, with a *damaged* file rather than a planted record. Deleting
+    // a record and leaving its comma is valid ESM and invalid JSON — exactly what
+    // a hand-edit or a half-finished install leaves — and the elision arrives as
+    // `undefined`, which used to throw a TypeError out of the `config` hook
+    // itself: magpie lost this provider at startup with no sentence to show, and
+    // `provider.models` swallowed the same error and served 0 models where the
+    // clean tree serves 23 (2026-12-31 review). A second copy needs a second
+    // directory, not a query string: the copy patches a module-level object, so
+    // re-loading the same path twice in one process collides.
+    const root2 = mkdtempSync(join(tmpdir(), "codar-hurt-"))
+    try {
+      cpSync(join(here, "lib"), join(root2, "lib"), { recursive: true })
+      for (const f of ["index.mjs", "package.json"]) cpSync(join(here, f), join(root2, f))
+      const good = `{"id":"auto","name":"Auto","kind":"text","context":1000}`
+      writeFileSync(
+        join(root2, "lib", "catalog.mjs"),
+        `export const CATALOG = [\n  ,\n  ${good}\n]\n`,
+      )
+      const { CodarPlugin: Hurt } = await import(pathToFileURL(join(root2, "index.mjs")).href)
+      const q = await Hurt()
+      const cfg = {}
+      await q.config(cfg)
+      const hurt = cfg.provider.codar.models
+      assert.equal(hurt.auto?.name, "Auto", "the whole records of a damaged file are still served")
+      assert.equal(Object.keys(hurt).length, 1, "and the elision adds no model of its own")
+    } finally {
+      rmSync(root2, { recursive: true, force: true })
+    }
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -7389,6 +7436,26 @@ test("the embedded catalog is a well-formed model list", async () => {
     assert.ok(["openai_chat_completions", "anthropic_messages"].includes(m.protocol), `${m.id} names a protocol the plugin serves`)
     assert.equal(typeof m.reasoning, "boolean", `${m.id} says whether it reasons`)
   }
+  // The same question, asked of the gate that reads the file: a shape this script
+  // cannot write must be a shape it *refuses to read*, because `--check` is the
+  // only thing the weekly cron runs, and a duplicated id used to fold into
+  // last-wins there — "up to date (23 models)" on a file holding 24 records
+  // (2026-12-31 review). Refusing by name is also what makes the failure say which
+  // shape it saw.
+  for (const [shape, body] of [
+    ["a null element", "[null]"],
+    ["a field the generator does not write", '[{"id":"a","name":"A","debug":1}]'],
+    ["a rate of zero", '[{"id":"a","name":"A","rate":0}]'],
+    ["an id written twice", '[{"id":"a","name":"STALE"},{"id":"a","name":"A"}]'],
+    ["a list that is not a list", '{"id":"a"}'],
+  ]) {
+    assert.throws(
+      () => parseCatalog(`export const CATALOG = ${body}\n`),
+      /not a model record|does not have|rate is not|appears twice|not a list/,
+      `${shape} is refused by name, not folded into a comparison`,
+    )
+  }
+  assert.deepEqual(parseCatalog(render(sortRows(CATALOG))), CATALOG, "and the committed file round-trips through that gate")
   // and it reads as the models hook's own answer would: a model record, built
   // into magpie's list shape, carries its context and ceiling through
   const built = modelOf(CATALOG[0])
@@ -9863,6 +9930,24 @@ test("a sign-in the vendor turns away on every read is the card's answer", async
     assert.equal(u.signIn, "expired", "and the account's state is still said, without an error line")
     assert.ok(Array.isArray(u.windows), "the card is a card")
     assert.ok(seen.some((u2) => u2.includes("/v1/agent/balance")), "the balance read went out with the batch, not after it")
+
+    // The sign-in mark travels both ways. The mirror order — a live general read
+    // with a sign-out on the agent read — used to emit no `signIn` at all while
+    // this order marked "expired": one body, two answers (2026-12-31). The figure
+    // still arrives, and only the mark is added.
+    globalThis.fetch = async (url2) =>
+      String(url2).includes("/v1/agent/balance")
+        ? new Response(JSON.stringify({ code: 403, message: "Forbidden" }), { status: 200 })
+        : new Response(JSON.stringify({ code: 200, data: { token: 300 } }), { status: 200 })
+    const mirrored = await p.auth.usage(auth)
+    assert.equal(mirrored.error, undefined, "the general figure is not hidden by the other read's sign-out")
+    assert.match(mirrored.balance, /300 点/, "the number that arrived is drawn")
+    // …and the sign-in mark is *not* set here, on purpose. The general read is the
+    // account's own credential: a 401 there is the account's answer, while a 401 on
+    // the agent read says the agent token is not usable beside a token the vendor
+    // just accepted (the 2026-12-22 reading). The re-review called this the two-
+    // readers shape; what it found instead is two different witnesses (2026-12-31).
+    assert.equal(mirrored.signIn, undefined, "the other road's 401 does not retire this credential")
 
     // Both reads turning the account away is still the one-line card.
     globalThis.fetch = async () => new Response(JSON.stringify({ code: 403, message: "Forbidden" }), { status: 200 })

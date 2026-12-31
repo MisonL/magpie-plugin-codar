@@ -166,6 +166,14 @@ export const parseCatalog = (text) => {
   // debug field carrying whatever the vendor said — and `--check` comparing
   // only the fields it knows would call the file up to date with it in place.
   if (list.some((r) => Object.keys(r).some((k) => !FIELD_ORDER.includes(k)))) throw new Error("a record carries a field this catalog does not have")
+  // A repeated id is a hand edit too, and the one this gate used to be blind to:
+  // `diff` reads the file through `new Map`, which is last-wins, so a stale copy
+  // written *above* the real one answered "up to date (23 models)" on a file that
+  // holds 24 records — and the weekly cron runs nothing else (2026-12-31 review).
+  // The served list is unaffected (`modelsOf`, `Object.fromEntries` and
+  // `recordsOf` all keep the later record), so this is about the gate naming the
+  // shape rather than a release sailing past it.
+  if (new Set(list.map((r) => r.id)).size !== list.length) throw new Error("an id appears twice in the list")
   // A rate written as 0 or a non-number is not a rate this script writes.
   if (list.some((r) => "rate" in r && !(typeof r.rate === "number" && Number.isFinite(r.rate) && r.rate > 0))) throw new Error("a record's rate is not a positive number")
   return list

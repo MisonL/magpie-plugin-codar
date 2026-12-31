@@ -868,6 +868,15 @@ test("a bodiless status is complete at the head, and a bad length fails fast", N
     // and a rule that tested the string for emptiness read this as no header and
     // waited for a close that never came (2026-12-31).
     ["an empty Transfer-Encoding field", "Transfer-Encoding:", "codar-proxy: unsupported transfer encoding"],
+    // The last two shapes the 2026-12-31 re-review measured against go1.27.5's
+    // `http.ReadResponse` and found this parser agreeing on the *decision* only:
+    // an empty field beside a length, and the field sent twice. Go answers
+    // `unsupported transfer encoding: ""` for the first and
+    // `too many transfer encodings: ["chunked" "identity"]` for the second, so the
+    // words differ while both refuse. Recorded rather than matched, because these
+    // frames arrive from our own child and neither message reaches the person.
+    ["an empty field beside a length", "Transfer-Encoding:\r\nContent-Length: 7", "codar-proxy: unsupported transfer encoding"],
+    ["the field sent twice", "Transfer-Encoding: chunked\r\nTransfer-Encoding: identity", "codar-proxy: unsupported transfer encoding"],
     ["Chunked spelled with a capital", "Transfer-Encoding: Chunked", null],
     // The comma shapes Go refuses and the token split used to accept.
     ["chunked with a trailing comma", "Transfer-Encoding: chunked,", "codar-proxy: unsupported transfer encoding"],
@@ -1075,6 +1084,12 @@ test("a release refuses a package without every platform's build", { timeout: 12
       syncManifest(full)
       return run(full)
     }
+    // A directory that is not there at all is an installed package's state, and
+    // five `missing` lines alone read as a broken build rather than as a tree that
+    // never built anything: the refusal now says which (2026-12-31 review).
+    const absent = await run(join(full, "..", "no-such-build-dir"))
+    assert.notEqual(absent.code, 0, "a tree with no build directory is refused")
+    assert.match(absent.stdout, /no native\/bin here, so nothing was built in this tree/, "and says the reason, not only the count")
     // A build made before the source it claims to be: the header, size and
     // mode are a real build's, so only the clock can say it predates main.go.
     // The suite's own fixtures get their freshness from the source's time.
@@ -1237,6 +1252,31 @@ test("the tarball gate refuses a main package that carries the builds", { timeou
     assert.throws(() => requireNativeBin(packed), /carries native\/bin/, "five builds shipped a second time and passed")
   } finally {
     for (const dir of [bare, empty, packed]) rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("the published manifest cannot report a Go check that ran nothing", { timeout: 60_000 }, async () => {
+  // The package ships `native/cmd/codar-proxy/main.go` and not its test file (the
+  // row below pins the gate that keeps tests out), so the manifest's own
+  // `npm run native:test` answered **exit 0** in an install with the single line
+  // `?  github.com/MisonL/magpie-plugin-codar/native/cmd/codar-proxy  [no test
+  // files]` — a green for a check that ran nothing, in a README that ships and
+  // offers that command as the way to verify the transport (2026-12-31 review).
+  // The script now refuses when the file is not there, and the README says which
+  // commands are checkout-only.
+  // the module-level `here` is test/, so its parent is the package
+  const manifest = JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8"))
+  const script = manifest.scripts["native:test"]
+  assert.match(script, /main_test\.go/, "the script names the file it needs")
+  const dir = mkdtempSync(join(tmpdir(), "codar-notest-"))
+  try {
+    mkdirSync(join(dir, "native", "cmd", "codar-proxy"), { recursive: true })
+    writeFileSync(join(dir, "native", "cmd", "codar-proxy", "main.go"), "package main\n")
+    const gone = spawnSync("sh", ["-c", script], { cwd: dir, encoding: "utf8" })
+    assert.notEqual(gone.status, 0, "without the test file the script does not answer green")
+    assert.equal((gone.stdout + gone.stderr).includes("[no test files]"), false, "and no Go output is reached at all")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })
 
@@ -1954,17 +1994,25 @@ setInterval(() => {}, 1000)
     const pid = starts()[0]
     assert.ok(pid, "the fixture started")
     await closeProxy()
+    // Asked *at the return*, not after a long poll. The 2026-12-31 re-review
+    // measured why: with the four-second poll this row used, a `closeProxy` that
+    // does not await the escalation still passed — the poll simply waited out the
+    // two seconds the un-awaited timer needs, and the row was green over the very
+    // defect it names. `stopChild` resolves on the child's `exit` event, which
+    // Node emits after libuv has reaped it, so no zombie can answer signal 0 here:
+    // 400 ms is delivery jitter on a loaded machine, two seconds is the bug.
+    const waited = Date.now()
     let alive = true
-    for (let i = 0; i < 40; i++) {
-      await later(100)
+    while (Date.now() - waited < 400) {
       try {
         process.kill(pid, 0)
       } catch {
         alive = false
         break
       }
+      await later(20)
     }
-    assert.equal(alive, false, `the child (pid ${pid}) survived closeProxy`)
+    assert.equal(alive, false, `the child (pid ${pid}) was still running ${Date.now() - waited} ms after closeProxy returned`)
   })
 })
 

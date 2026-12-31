@@ -179,6 +179,12 @@ node scripts/native-packages.mjs   # stage the platform packages
 cd native && out=$(gofmt -l .) && test -z "$out" && go vet ./... && go test ./...
 ```
 
+These are **checkout** commands. The published package ships the proxy's
+source but not its Go test file, and not `test/`, so from an install
+`npm test` stops at "not found" and `npm run native:test` refuses rather than
+answering green over "[no test files]" — a check that ran nothing must not look
+like a check that passed.
+
 The suite needs no credential and talks to no vendor host. `CODAR_OFFLINE=1`
 skips its one ask to `registry.npmjs.org`; the local-registry preflight
 (`scripts/tarball.mjs`) still runs, and `scripts/check-packed-install.mjs`

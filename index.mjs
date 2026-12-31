@@ -2515,7 +2515,7 @@ export async function CodarPlugin(input) {
         // when no points at all were read does the whole card become one
         // error line.
         let points
-        // Set when one balance read said "signed out" and the other handed back a
+                // Set when one balance read said "signed out" and the other handed back a
         // number: the card keeps the account's state without an error line.
         let signedOutLive = false
         if (pointsR.status === "fulfilled") {
@@ -2527,7 +2527,16 @@ export async function CodarPlugin(input) {
           if (points.agent == null && agentR.status === "fulfilled") points.agent = agentR.value
           // a restriction on the second read is the account's answer even when
           // the first read worked; an expiry there is not (the token was just
-          // accepted), so the agent figure is simply left unspecified.
+          // accepted), so the agent figure is simply left unspecified. The
+          // re-review read the remaining difference as another of the two-readers
+          // shape — a 401 on the general read with a live agent figure marks
+          // `signIn: "expired"` while this order marks nothing — and the answer is
+          // that the two roads are not the same witness: the general read is the
+          // account's own credential, and a 401 there says the sign-in died, while
+          // a 401 on the agent read says the *agent* token is not usable and the
+          // account's token was just accepted (the 2026-12-22 reading, re-measured
+          // and kept on 2026-12-31). The figure is drawn either way, which was the
+          // finding; the mark stays with the road that can make it.
           if (agentR.status === "rejected" && restrictedError(agentR.reason))
             return { error: ACCOUNT_RESTRICTED, signIn: "" }
           if (agentR.status === "rejected" && gatedError(agentR.reason))

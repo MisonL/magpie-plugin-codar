@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The release docs tell the truth about their own order. The tag's `release-digest` job runs **after** `npm publish`, so the comparison it prints is a confirmation and the pre-publish local run is the gate; a difference found on the tag is a deprecation, and the step says so with the command that redirects `SHA256SUMS` out of the tree (which is also ignored now, so a hand-run `> SHA256SUMS` cannot ride into the next commit). `sha256sum -c SHA256SUMS` is run from `native/bin`, where the five names in it resolve: from the repository root every line reads NO SUCH FILE (measured 2026-12-23), which looks exactly like a broken digest. The issue-closing step no longer closes #9 and #10 as plainly completed — #9 and #11 are the 403 form of the vendor's client gate and #10 the 429 form, and a plain 429 keeps the vendor's own `Retry-After` by design, so the comment a release leaves has to say what changed and what was left. A fresh clone skips nine build-dependent tests (measured 2026-12-24 on a tree with no `native/bin`). In the README, the list the package carries (`lib/catalog.mjs`, generated, refreshed weekly) and the list the host is handed back marked as a fallback (its own table, so an outage cannot replace it) are two sentences instead of one, and the renewal note says what the vendor's `400 Token is not close to expiration` means for a sign-in that has run down.
 
-- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.6% of *this* tree re-packed with them put back (1,557,788 B of 2,854,112 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 430 kB and unpacks to 1.30 MB (1,296,279 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 827 kB packed and 2.85 MB unpacked (2,854,112 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
+- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.5% of *this* tree re-packed with them put back (1,566,957 B of 2,875,238 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 434 kB and unpacks to 1.31 MB (1,308,236 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 834 kB packed and 2.88 MB unpacked (2,875,238 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
 - The fallback catalog was regenerated as the vendor moved: `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `glm-5.4`, `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra`, `kimi-k3.1-pro` and `qwen4-max` came in, `gemini-4-argon`, `gemini-4-argon-official`, `glm-5.2`, `gpt-5.6-sol`, `gpt-6-sol` and `deepseek-v4-flash` went, and 23 records ship. Five GPT records' credit multiples moved with the vendor's prices on 2026-12-18, and `kimi-k3.1-pro`'s went 2.67 → 2.43 on 2026-12-23. `lib/catalog.mjs` is the fallback; the live read is primary.
 - The models hook caches the catalog per account for five minutes (keyed by credential, true LRU), so settings and model pickers stop waiting on a round trip; failed reads never fill it, and one credential's list is not reused for another.
 - The plugin declares no concurrency limit (`maxConcurrency` and the catalog's `max_concurrency` read are gone): the vendor's 429 reaches magpie as itself. Set a queue in provider settings if you know your account.
@@ -89,8 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Two readers of "is this field a key", one answer each.** `appToken` took the app's config file
   through `String(…)`, and `String([token])` is the token: a one-element array in `provider.speedai.token`
   was believed as a credential while `tokenOf` — the sibling reader of the same field, and the rule this
-  file states for a key — refuses it. A list, an object and a bare number are refused now, each its own
-  row. The same sweep found a comment claiming the address gate stops a key going "wherever it points": it
+  file states for a key — refuses it. A list, an object and a bare number are refused now, three assertions in
+  one row. The same sweep found a comment claiming the address gate stops a key going "wherever it points": it
   reads the *scheme* (a `file:`, a `javascript:`, a protocol-relative or empty-authority value falls back to
   the gateway) and it does not screen hosts — `http://169.254.169.254/…` and a private relay are honoured,
   deliberately, because `provider.api` exists to name a relay and the threat the comment gestured at
@@ -121,6 +121,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answers both; two plugin instances share the in-flight maps as designed; the catalog's newest-read fence
   holds; two accounts isolated.
 
+- A forty-ninth read, the shipping boundary and a re-read of the round before it (2026-12-31 review):
+  five bullets, and the first lane in several rounds to find a way this plugin dies on a machine that
+  installed it correctly.
+- **One element of `lib/catalog.mjs` that is not a record killed the provider at startup.** Deleting a
+  record and leaving its comma is valid ESM and invalid JSON, and the elision reaches the code as
+  `undefined`: `modelsOf` read `m.id` and threw a `TypeError` **out of the `config` hook**, which is the
+  one failure mode `index.mjs` says out loud — the whole hook fails and this provider does not exist. The
+  same damaged file reached `provider.models` through a road that *catches*, so the card went quiet and
+  served **0 models where the clean tree serves 23**, with no error line: one file, two readers, two
+  answers, and the worse one is silent. The fix is the filter `catalogOf` has applied since 2026-12-24 —
+  a record must be a plain object with a non-empty string id — now shared, so a bare string, an array, a
+  `null` and an id-less object are dropped by both roads. Pinned by loading a **copy** of the plugin whose
+  `lib/catalog.mjs` was rewritten with a leading elision (the hook survives and serves the records that are
+  whole) plus a direct pass of the other four shapes through `modelsOf`. Reverting the filter turns that
+  row red on the `TypeError`, which is the point: the file is the only model input that travels in a
+  tarball, survives a partial install, is rewritten by a regeneration, and whose own gate tells a person
+  to *"edit catalog.mjs by hand once confirmed"*. A second finding from the same road is that this trap was
+  already *named* in the suite — the row about a non-object record opens with "the same `Promise.all` trap
+  as the config hook" and then tests only `catalogOf`. A row that states a hazard while guarding the
+  sibling reader is how a hazard lives for a year.
+- **A published manifest reported a Go check that ran nothing.** The package ships
+  `native/cmd/codar-proxy/main.go` and not its `_test.go` (the gate refuses a test file in the tarball, and
+  that exclusion is right and pinned), but `npm run native:test` therefore answered **exit 0** in an install
+  on the single line `[no test files]` — and the shipped README offers that exact command as the way to
+  verify the transport. The script now requires the test file to exist, so an install refuses instead of
+  passing, and the README says which commands are checkout-only; a row runs the manifest's own string in a
+  scratch tree that has the source and not the test. Same class, smaller: `build-native --check` in an
+  install prints five `missing` lines and leaves a person to conclude the package is broken, when the truth
+  is that npm ships no `native/bin` — it now says so, and the row asserts the sentence is printed after the
+  counts, not before the refusal.
+- **The gate that reads the catalog could not see a hand-duplicated id.** `diff` folds the file through
+  `new Map`, which is last-wins, so a stale copy written *above* the real one answered `exit 0, "up to date
+  (23 models)"` on a 24-record file — and the weekly cron runs nothing else. Nothing shipped is wrong
+  (`modelsOf`, `Object.fromEntries` and `recordsOf` all keep the later record, as pinned), which is exactly
+  why a gate should name the shape rather than survive it: `parseCatalog` refuses a duplicated id now,
+  beside the three hand-edit shapes it already refused, each message saying which.
+- **What the re-review of `e263dff` caught in this loop's own prose and code.** The forty-seventh entry
+  shipped the *previous* round's pack figures while that same commit's message carried the new ones — the
+  `c9870e7` trap, one round after the entry that warns about it; now the sentence names the commit it
+  measured. The `cutQuoted` widening ate prose: any `[a-z]+:` after a quote is a scheme to that regex, so
+  「"don't: the api's key was rotated"」 lost forty characters — the exact failure direction the entry says
+  the rule exists to avoid, with no row near it (`grep` for a contraction before a colon in the suite:
+  none). A commit message named the wrong assertion as the seal's evidence: the row goes red on its second
+  line, "and says which byte disagrees", because the first also refuses under the old code, only with other
+  words. One row could not fail at all: the SIGTERM-escalation row polled for four seconds, so reverting
+  `await stopChild` — whose whole purpose is that `closeProxy` has not returned until the child is gone —
+  stayed green at 2.63 s and the earlier "red in 2.6 s" was read off *that* green; it now asks at the return
+  (the promise resolves on `exit`, which Node emits after the child is reaped, so no zombie answers signal
+  0), and the revert names it at 538 ms. `writeSeal` kept an arm that the single-owner change made
+  unreachable — deleting it turned nothing red — so it is gone. And the sign-in mark still differs by order, which the re-review
+  read as the same defect: a 401 on the general read with a live Agent figure marks `signIn: "expired"`
+  while the mirror order marks nothing. It was tried both ways and the row that has pinned the mirror
+  since 2026-12-22 is the one that held: the general read *is* the account's credential, so a 401 there
+  is the account's answer, while a 401 on the agent read says an agent token is unusable beside a token
+  the vendor just accepted — two witnesses, not two readers of one. What the finding did change is the
+  figure (drawn in both orders now, with rows for both), and the fact that the difference is stated where
+  the code decides rather than left to be rediscovered.
+- **Measured and holding, from the two lanes together:** the packed runtime's import closure resolves
+  completely from the tarball (7 modules, no repo-only read, no `.md`, no `builds.lock.json`, and the one
+  repo-shaped path is `existsSync`-guarded); four hooks answer offline from a registry install on both
+  runtimes; an `optionalDependencies` miss and a non-executable binary both fall back in ~29 ms; the
+  `x64`↔`amd64` fold resolves foreign-platform layouts flat, nested and under bun's isolated linker; the
+  exec bit survives npm on all five packages; both transports return byte-identical bodies from the
+  installed artifact; the generator reproduces the committed file exactly and refuses every refusal-as-200
+  shape without writing; and the framing rule agrees with `http.ReadResponse` on all 21 shapes probed, the
+  two remaining differences (`too many transfer encodings`, a truncated chunk stream) being words a person
+  cannot reach — recorded, with two new rows for the empty-field and twice-sent shapes.
+
 - A forty-seventh read, the re-review of the two rounds before it, run against `ab1dcc8` (2026-12-31
   review): five bullets, and — for the third round running — most of them about sentences this loop
   wrote about itself.
@@ -132,13 +200,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it is now the measured one. The second: the seal was refused by two owners at once (`--seal`'s own loop
   and `writeSeal`'s private digest comparison), so neither could be turned red alone; the CLI pass now
   asks only `inspectTarget`, `writeSeal` asks `manifestProblems` — the same function `--check` uses — and
-  unwiring it produces "sealing agreed with a manifest the bytes contradict".
+  unwiring it turns the row red — on its *second* assertion, "and says which byte disagrees", not the
+  "sealing agreed…" line this entry first named (measured 2026-12-31: under the revert the first
+  assertion stays green because the old arm also refuses, only with the wrong words).
 - **The `cutQuoted` line moved where it had to be.** Its anchor named three schemes, so a quoted
   protocol-relative address, a quoted `mailto:` and a quoted `data:` URI went out whole, and a code parked
-  in a URL *fragment* was unreachable because only a query was cut. Any quoted span that opens with a
-  scheme or `//` is cut now, a bare address loses a parameter-shaped fragment and keeps a heading
-  (`…/guide#安装` survives), and two quoted addresses in one sentence are both cut. Six shapes are rows;
-  one of them is kept as measured rather than as correct — a quote *inside* a quoted address ends the span
+  in a URL *fragment* was unreachable because only a query was cut. The first answer opened the span on
+  *any* word plus a colon after a quote — which is what English prose is full of, and the forty-ninth read
+  undid it. What stands is a scheme followed by `//`, a protocol-relative span, or one of the four
+  no-authority schemes; a bare address loses a parameter-shaped fragment and keeps a heading
+  (`…/guide#安装` survives), and two quoted addresses in one sentence are both cut. Six assertions in one
+  row hold that line; one of them is kept as measured rather than as correct — a quote *inside* a quoted address ends the span
   where it stands, so what follows it stays and the sentence keeps a residue. No vendor sentence of that
   shape has been seen.
 - **`Transfer-Encoding` had one more fork, and it was in the laxer direction:** Go's `ReadResponse`
@@ -148,21 +220,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the measured Go answer), and the entry said earlier that every case names itself under the old
   token split — two of the three do; a capitalised `Chunked` does not, because the split lowercases before
   comparing, and that is written down instead of smoothed.
-- **Numbers and wordings, corrected against the runs:** the stand-in row is red in about a second, not
-  2.6 s; the transport-off guard's absence is not "only the packed gate" (any transport-off run sees it,
-  and in a tree *with* builds three rows go red); `AGENTS.md` is 65,476 B and now says in its own words
-  that the file arrives cut (65,528 B reported as 65,143 B kept), which the previous entry claimed and the
-  file did not do; the sweep is timed at 398 s, 416 s and 555 s over three runs of one tree rather than
+- **Numbers and wordings, corrected against the runs:** the row that goes red when the awaited stop is
+  reverted is "the stand-in proxies stop when their stdin closes…", at 883 ms, not the escalation row —
+  whose four-second poll *absorbed* the defect and stayed green at 2.63 s, which is where the earlier
+  "2.6 s" came from (that row now asks at the return instead, and goes red at 538 ms; see the forty-ninth
+  read); the transport-off guard's absence is not "only the packed gate" (any transport-off run sees it —
+  two rows in a tree *with* builds, not the three this entry first said, and eighteen with the guard
+  stripped everywhere); `AGENTS.md` is 65,497 B and now says in its own words that the file arrives cut
+  (65,143 B kept — one harness prints the budget as 65,528 B, another as 65,536 B, and the kept figure is
+  what reproduces), which the previous entry claimed and the file did not do; the sweep is timed at 398 s, 416 s and 555 s over three runs of one tree rather than
   "seven to nine minutes"; `three gate rows that only run under Node` replaces "Bun-only gate tests", which
   named three rows in the wrong direction; the address gate's comment no longer claims it stops a key
   going "wherever it points" — it reads the *scheme*, and a person's own host, loopback or link-local, is
-  honoured by design, now pinned both ways by rows. What did reproduce, exactly: packed 423,533 B over 17
-  files, 24 files restored, tests 1,549,488 B at 54.8%, the five platform packages at 31,068,286 B and
+  honoured by design, now pinned both ways by rows. What did reproduce, exactly — **at `ab1dcc8`**, the
+  tree that lane read: packed 423,533 B over 17 files, 24 files restored, tests 1,549,488 B at 54.8%, the
+  five platform packages at 31,068,286 B and
   13,085,999 B, the sweep at 297 cases / 228 red / 69 silent / 0 BADCONTEXT / 0 SYNTAX, `--audit` at 0
   holes over 19 parsed groups of 24 declared, `LIMIT_NOUNS` at 29 members with 29/29 red, all four test
   counts and the per-file `^test(` sum of 756, the twelve `until`-against-card shapes agreeing in every
   case with nothing above 26 h handed on, and CI metadata confirming the seal step runs before the suite
-  on the macOS job and nowhere else.
+  on the macOS job and nowhere else. Those two size sentences are the *lane's* measurement of `ab1dcc8`;
+  the tree that ships this entry measures 430,217 B over 17 files (a re-pack of the same tree can come out
+  one byte smaller — 430,216 B twice in the re-review) with tests at 1,557,788 B (54.6%). Saying which
+  commit a figure belongs to is what kept it from being the `c9870e7` trap, and the re-review caught this
+  entry carrying the old pair anyway — see the forty-ninth read.
 - **One finding stayed open on purpose.** The lane that walked `closeProxy` found the awaited
   escalation could end the process before the child's `exit` event arrived, which is what `24f3201` fixed
   on `main` a few minutes later; nothing in `ab1dcc8` caught it, which is said here rather than counted as

@@ -273,7 +273,7 @@ since nothing is ever going to appear in it.
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.83–6.66 MB build (2.43–2.81 MB of tarball — the win32 build
 sits at the top of the unpacked range, so re-measure these numbers whenever the
-proxy grows — plus the main package's 430 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
+proxy grows — plus the main package's 434 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
 (31,068,286 B) became 5.83–6.66 MB on disk and a 13.1 MB download (13,085,999 B) became 2.43–2.81 MB.
 The five platform ranges were re-measured byte for byte on 2026-12-31 from the staged packages under
 `native/packages` — uncompressed 5,834,288 / 5,984,957 / 6,223,402 / 6,364,661 / 6,660,978 B, npm's own
@@ -319,8 +319,8 @@ Where the builds come from:
   both of their digests (and only those — a one-name change is one line, measured 2026-12-31), that
   `--seal` refuses a directory whose bytes disagree with its own manifest and writes nothing then, and
   that a release diff nobody wanted is a release nobody should tag. A row drives all of it through the
-  CLI in a scratch directory (`CODAR_NATIVE_OUT`), because before that row existed the only caller of
-  `--seal` was the macOS job, which meant the record every release is compared against was the one part
+  CLI in a scratch directory (`CODAR_NATIVE_OUT`), because before that row existed the only *automated*
+  caller of `--seal` was the macOS job (a person follows the release steps above), which meant the record every release is compared against was the one part
   of the gate no test could turn red. One consequence is stated rather than discovered at a tag: the
   tag-only `release-digest` job now also demands byte-equality with the releasing machine's committed
   lock, so a tag whose runner built with another toolchain goes red by design and has to be read, not
@@ -516,6 +516,44 @@ field and an empty answer; the audit reports `UNDECLARED`, `PHANTOM` and `DRIFT`
 environment agrees on both roads and both runtimes — `guardedFetch` and the Go proxy leave a
 user-named `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` alone, where a bare `fetch(new Request(url))` on Bun
 sends the credential to it.
+
+### What the shipped artifact was checked against (2026-12-31 review)
+
+The repo tree and the packed tarball are two worlds that have to answer the same questions, and a lane
+that read the boundary itself found the one place this plugin dies on a machine that installed it
+correctly: `modelsOf` read `m.id` off whatever `lib/catalog.mjs` held. A record deleted by hand with its
+comma left behind is valid ESM and invalid JSON, so the element arrives as `undefined` and the
+`TypeError` escapes the `config` hook — which this file already says means the provider does not exist
+at startup — while `provider.models`, catching the same error, served 0 models with no error line where
+the clean tree serves 23. One file, two readers, two answers, the silent one worse. `catalogOf` has
+dropped a non-record since 2026-12-24 and the suite's own row about it opens by naming "the same
+`Promise.all` trap as the config hook" while testing only `catalogOf`: a row can state a hazard and
+guard the wrong reader for a year. The filter is shared now (a plain object with a non-empty string id),
+pinned by loading a copy of the plugin whose catalog file was rewritten with a leading elision, and by a
+direct pass of `null`, a bare string, an array, an id-less object and an empty id through `modelsOf`. A
+query-string re-import of the same copied `index.mjs` does **not** work for this — the module patches a
+module-level object on load, so a second load of the same path collides; a damaged-file case needs a
+second temp directory.
+
+Three smaller green-lies came out of the same walk. `npm run native:test` in an installed package
+answers exit 0 over `[no test files]`, because the package ships the proxy's source and not its test,
+while the shipped README offers that command as the way to verify the transport: the script now requires
+the file, and the README says which commands are checkout-only. `build-native --check` in an install
+prints five `missing` lines and a refusal, which reads as a broken build rather than as a tree that npm
+never gave a `native/bin` to: the reason is printed with the counts. And `scripts/catalog.mjs --check`,
+the only thing the weekly cron runs, folded a duplicated id into last-wins and reported an unchanged
+file on a 24-record list — `parseCatalog` refuses it by name now, beside the three hand-edit shapes it
+already refused, which is the same argument as `parseCatalog` refusing a `null` record: a gate that
+cannot *say* what it saw is a gate that reports success.
+
+Measured and holding, so nobody re-derives it: the packed import closure resolves completely (seven
+modules, no repo-only read, no runtime `.md`, `native/bin` reached only behind `existsSync`); the four
+hooks answer offline from a registry install on node 24 and bun 1.4.4; an `optionalDependencies` miss, a
+renamed binary and a mode-444 binary all fall back (29 ms) with a sentence that says which; the
+`x64`/`amd64` fold resolves a foreign platform package flat, nested and under bun's isolated linker; the
+exec bit survives npm on all five platform packages; both transports return byte-identical bodies from
+the installed artifact; and the generator reproduces the committed file byte for byte while refusing
+every refusal-rendered-as-200 shape without writing a thing.
 
 ### The day's wait, and how long an answer may hold (2026-12-31 review)
 
@@ -788,9 +826,9 @@ its generator, the tarball gate, the build script and the platform-package
 stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
-the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.6% of the unpacked
-package (1,557,788 B of its 2,854,112 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
-1,557,788 B against 2,854,123 B instead — so compare a run against itself, not against this sentence) and no user imports them.
+the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.5% of the unpacked
+package (1,566,957 B of its 2,875,238 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
+1,566,957 B against 2,875,249 B instead — so compare a run against itself, not against this sentence) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are
