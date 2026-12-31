@@ -115,6 +115,9 @@ export function stagePackages({ bin, out, version, targets = buildTargets, licen
     chmodSync(join(dir, "bin"), 0o755)
     copyFileSync(source, dest)
     chmodSync(dest, 0o755)
+    // The copy keeps this machine's mode for the *source*; a build that arrived
+    // group- or world-writable (a permissive umask, a volume that honours nothing)
+    // would otherwise be shipped that way (2027-01-01 review).
     // The package states MIT and its tarball used to carry no text of it: a
     // platform package is what npm actually installs, so the license has to
     // travel with it (2026-11-27 review).
@@ -200,6 +203,15 @@ export function checkPackages({ dir, version, targets = buildTargets, bin = null
     if (extra.length) return { name: p.name, state: "broken", reason: `bin holds ${extra.join(", ")} beside ${p.file}` }
     if (stat.size < 4096) return { name: p.name, state: "broken", reason: `bin/${p.file} only ${stat.size} bytes` }
     if (process.platform !== "win32" && (stat.mode & 0o111) === 0) return { name: p.name, state: "broken", reason: `bin/${p.file} not executable` }
+    // The mirror of the exec-bit question, and the reason it is asked *here* rather
+    // than left to `build-native --check`: this gate reads `native/packages`, and a
+    // chmod 777 on a staged binary was reported `present` while the build beside it
+    // stayed clean, because `--check` never looks inside a staged package
+    // (2027-01-01 review). Windows again reports 0o666 for any writable file, so the
+    // question is asked of platforms that can answer it.
+    if (process.platform !== "win32" && (stat.mode & 0o022) !== 0) {
+      return { name: p.name, state: "broken", reason: `bin/${p.file} is mode ${(stat.mode & 0o777).toString(8)}, writable by group or other` }
+    }
     // With the build directory in hand, the staged file must BE that build:
     // staging copies, so anything else is a package carrying bytes the strict
     // check never saw (a stale file left in the staging tree from an earlier

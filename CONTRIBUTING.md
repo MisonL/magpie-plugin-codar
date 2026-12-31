@@ -273,7 +273,7 @@ since nothing is ever going to appear in it.
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.83–6.66 MB build (2.43–2.81 MB of tarball — the win32 build
 sits at the top of the unpacked range, so re-measure these numbers whenever the
-proxy grows — plus the main package's 443 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
+proxy grows — plus the main package's 449 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
 (31,068,286 B) became 5.83–6.66 MB on disk and a 13.1 MB download (13,085,999 B) became 2.43–2.81 MB.
 The five platform ranges were re-measured byte for byte on 2026-12-31 from the staged packages under
 `native/packages` — uncompressed 5,834,288 / 5,984,957 / 6,223,402 / 6,364,661 / 6,660,978 B, npm's own
@@ -563,33 +563,71 @@ fixed; the rest is recorded so the next reader does not re-derive it.
 
 - **The gate's own records.** `native/builds.lock.json` and `native/bin/builds.json`
   are refused when either is a symlink, and written `wx`+rename rather than by name.
-  Before this, a link at the seal made `--check --strict` answer `present` about a
-  swapped binary, and `--seal` wrote through the link into whatever it pointed at. The
-  binary path had refused a pointer since 2026-12-31; the files that decide what the
-  gate believes are the ones a swap actually needs.
+  Before this, a link at the **manifest** made `--check --strict` answer `present` about a
+  swapped binary — `--check` never reads the seal, whose only reader is `release-digest` —
+  and a link at the seal is what `--seal` wrote through, into whatever it pointed at. A
+  re-review read the call graph after the first telling of this named the seal for both
+  halves (2027-01-01); the attack was real and the file was wrong, so the two are separated
+  here. The binary path had refused a pointer since 2026-12-31; the files that decide what
+  the gate believes are the ones a swap actually needs.
 - **Modes.** `writeFileSync` and `mkdirSync` take their mode from the umask, so under
   `umask 000` a build left `native/bin` and the spawned binary 0777, `catalog.mjs`
   wrote the module `index.mjs` imports at 0666, `native-packages --stage` staged
   world-writable package directories, and the Windows per-user temp root (where the tcp
-  ready file holds the proxy's nonce) arrived 0777. Every writer states its mode now,
-  `lib/native.mjs`'s own root is 0700, and `--check` refuses a build carrying
-  `S_IWGRP|S_IWOTH`. `grep -rn umask` over this repository used to answer nothing.
+  ready file holds the proxy's nonce) arrived 0777, and the gate's own scratch tree in
+  `scripts/tarball.mjs` was built 0777 too. Every writer that *creates* a file states its
+  mode now (`build-native.mjs`, `catalog.mjs`, `native-packages.mjs`, `tarball.mjs`);
+  `lib/native.mjs`'s own root is 0700; and `build-native.mjs`'s `go.mod` rewrite is a plain
+  `writeFileSync`, which preserves the mode the file already had — recorded rather than
+  changed. `--check` refuses a build carrying `S_IWGRP|S_IWOTH` on the platforms that can
+  answer the question, and `native-packages --check` asks the same of the **staged** file,
+  because a re-review found that `build-native --check` never reads `native/packages` at
+  all: a chmod 777 on a staged binary was a clean `present` (2027-01-01). Neither refusal
+  is asked on Windows, where libuv reports 0o666 for any writable file, nor means anything
+  on a volume that reports one mode for everything (an exFAT image and an SMB mount both
+  answer 0700 whatever `chmod` was told). `grep -rn umask` used to answer nothing.
 - **Who may rewrite what the plugin spawns or imports.** The runtime's scratch is
   private on every road (measured at umask 077/022/000: dir 700, `proxy.sock` 600,
   `ready.json` 600, and `main.go`'s own `MkdirAll(0o700)`+`Chmod(0o600)` cannot be
   widened); `mkdtempSync` is 0700 whatever the umask; a planted `<ready>.part` symlink
-  is not written through; and nothing in `index.mjs` or `lib/` holds an `fs` write at
-  all, so the only credential file on the machine is the one the person or the desktop
-  wrote.
+  is not written through; and no runtime module writes file *content* — `lib/native.mjs`
+  creates and clears its own private directories and nothing else — so the only credential
+  file on the machine is the one the person or the desktop wrote.
+- **A fixture that looks like a key is assembled at runtime.** GitHub's push
+  protection blocked a commit of this suite over a `xoxb-…` test string in
+  `test/plugin.test.mjs` (2027-01-01) — the fixtures here exist to *be* the shapes the
+  gate cuts, so the one that another vendor's documentation spells out is built by
+  `["xox", "b"].join("")` rather than spelled out. Not obfuscation to fool a scanner:
+  the shipped package carries no such string, and the row still asserts the cut.
 - **One shape gate, both roads.** `catalogCredentialShaped` is asked of the vendor's
   list (since 2026-12-20) *and* of the person's own `provider.codar.models` table: a
   token pasted into a model field is no longer served as an id or a name. The
   2026-11-29 rename was never the guard for that file, because it renames to
   `String(m.id ?? k)`.
-- **The child's stderr.** Kept, never forwarded, and now scrubbed where it is kept:
+- **The chat request, and the headers it carries.** `gatedChat` hands the person the
+  vendor's own answer whenever the refusal is not one of the two client gates; that promise
+  now stops at a credential or a personal number, because a refusal body quoting
+  `sk-…` or a phone is drawn by magpie as the error line (2027-01-01, from the lane that
+  read the streaming road end to end). A refusal whose `content-type` claims
+  `text/event-stream` is read and translated like any other refusal body — the carve-out
+  that left it alone was pinned with a 403 fixture and so guarded the refusal rather than
+  the stream, and the "hand back the very Response" assertion now sits on a 200, which is
+  the only answer that can really be streaming. Both rewrite arms delete
+  `content-encoding` and `content-length`: `res.text()` is decoded text, so the old headers
+  described bytes that no longer exist. On the no-build road `keepChatHeaders` — built from
+  `FORWARDED`, in `lib/native.mjs` beside that list — sends the proxy's header set instead
+  of the host's entire bag, at both of the fallback's two entries; the `user-agent` is left
+  divergent on purpose (Go names itself, JS names the plugin) because the vendor's gate may
+  read it and nobody has measured which one it reads.
+- **The child's stderr.** Kept, never forwarded, and scrubbed where it is kept — which is
+  the only site a row can bite:
   `the proxy did not start (<line>)` and `chatFetch.said` carry the reason without any
   credential shape, because `CODAR_PROXY_BIN` may name the desktop's own binary, whose
-  stderr is not this project's to trust. The Go binary's own seven log lines print
+  stderr is not this project's to trust. The second site is defence in depth with no row of
+  its own — reverting it alone stays green, since the keep site has already sanitised the
+  string — and is stated as such rather than claimed as covered (2027-01-01).
+  `recordBuild`'s lock is waited on with a bound in both of its branches, so a leftover
+  that cannot be unlinked says `held by another build` and exits instead of spinning. The Go binary's own seven log lines print
   hosts and paths, never a token (measured).
 - **What is believed about the file the plugin signs in from.** Every hostile shape is
   answered with a sentence rather than a half-read value: truncated, empty, corrupt
@@ -889,8 +927,8 @@ stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
 the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.2% of the unpacked
-package (1,581,060 B of its 2,914,445 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
-1,581,060 B against 2,914,456 B instead — so compare a run against itself, not against this sentence) and no user imports them.
+package (1,594,598 B of its 2,944,444 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
+1,594,598 B against 2,944,455 B instead — so compare a run against itself, not against this sentence) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are

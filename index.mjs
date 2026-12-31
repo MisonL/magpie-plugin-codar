@@ -32,6 +32,9 @@
 import { createHash } from "node:crypto"
 import { CATALOG } from "./lib/catalog.mjs"
 import { guardedFetch } from "./lib/guarded.mjs"
+// The chat road's header rule is the proxy's own list, read from the file that
+// writes it, so a name added on one side cannot silently stop travelling (2027-01-01).
+import { keepChatHeaders } from "./lib/native.mjs"
 import {
   ACCOUNT,
   ACCOUNT_RESTRICTED,
@@ -216,10 +219,16 @@ const restrictedError = (e) => restricted(e) || restrictedWithin(e?.body)
 // its status and its headers. The body is read once to decide, so a refusal is
 // the only thing this buffers, and a streamed answer is left alone.
 const CHAT_GATE_STATUS = new Set([403, 429])
-const gatedChat = async (res) => {
+const gatedChat = async (res, carry = (fresh) => fresh) => {
   if (!CHAT_GATE_STATUS.has(res?.status)) return res
   const type = res.headers?.get?.("content-type") ?? ""
-  if (/event-stream/i.test(type) || !/json|text/i.test(type)) return res
+  // `event-stream` joins the readable types here on purpose. The carve-out that left
+  // it alone was written to protect a real assistant stream from being buffered — but
+  // this function is only reached with a refusal status, and a 403 that merely *claims*
+  // to be a stream was handed to the host untranslated: the vendor's English sentence
+  // reached the person's error line while the card said the same thing in Chinese
+  // (2027-01-01 review). A working stream is a 200, and this line never sees one.
+  if (!/json|text|event-stream/i.test(type)) return res
   let text
   try {
     text = await res.text()
@@ -242,7 +251,21 @@ const gatedChat = async (res) => {
   // card said the same thing in Chinese (2026-12-06 review).
   const restrictedHere = restrictedSaid(said)
   if (!restrictedHere && !clientGated("", said)) {
-    return new Response(text, { status: res.status, statusText: res.statusText, headers: res.headers })
+    // The promise on this road is "every other answer keeps its bytes", and it still
+    // holds for everything that is not a credential or a personal number: the vendor's
+    // own 403/429 sentence quotes the key it refused ("invalid api key sk-…", a phone in
+    // a rate-limit line), and magpie draws an error line from this body, so the same
+    // shape cut every other refusal site applies is applied here (2027-01-01 review).
+    // Benign bytes still come back byte for byte.
+    const shown = scrubShapes(said)
+    const headers = new Headers(res.headers)
+    // Two headers describe the bytes this function has now changed. `res.text()`
+    // hands back *decoded* text, so a `content-encoding: gzip` answer rewritten as a
+    // Response is a plaintext body still announcing itself as gzipped; and any cut
+    // below moves the length. Both were measured through the wrapper (2027-01-01).
+    headers.delete("content-encoding")
+    headers.delete("content-length")
+    return carry(new Response(shown, { status: res.status, statusText: res.statusText, headers }))
   }
   const body = restrictedHere
     ? JSON.stringify({
@@ -255,13 +278,23 @@ const gatedChat = async (res) => {
       })
   const headers = new Headers(res.headers)
   headers.set("content-type", "application/json")
+  // The rewritten body is neither the vendor's length nor still encoded (see above).
+  headers.delete("content-encoding")
   headers.delete("content-length")
-  return new Response(body, { status: res.status, statusText: res.statusText, headers })
+  return carry(new Response(body, { status: res.status, statusText: res.statusText, headers }))
 }
 
+// The fallback road asks the same question the proxy road answers with `FORWARDED`, and
+// the answer lives in native.mjs beside that list — chatFetch's own non-official branch
+// filters there too, so both entry points into the no-build road agree (2027-01-01).
 const chatTransport = async (url, init) => {
   const send = await chatFetchOf()
-  return gatedChat(send ? await send(url, init) : await guardedFetch(url, init))
+  if (!send) return gatedChat(await guardedFetch(url, keepChatHeaders(init)))
+  const res = await send(url, init)
+  // `send` is `chatFetch` itself when a transport exists, and the marking lives with
+  // the table it writes, so the answer survives the rewrite below it.
+  const carry = (fresh) => (send.carryTransport ? send.carryTransport(fresh, res) : fresh)
+  return gatedChat(res, carry)
 }
 
 // claimedCampaigns and claimingCampaign hold the free-model claim down to one

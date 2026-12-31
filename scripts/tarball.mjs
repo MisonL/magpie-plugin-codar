@@ -31,7 +31,7 @@
 
 import { execFileSync, spawn } from "node:child_process"
 import { createServer } from "node:http"
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -148,7 +148,15 @@ export const packedPackage = (dir, into) => {
   const env = cleanEnv()
   // A directory of this pack's own: `into` collects several packages, and a
   // shared directory makes "the tarball it wrote" the first one there.
-  mkdirSync(into, { recursive: true })
+  // The gate's own tree, at a stated mode: `mkdirSync` honours the umask, so a release
+  // run under `umask 000` built a 0777 install tree on a shared temp (2027-01-01 review —
+  // the sentence "every writer states its mode" was written before this one did).
+  mkdirSync(into, { recursive: true, mode: 0o700 })
+  try {
+    chmodSync(into, 0o700)
+  } catch {
+    /* someone else's directory; the copy below would fail anyway */
+  }
   const out = mkdtempSync(join(into, "pack-"))
   run("npm", ["pack", "--silent", "--ignore-scripts", "--pack-destination", out], { cwd: dir, stdio: "ignore", env })
   return join(out, tarballOf(out))
@@ -237,7 +245,12 @@ export const packagePathOf = (found, here) => {
 //   unavailable what proxyFetch says when there is no proxy (or undefined)
 //   answer      the JSON the started proxy answered probe.url with
 export const consumerInstall = async ({ dir, manager, main, platform, probe = {} }) => {
-  mkdirSync(dir, { recursive: true })
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  try {
+    chmodSync(dir, 0o700)
+  } catch {
+    /* as above */
+  }
   // Unpacked as it is and renamed, not with tar's -C transformation: that is
   // GNU tar's, and the tar a Windows runner has reads the argument as a member
   // name ("Not found in archive"), while the same flag in run() would be

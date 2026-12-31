@@ -1118,31 +1118,76 @@ test("the gate's own records cannot be reached through a link, and its writes st
   }
 })
 
-test("three builds recorded at once leave three entries", { skip: process.platform === "win32", timeout: 120_000 }, async () => {
-  // `recordBuild` is a read-modify-write of one shared file. Three concurrent
-  // builds each read the same empty manifest and the last write won: measured
-  // 2027-01-01, one entry of three survived, which leaves a release whose
-  // manifest names two of five builds while `--check` refuses loudly enough to be
-  // safe. A lock makes the three serial; atomicity alone would only stop tearing.
+test("two writers of the build manifest cannot lose an entry", { skip: process.platform === "win32", timeout: 180_000 }, async () => {
+  // `recordBuild` is a read-modify-write of one shared file. Three concurrent builds
+  // each read the same empty manifest and the last write won — measured 2027-01-01, one
+  // entry of three survived. A torn file was already refused, so the failure is loud but
+  // wrong: a release whose manifest names one of five builds.
+  //
+  // The shape of this row was rewritten once already. The first version spawned three
+  // children and hoped their windows overlapped; a re-review found the revert went red
+  // only 2 times in 3 (and 9 of 12 in a tight loop), because whether three `node`
+  // processes start together is the machine's business, not the code's. So the race is
+  // now forced twice over: the children wait on a shared barrier, and a second half
+  // holds the lock deliberately and asks whether the writer waits for it — which is red
+  // every time the lock is missing, with no dependence on process-start luck.
   const dir = mkdtempSync(join(tmpdir(), "codar-race-builds-"))
+  const barrier = join(dir, "barrier")
+  mkdirSync(barrier)
   const script = join(here, "..", "scripts", "build-native.mjs")
-  try {
-    await Promise.all(
-      ["one.bin", "two.bin", "three.bin"].map(
-        (n) =>
-          new Promise((res, rej) =>
-            execFile(
-              process.execPath,
-              ["--input-type=module", "-e", `const m = await import(${JSON.stringify(pathToFileURL(script).href)}); m.recordBuild(${JSON.stringify(dir)}, ${JSON.stringify(n)}, { sha256: "${n}".repeat(4).slice(0, 64), goos: "darwin", goarch: "arm64" })`],
-              { timeout: 60_000 },
-              (e) => (e ? rej(e) : res()),
-            ),
-          ),
+  const names = ["one.bin", "two.bin", "three.bin"]
+  const child = (name) =>
+    new Promise((res, rej) =>
+      execFile(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `
+          import { writeFileSync, readdirSync } from "node:fs"
+          import { join } from "node:path"
+          const m = await import(${JSON.stringify(pathToFileURL(script).href)})
+          const dir = ${JSON.stringify(dir)}, barrier = ${JSON.stringify(barrier)}, name = ${JSON.stringify(name)}
+          writeFileSync(join(barrier, name), String(Date.now()))
+          const until = Date.now() + 5000
+          while (readdirSync(barrier).length < ${names.length} && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
+          // every child is past its own read by now, so an unserialised writer sees what
+          // the others were about to write rather than what they wrote
+          m.recordBuild(dir, name, { sha256: name.padEnd(64, "0").slice(0, 64), goos: "darwin", goarch: "arm64" })
+          `,
+        ],
+        { timeout: 60_000 },
+        (e) => (e ? rej(e) : res()),
       ),
     )
-    const held = JSON.parse(readFileSync(join(dir, BUILD_MANIFEST), "utf8"))
-    assert.deepEqual(Object.keys(held.builds).sort(), ["one.bin", "three.bin", "two.bin"], "a concurrent build lost an entry")
+  const held = (name) =>
+    new Promise((res) => {
+      const p = execFile(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `const m = await import(${JSON.stringify(pathToFileURL(script).href)}); m.recordBuild(${JSON.stringify(dir)}, ${JSON.stringify(name)}, { sha256: ${JSON.stringify(name.padEnd(64, "0").slice(0, 64))}, goos: "darwin", goarch: "arm64" })`,
+        ],
+        { timeout: 60_000 },
+        () => res({ done: true }),
+      )
+      setTimeout(() => res({ done: false, p }), 400)
+    })
+  try {
+    await Promise.all(names.map(child))
+    const held_ = JSON.parse(readFileSync(join(dir, BUILD_MANIFEST), "utf8"))
+    assert.deepEqual(Object.keys(held_.builds).sort(), [...names].sort(), "a concurrent build lost an entry")
     assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith(".tmp") || f.endsWith(".lock")), [], "and left its lock or temp file behind")
+
+    // Now the deterministic half: with the lock held by somebody alive, a writer waits.
+    rmSync(join(dir, BUILD_MANIFEST))
+    writeFileSync(join(dir, `${BUILD_MANIFEST}.lock`), String(process.ppid))
+    const waiting = await held("waited.bin")
+    assert.equal(waiting.done, false, "a writer ran through a lock another process was holding")
+    unlinkSync(join(dir, `${BUILD_MANIFEST}.lock`))
+    if (!waiting.done) await new Promise((r) => waiting.p.on("exit", r))
+    assert.ok(JSON.parse(readFileSync(join(dir, BUILD_MANIFEST), "utf8")).builds["waited.bin"], "waiting for the lock did not end in the write")
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -2588,6 +2633,21 @@ test("a staged package that is not the build it claims is refused", async () => 
     unlinkSync(other)
     copyFileSync(real, other)
     chmodSync(other, 0o755)
+
+    // The mode question, asked of the staged tree rather than the build directory.
+    // `build-native --check` refuses a writable build since 2027-01-01, but a re-review
+    // found it never reads `native/packages` at all: chmod 777 one staged binary, leave
+    // the build beside it at 0755, and `--check` still printed `present` for that package
+    // — the bytes match, so nothing asked who else may write the file npm ships.
+    if (process.platform !== "win32") {
+      chmodSync(other, 0o777)
+      const world = checkPackages({ dir: out, version, bin, targets })
+      assert.equal(world[1].state, "broken", "a staged binary writable by group or other passed for a release file")
+      assert.match(world[1].reason, /writable by group or other/, "and names the mode, not the bytes")
+      chmodSync(other, 0o755)
+      assert.equal(checkPackages({ dir: out, version, bin, targets })[1].state, "present", "the same file at 0755 is staged again")
+    }
+
     writeFileSync(join(out, wrote[1].name, "bin", "codar-proxy-freebsd-amd64"), Buffer.alloc(8192, 2))
     const stray = checkPackages({ dir: out, version, bin, targets })
     assert.equal(stray[1].state, "broken", "a second build in the package's bin passed")
@@ -4328,6 +4388,33 @@ test("a start that failed says the proxy's own reason", { skip: process.platform
       assert.ok(!got.message.includes("eyJhbGciOiJIUzI1NiIs"), `the proxy's stderr carried a credential into the message: ${got.message}`)
     },
   )
+})
+
+test("a rewritten answer keeps the transport name of the answer it replaces", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
+  // `chatFetch.transportOf` answers per request, and the chat path that a person asks the
+  // question about is the one that was REFUSED — which is exactly the answer `gatedChat`
+  // rebuilds as a new Response, so the WeakMap key the transport wrote was not the object
+  // the host holds (measured 2027-01-01: `transportOf` returned "" through the wrapper while
+  // `chatFetch.said` still named the road). `carryTransport` is the move that survives the
+  // rewrite. What this row can pin is the helper; the wrapper case needs a live transport
+  // inside the stub file, which it cannot have, so the wiring is stated in the comment at
+  // `gatedChat` rather than claimed as covered.
+  const srv = createServer2((req, res) => {
+    res.writeHead(403, { "content-type": "application/json" })
+    res.end(JSON.stringify({ message: "nope" }))
+  })
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r))
+  try {
+    const original = await chatFetch(`http://127.0.0.1:${srv.address().port}/v1/chat/completions`, { method: "POST", body: "{}" })
+    const how = chatFetch.transportOf(original)
+    assert.ok(how.startsWith("fetch"), `the fallback branch did not name itself: ${how || "(empty)"}`)
+    const rewritten = new Response("{}", { status: 403, headers: { "content-type": "application/json" } })
+    assert.equal(chatFetch.transportOf(rewritten), "", "an answer nobody carried already knew its transport")
+    assert.equal(chatFetch.carryTransport(rewritten, original), rewritten, "and the carry hands back the new object")
+    assert.equal(chatFetch.transportOf(rewritten), how, "the rewritten answer lost the road it was carried on")
+  } finally {
+    srv.close()
+  }
 })
 
 test("which transport carried a request is answered per request, not per last writer", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: 60_000 }, async () => {

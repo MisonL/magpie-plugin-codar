@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The release docs tell the truth about their own order. The tag's `release-digest` job runs **after** `npm publish`, so the comparison it prints is a confirmation and the pre-publish local run is the gate; a difference found on the tag is a deprecation, and the step says so with the command that redirects `SHA256SUMS` out of the tree (which is also ignored now, so a hand-run `> SHA256SUMS` cannot ride into the next commit). `sha256sum -c SHA256SUMS` is run from `native/bin`, where the five names in it resolve: from the repository root every line reads NO SUCH FILE (measured 2026-12-23), which looks exactly like a broken digest. The issue-closing step no longer closes #9 and #10 as plainly completed — #9 and #11 are the 403 form of the vendor's client gate and #10 the 429 form, and a plain 429 keeps the vendor's own `Retry-After` by design, so the comment a release leaves has to say what changed and what was left. A fresh clone skips nine build-dependent tests (measured 2026-12-24 on a tree with no `native/bin`). In the README, the list the package carries (`lib/catalog.mjs`, generated, refreshed weekly) and the list the host is handed back marked as a fallback (its own table, so an outage cannot replace it) are two sentences instead of one, and the renewal note says what the vendor's `400 Token is not close to expiration` means for a sign-in that has run down.
 
-- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.2% of *this* tree re-packed with them put back (1,581,060 B of 2,914,445 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 443 kB and unpacks to 1.33 MB (1,333,340 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 847 kB packed and 2.91 MB unpacked (2,914,445 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
+- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.2% of *this* tree re-packed with them put back (1,594,598 B of 2,944,444 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 449 kB and unpacks to 1.35 MB (1,349,801 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 858 kB packed and 2.94 MB unpacked (2,944,444 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
 - The fallback catalog was regenerated as the vendor moved: `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `glm-5.4`, `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra`, `kimi-k3.1-pro` and `qwen4-max` came in, `gemini-4-argon`, `gemini-4-argon-official`, `glm-5.2`, `gpt-5.6-sol`, `gpt-6-sol` and `deepseek-v4-flash` went, and 23 records ship. Five GPT records' credit multiples moved with the vendor's prices on 2026-12-18, and `kimi-k3.1-pro`'s went 2.67 → 2.43 on 2026-12-23. `lib/catalog.mjs` is the fallback; the live read is primary.
 - The models hook caches the catalog per account for five minutes (keyed by credential, true LRU), so settings and model pickers stop waiting on a round trip; failed reads never fill it, and one credential's list is not reused for another.
 - The plugin declares no concurrency limit (`maxConcurrency` and the catalog's `max_concurrency` read are gone): the vendor's 429 reaches magpie as itself. Set a queue in provider settings if you know your account.
@@ -190,6 +190,96 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shape without writing; and the framing rule agrees with `http.ReadResponse` on all 21 shapes probed, the
   two remaining differences (`too many transfer encodings`, a truncated chunk stream) being words a person
   cannot reach — recorded, with two new rows for the empty-field and twice-sent shapes.
+
+- A fifty-third read (2027-01-01): the streaming chat request, a road no lane had walked. Two P2 and three
+  P3, and the first thing it found is that the plugin's answer to a refused chat is the vendor's sentence,
+  unasked, in the one place the person reads it as an error line. Five bullets.
+- **A refusal quoting the credential it refused travelled to the card whole.** `gatedChat` promises that an
+  answer which is not the client gate "keeps its bytes", and the row that enforces it fed it the word
+  `forbidden` — so for a year nobody asked what a 403 that quotes a key does. Measured: `invalid api key
+  sk-7f9a2b3c4d5e6f70 for account phone 13800138000` arrived at the host with both intact, and magpie draws
+  this body as the error line. The passthrough arm now runs the same `scrubShapes` every other refusal site
+  uses, and the row feeds both shapes: the key and the number are gone, the sentence still says "invalid api
+  key", and a benign body is still returned byte for byte. Reverting the scrub turns it red at "the refused
+  key reached the card".
+- **The stream carve-out protected a refusal, not a stream — and the 2026-12-12 row proved the wrong thing.**
+  The source said a streamed answer is left alone, and the row that enforced it did so with a **403** whose
+  content-type was `text/event-stream`. A refusal has no stream in it: the gate sentence inside that body
+  reached the host in English while the card said the same refusal in Chinese. `event-stream` joins the
+  readable types for a 403/429 (the same 64 KB cap already applies), and the identity assertion moved to
+  where the promise actually lives — a **200**, which `gatedChat` returns before it reads a header, so a
+  working stream is still handed back as the very object the vendor produced. The row is renamed for what it
+  now pins; this is the second time a row written to stop a regression turned out to be guarding the bug.
+- **Two headers that described bytes this function had already replaced.** Both rewrite arms copy the
+  vendor's headers and set a new body, and `res.text()` hands back **decoded** text: measured through the
+  wrapper, the answer a person received announced `content-encoding: gzip` over plaintext, with a
+  `content-length` for bytes that no longer exist. Both are deleted on both arms, with an assertion each.
+- **The no-build road shipped the host's bag; now it ships the proxy's list.** `sendVia` writes exactly
+  `FORWARDED` and lets the Go child add the rest. Measured against a loopback listener on the fallback, the
+  origin received the person's `cookie`, the host's `x-magpie-session`, and the ambient `accept-encoding`.
+  `keepChatHeaders` is built from `FORWARDED` where that list lives, so a name added to one side cannot
+  silently stop travelling on the other. It is applied at **both** entry points — `chatTransport`'s fallback
+  branch and `chatFetch`'s own non-official branch — because a re-review found that removing the second
+  alone left the first row green: with the native transport switched off, the run never reaches it. What is
+  *not* aligned is the `user-agent`: the proxy lets Go name itself (`Go-http-client/1.1`) and the JS road
+  sends the plugin's own string, so the two transports present different client identities to a vendor whose
+  gate may read one. Impersonating Go from JS is a claim nobody has measured, so the divergence is a
+  recorded known unknown and the hook that sets a UA is documented as inert on magpie's real road.
+- **`transportOf` died at the wrapper.** The chat refusal path builds a new Response, so the WeakMap entry
+  the transport wrote was not the object the host held: `chatFetch.said` still named the road while
+  `transportOf(res)` answered `""` — on exactly the answer a person asks "which road did this take?" about.
+  `carryTransport` moves the label, and `gatedChat` calls it. The helper is a red row on its own; the
+  through-the-wrapper case needs a live transport in a file that stubs fetch, so it is stated in the comment
+  rather than claimed as covered.
+
+- A fifty-fourth read (2027-01-01): the second evidence lane, which read the last two rounds' fixes back and
+  found one of them able to spin, one claim attributed to the wrong file, and a coverage sentence that
+  described a gate that never looks at the thing. Seven bullets.
+- **The stale-lock takeover could burn a core forever.** `withLock`'s takeover branch was `if (stale) { try {
+  unlinkSync(lock) } catch {} continue }` — the elapsed budget and the sleep both lived in the *other*
+  branch. Measured with the lock in a directory the writer may not unlink: 97.7% CPU, still spinning after a
+  minute, where the honest answer is "`builds.json.lock` is held by another build", exit nonzero. The wait is
+  now bounded and resting in both branches, and the ordinary leftover still recovers (measured at exactly
+  120.03 s against a 120 s budget).
+- **"A symlink at the seal made `--check --strict` say `present`" was the right attack on the wrong file.**
+  A re-review read the gate's own call graph: `--check` does not consult `native/builds.lock.json` at all —
+  `sealProblems` has one non-test caller, `scripts/release-digest.mjs` — so the five `present` lines came
+  from the *manifest* (`native/bin/builds.json`) behind a link, while the seal link is what defeats `--seal`
+  (the write-through) and the tracked record. Both refusals are in place and each names its own path; the
+  sentences in the last entry and in AGENTS.md and CONTRIBUTING.md said "the seal" where the manifest was the
+  file, and say which is which now. A pushed commit message cannot be corrected without rewriting history, so
+  it stands and the docs carry the fix.
+- **`--check` never looks inside a staged package.** The footprint section claimed the new mode refusal plus
+  the stated modes "cover `native-packages --stage`". Measured: `chmod 777` one staged binary, leave the
+  build beside it at 0755, and `native-packages --check` prints `present`, exit 0 — it compares bytes, never
+  the mode of the file it is about to ship. `checkPackages` asks the question itself now (non-Windows, for
+  the reason two bullets down), and the staged row's own mutation answers it.
+- **The mode rule is not asked where chmod is a no-op — in either direction.** It is not asked on Windows,
+  where libuv reports 0o666 for every writable file (the previous round's red CI, now a row). It is also
+  *vacuous* on the volumes that report a fixed mode: an exFAT image built for this review answers `700` for
+  every file whatever was chmod'ed, and so does an SMB mount — no false refusal, but nothing learned either.
+  The rule is therefore a Unix-filesystem rule, said plainly rather than written as if a mode were a fact
+  about the file everywhere.
+- **"Every writer states its mode" was written before one of them did.** `scripts/tarball.mjs` created its
+  install tree and scratch directories with a bare `mkdirSync`, so under `umask 000` a release run built 0777
+  trees inside the gate's own scratch. Both state 0700 now. `build-native.mjs` rewrites `go.mod` with a plain
+  `writeFileSync`, which *preserves* the existing mode — that one is left alone and recorded, because a
+  rewrite that keeps the file's own bits is not the hole this sentence was about.
+- **The config gate learned the four issuers it was missing, and one door stayed shut on purpose.** A probe
+  walked shapes `catalogCredentialShaped` does not know: `ghp_…`, `xoxb-…`, `AKIA…`, `AIza…` were served
+  whole. Those prefixes are literals another vendor's documentation spells out, so they joined the shape list
+  anchored and case-exact, with rows for the lookalikes that must survive (`akia-not-a-key-here`,
+  `axoxb-likename`, `gpt-5-codex`) so the widening cannot eat a name the way the last round's `cutQuoted`
+  widening ate prose. The padding door (a credential past the gate's 8,192-character reach) is closed by the
+  512-character cap added last round. Two things remain and are written as remaining: an **opaque** token is
+  invisible to this hook because the account's key never reaches `config`, and a legitimate id that *is*
+  shaped like a bare hex digest is cut — the cheap side of the ledger, pinned as measured.
+- **The race row could not fail on demand.** "Three builds, one entry" was real but probabilistic: with the
+  lock removed the revert went red 2 times in 3 (9 in 12 in a tight loop), because whether three `node`
+  processes start together is the machine's business. The row is now a barrier — all three children wait for
+  each other before their read-modify-write — plus a second half that holds the lock deliberately and asks
+  whether a writer waits for it, which is red every single time the lock is missing. Measured after the
+  change: three reverts, three reds, naming two different assertions.
 
 - A fifty-second read (2027-01-01): the evidence lane came back with the previous commit's own regression,
   found on CI rather than at the desk, plus three sentences to take back. Five bullets.

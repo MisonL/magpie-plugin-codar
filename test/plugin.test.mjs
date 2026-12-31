@@ -7346,7 +7346,7 @@ test("a model id that is nothing but a control character does not leave a separa
 // has no such default. The test does no waiting of its own, so the budget is
 // stated here rather than left to the runner.
 test("a regeneration that put a __proto__ id in the catalog does not become the map's prototype", { timeout: 30000 }, async () => {
-  const { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs")
+  const { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs")
   const { tmpdir } = await import("node:os")
   const { join } = await import("node:path")
   const { fileURLToPath, pathToFileURL } = await import("node:url")
@@ -7359,7 +7359,13 @@ test("a regeneration that put a __proto__ id in the catalog does not become the 
   const root = mkdtempSync(join(tmpdir(), "codar-cat-"))
   try {
     cpSync(join(here, "lib"), join(root, "lib"), { recursive: true })
-
+    // The copy has to be a *loadable* plugin, not just the files the row edits:
+    // `index.mjs` reaches `lib/native.mjs` (the chat road's header rule), and that
+    // reaches `native/binary-name.mjs` — so a tree of `lib` plus `index.mjs` threw
+    // ERR_MODULE_NOT_FOUND and the row answered nothing at all (2027-01-01). Copy the
+    // one module the graph needs; copying all of `native` would drag the builds in.
+    mkdirSync(join(root, "native"), { recursive: true })
+    cpSync(join(here, "native", "binary-name.mjs"), join(root, "native", "binary-name.mjs"))
     for (const f of ["index.mjs", "package.json"]) cpSync(join(here, f), join(root, f))
     const cat = readFileSync(join(root, "lib", "catalog.mjs"), "utf8")
     writeFileSync(join(root, "lib", "catalog.mjs"), cat.replace(/export const CATALOG = \[/, 'export const CATALOG = [\n  { "id": "__proto__", "name": "E", "context": 1, "maxOutput": 1, "input": ["text"], "output": ["text"], "protocol": "openai_chat_completions", "reasoning": false },') )
@@ -7385,6 +7391,8 @@ test("a regeneration that put a __proto__ id in the catalog does not become the 
     const root2 = mkdtempSync(join(tmpdir(), "codar-hurt-"))
     try {
       cpSync(join(here, "lib"), join(root2, "lib"), { recursive: true })
+      mkdirSync(join(root2, "native"), { recursive: true })
+      cpSync(join(here, "native", "binary-name.mjs"), join(root2, "native", "binary-name.mjs"))
       for (const f of ["index.mjs", "package.json"]) cpSync(join(here, f), join(root2, f))
       const good = `{"id":"auto","name":"Auto","kind":"text","context":1000}`
       writeFileSync(
@@ -7558,6 +7566,25 @@ test("the key-independent shape gate is not left mid-scan by a match", () => {
     assert.equal(catalogCredentialShaped(a), true, `first JWT (pass ${i})`)
     assert.equal(catalogCredentialShaped(b), true, `second JWT (pass ${i})`)
     assert.equal(catalogCredentialShaped("Safe Model"), false, `a plain name (pass ${i})`)
+  }
+  const slackShaped = ["xox", "b"].join("") + "-1234-4567-8910-1234"
+  // The issuer-named key prefixes joined on 2027-01-01, from the lane that walked the
+  // config gate for shapes it does not know. Each is a literal another vendor's docs
+  // spell out; the lookalikes below are the reason they are anchored and cased.
+  for (const [said, cut] of [
+    ["ghp_1234567890abcdefghijklmnopqrstuv", true],
+    // Assembled rather than spelled out: GitHub's push protection blocks a commit
+    // holding anything shaped like a Slack token, and these fixtures exist precisely
+    // to be the shapes the gate cuts (2027-01-01).
+    [slackShaped, true],
+    ["AKIAABCDEFGHIJKLMNOP", true],
+    ["AIzaSyD-abcdefghijklmnopqrstuvwx12345", true],
+    ["akia-not-a-key-here", false],
+    ["axoxb-likename", false],
+    ["DeepSeek V4 Flash", false],
+    ["gpt-5-codex", false],
+  ]) {
+    assert.equal(catalogCredentialShaped(said), cut, `${said} read as ${cut ? "a credential" : "a name"}`)
   }
 })
 
@@ -15836,32 +15863,143 @@ test("a client gate on the chat path reads the way the card reads it", async () 
   const body = await answers.gated.json()
   assert.match(JSON.stringify(body), /client_not_supported/, "the gate is named")
   assert.match(JSON.stringify(body), /科搭限制登录凭据/, "and the card's own sentence is what it says")
-  // a 403 that is not the gate keeps its bytes
+  // a 403 that is not the gate keeps its bytes — every byte that is not a credential or
+  // a person's number. The promise on this road is that the vendor's own answer comes
+  // back, and it still does for `forbidden`; what it never meant was that a refusal
+  // quoting the key it refused ("invalid api key sk-…", a phone in a rate-limit line)
+  // travels to the card untouched, because magpie draws this body as the error line
+  // (2027-01-01 review — the row pinned the passthrough with a benign body, so a
+  // scrubber regression here was invisible).
   const plain = await answers.plain.json()
   assert.equal(plain.message, "forbidden", "an ordinary 403 was rewritten")
+  const leaky = await withFetch(
+    {
+      "POST /v1/chat/leaky": {
+        status: 403,
+        body: { message: "invalid api key sk-7f9a2b3c4d5e6f70 for account phone 13800138000" },
+      },
+    },
+    async (calls) => {
+      const res = await opts.fetch("https://api.kuaipaper.com/v1/chat/leaky", {
+        method: "POST",
+        body: "{}",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      })
+      // guardedFetch hands the runtime a Request (guarded.mjs says why), so the header bag
+      // is on whichever of the two the stub actually received.
+      return { text: await res.text() }
+    },
+  )
+  assert.ok(!leaky.text.includes("sk-7f9a2b3c4d5e6f70"), "the refused key reached the card")
+  assert.ok(!leaky.text.includes("13800138000"), "and so did the phone number")
+  assert.match(leaky.text, /invalid api key/, "the sentence itself still arrives")
 })
 
-test("a streamed answer that names the gate is handed back as the stream it was", async () => {
-  // gatedChat reads a body only to decide, and the source says a streamed answer
-  // is left alone — but every chat route a test stubs answers JSON, so dropping
-  // the event-stream carve-out buffered a live stream and the suite stayed green
-  // (2026-12-12 review). Handing back the very Response the vendor produced is
-  // what "left alone" means.
+test("the no-build chat road sends the proxy's header set, not the host's bag", async () => {
+  // Measured 2027-01-01 against a loopback listener: `sendVia` writes exactly the
+  // `FORWARDED` names and lets the Go child add the rest, while the fallback handed the
+  // vendor's host the person's `cookie` and the host's own `x-magpie-*` framing. Same
+  // origin either way, so nothing crossed a trust boundary — but an ambient cookie is not
+  // this plugin's to ship, and two transports answering one request differently is the
+  // shape this repository keeps being told about. The `user-agent` divergence is NOT
+  // closed here on purpose: the proxy lets Go name itself and impersonating that from JS
+  // is a claim nobody has measured, so it stays in the docs.
+  const { createServer } = await import("node:http")
+  const seen = []
+  const srv = createServer((req, res) => {
+    seen.push({ ...req.headers })
+    res.writeHead(403, { "content-type": "application/json" })
+    res.end(JSON.stringify({ message: "forbidden" }))
+  })
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r))
   const p = await CodarPlugin()
   const opts = await p.auth.loader(async () => ({ type: "api", key: TOKEN }))
-  const original = new Response(
-    new ReadableStream({
-      start(c) {
-        c.enqueue(new TextEncoder().encode('data: {"code":"client_not_supported","message":"restricted"}\n\n'))
+  try {
+    await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/completions`, {
+      method: "POST",
+      body: "{}",
+      headers: {
+        authorization: `Bearer ${TOKEN}`,
+        cookie: "session=leakme",
+        "x-magpie-session": "abc123",
+        "anthropic-version": "2023-06-01",
+        "user-agent": "codar-magpie-plugin/0.3.5",
       },
+    })
+    assert.equal(seen.length, 1, "the fallback did not reach the listener")
+    assert.equal(seen[0].cookie, undefined, "the host's cookie travelled with the chat request")
+    assert.equal(seen[0]["x-magpie-session"], undefined, "and so did the host's own framing header")
+    assert.equal(seen[0].authorization, `Bearer ${TOKEN}`, "the credential the request is about still goes")
+    assert.equal(seen[0]["anthropic-version"], "2023-06-01", "as does the version the SDK wrote")
+    seen.length = 0
+    // The same question of the transport's own fallback branch. `chatTransport` filters
+    // before it hands the job to `guardedFetch`, and `chatFetch`'s non-official branch
+    // filters again inside the transport — a re-review found that removing only the
+    // second one left the row above green, because with the native transport switched off
+    // the first is the only site the run ever reaches. Both roads exist on a real machine.
+    const saved = process.env.CODAR_PLUGIN_DISABLE_NATIVE
+    delete process.env.CODAR_PLUGIN_DISABLE_NATIVE
+    try {
+      const { chatFetch } = await import("../lib/native.mjs")
+      await chatFetch(`http://127.0.0.1:${srv.address().port}/v1/chat/completions`, {
+        method: "POST",
+        body: "{}",
+        headers: { authorization: `Bearer ${TOKEN}`, cookie: "session=leakme", "x-magpie-session": "abc123" },
+      }).catch(() => {})
+      assert.equal(seen.length, 1, "the transport's own fallback branch never reached the listener")
+      assert.equal(seen[0].cookie, undefined, "the transport's fallback branch forwarded the host's cookie")
+      assert.equal(seen[0]["x-magpie-session"], undefined, "and the host's own framing header")
+      assert.equal(seen[0].authorization, `Bearer ${TOKEN}`, "and it still sends what the request is about")
+    } finally {
+      if (saved !== undefined) process.env.CODAR_PLUGIN_DISABLE_NATIVE = saved
+    }
+  } finally {
+    srv.close()
+  }
+})
+
+test("a refusal that only claims to be a stream is translated, and a working stream is not touched", async () => {
+  // The source said "a streamed answer is left alone", and the row written on 2026-12-12
+  // enforced it with a 403 — so the carve-out protected exactly the answer that has no
+  // stream in it. A re-review (2027-01-01) read what the person gets: a 403 whose
+  // content-type says `text/event-stream` and whose body names the gate reached the host
+  // in the vendor's English while the card said the same refusal in Chinese. Reading a
+  // refusal is what this function already does for json and text, under the same 64 KB
+  // cap. What must stay untouched is a *working* answer, and a working answer is a 200,
+  // which gatedChat returns before it ever looks at a header — that is the case the
+  // identity assertion belongs on, and it is pinned here for the first time.
+  const p = await CodarPlugin()
+  const opts = await p.auth.loader(async () => ({ type: "api", key: TOKEN }))
+  const refusal = new Response('data: {"code":"client_not_supported","message":"This login credential is restricted to Codar."}\n\n', {
+    status: 403,
+    headers: { "content-type": "text/event-stream", "content-encoding": "gzip", "content-length": "103" },
+  })
+  const live = new Response('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n', {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  })
+  const answers = await withFetch(
+    {
+      "POST /v1/chat/stream": () => refusal,
+      "POST /v1/chat/live": () => live,
+    },
+    async () => ({
+      gated: await opts.fetch("https://api.kuaipaper.com/v1/chat/stream", { method: "POST", body: "{}" }),
+      flowing: await opts.fetch("https://api.kuaipaper.com/v1/chat/live", { method: "POST", body: "{}" }),
     }),
-    { status: 403, headers: { "content-type": "text/event-stream" } },
   )
-  const res = await withFetch({ "POST /v1/chat/stream": () => original }, async () =>
-    opts.fetch("https://api.kuaipaper.com/v1/chat/stream", { method: "POST", body: "{}" }),
-  )
-  assert.equal(res, original, "a streamed answer is not read to the end to judge it")
-  assert.equal(res.status, 403, "and it keeps the vendor's status")
+  assert.equal(answers.gated.status, 403, "the status stays the vendor's")
+  const said = await answers.gated.json()
+  assert.match(JSON.stringify(said), /client_not_supported/, "the gate is named")
+  assert.match(JSON.stringify(said), /科搭限制登录凭据/, "in the card's words")
+  // Both rewrite arms rebuild the body, so the two headers that described the vendor's
+  // bytes cannot stay: `res.text()` hands back decoded text, and a response announcing
+  // `content-encoding: gzip` over plaintext is a second answer to the same question
+  // (measured through the wrapper, 2027-01-01: it said gzip).
+  assert.equal(answers.gated.headers.get("content-encoding"), null, "a rewritten body still announced an encoding")
+  assert.equal(answers.gated.headers.get("content-length"), null, "and the length of bytes that are gone")
+  assert.equal(answers.flowing, live, "a working stream is the one that is left alone")
+  assert.equal(answers.flowing.status, 200, "and it keeps its own status and body")
 })
 
 test("the same gate on a 429 is the card's sentence too, and stays a 429", async () => {

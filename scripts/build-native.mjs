@@ -458,13 +458,20 @@ const atomicWrite = (file, text, mode = 0o644) => {
 
 // withLock serialises a read-modify-write. recordBuild merges one name into a
 // file it has just read, so three concurrent builds wrote one entry, not three
-// (measured 2027-01-01: `two.bin` alone survived). Atomicity alone would not
-// fix that — it only stops the file being torn. A lock older than the budget is
-// somebody's crash, not a live writer, so it is taken over rather than waited on.
+// (measured 2027-01-01: `two.bin` alone survived). Atomicity alone would not fix
+// that — it only stops the file being torn. A lock older than the budget is
+// somebody's crash, not a live writer, so it is taken over rather than waited on —
+// and the takeover is bounded like the wait, because a re-review found the first
+// version looping without a budget or a sleep when the unlink failed (a lock in a
+// directory this process may not write): 97.7% CPU, still spinning after a minute,
+// where the same case should say "another build holds it" and exit.
 const withLock = (file, fn, budgetMs = 120_000) => {
   const lock = `${file}.lock`
   const began = Date.now()
+  const outOfTime = () => Date.now() - began > budgetMs
+  const rest = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25)
   for (;;) {
+    if (outOfTime()) throw new Error(`${lock} is held by another build`)
     try {
       const fd = openSync(lock, "wx", 0o600)
       try {
@@ -479,18 +486,21 @@ const withLock = (file, fn, budgetMs = 120_000) => {
       try {
         stale = Date.now() - statSync(lock).mtimeMs > budgetMs
       } catch {
+        rest()
         continue
       }
       if (stale) {
         try {
           unlinkSync(lock)
+          continue
         } catch {
-          /* lost the takeover race; wait for the winner */
+          // lost the takeover race, or the lock is somewhere this process may not
+          // write. Neither is a reason to spin: fall back to the bounded wait.
+          rest()
+          continue
         }
-        continue
       }
-      if (Date.now() - began > budgetMs) throw new Error(`${lock} is held by another build`)
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25)
+      rest()
     }
   }
   try {
