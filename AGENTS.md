@@ -386,14 +386,22 @@ read only in a breach phrase (「cap exceeded」, 「cap 已超出»), because a
 informational bodies this loop could write — 「the cap is 100 requests」, 「the daily cap applies to free
 plans」 — which is the cost the entry used to cite for *not* adding the word. Both bare words are pinned
 **as measured, not as correct**: 「This limit is not enforced…」 lands, and no live English body of
-either shape has been seen.
+either shape has been seen. The same split runs the other way for `quota`: a healthy figure that names it —
+「remaining quota: 50」 — is read as a refusal on the balance road, because `quota` is what this vendor calls
+the thing (its own codes are `insufficient_quota`) while `cap` had to stay out of the tier for exactly that
+informational shape. Both ends are rows now, so the split is seen rather than rediscovered (2026-12-31).
 - **Some list members have no sentence that names them.** `npm run sweep:members` asks whether a row
 names each member. `npm run sweep:members -- --audit` asks the question the driver could not ask
 itself — which branch of a list has no member — and since a lane planted a word in `REFUSAL_STATE`
 and watched the first version of it stay green, it reads the source file too: an anchor that no
 longer occurs in the file is `DRIFT`, a member the anchor does not contain is `PHANTOM`, a
 structural case with no alternation is `SKIPPED` and never counted as covered, and the run exits
-nonzero on any of them (today: 0 holes over 19 parsed groups of 24 declared, 295 members).
+nonzero on any of them (today: 0 holes over 19 parsed groups of 24 declared, 295 members), and the suite
+runs that audit as one of its own assertions, so the claim is not only a promise in a document. What it
+cannot see is said here rather than left implied: the audit covers the 19 alternations it has an anchor
+for. A word added outside every anchored alternation — a new bare state word in `REFUSAL_STATE`, say — is
+invisible to the audit *and* to the sweep, because both are driven by declared lists; that hole is closed
+by the review loop, not by the tool.
 The full run on this tree: **298 cases (295 members + the driver's 3 tighten/widen cases), 228 of
 which name a red row, 70 which do not** (about seven minutes). The first version of this entry called the silent
 ones aliases; a lane deleted 40 of `NOT_CLAIMED`'s class modifiers, saw every row answer the same,
@@ -403,7 +411,7 @@ is not consulted; with the day named, 「所有用户今天还没有签到」 tu
 by rows). 61 rows later, class modifiers, the bracket lift head's nouns, five lift verbs and the
 two machinery-breach shapes are pinned, and 56 members moved from silent to red. What is left has
 a mechanism, not an adjective:
-  - the send road (53 scope members, the shared-list call, and 3 of the 4 words that say a code
+  - the send road (54 scope members, the shared-list call, and 3 of the 4 words that say a code
     was sent) — the page's whole-body road claims those bodies before the veto or the claim is
     asked, so the words are masked rather than unused; three rows written for 发送成功/成功发送/`sent`
     answer 200 with the member deleted, which is the mask showing;
@@ -427,6 +435,13 @@ credential split by zero-width characters is caught where it matters (measured 2
 leaves 「eyJhbGciOi JIUzI1NiIs…」 recognisable). A new sink that prints vendor prose must reach for `scrubLine`,
 not for `cleanText`; nothing in the suite can say so for you, because the rule is about a call site that does
 not exist yet.
+- **A negated outcome noun still reads as a refusal.** 「签到成功，没有失败」 and 「签到成功，无失败」 refuse, and so
+does 「未发生失败」 / 「限流未发生失败」 — the last pair is what this file has claimed since 2026-12-28 (an outcome
+word is unconditional) without any row naming it until 2026-12-31. 「token 即将失效」 refuses for the same
+reason: 失效 lives in the unconditional tier because the SMS endpoint uses that word for a code that has
+already gone, not for one about to go. Adding 无 to the Han negator class was tried first and changed
+nothing — those arms deny *phrases* (未发生错误, 未影响数据), not a negator beside a bare noun — so the class was
+left alone and the answers became rows: cheap side, pinned as measured, no live body of that shape seen.
 - **A 19-digit run is not masked.** The shape scrub masks a mobile number and an identity number, which is
 what the vendor's own SMS sentence names; a bank-card-shaped run reaches the card whole (measured
 2026-12-31, on both the balance and the check-in road). Nothing of that shape has been seen from the vendor,

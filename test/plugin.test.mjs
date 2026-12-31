@@ -3727,6 +3727,23 @@ test("a balance that cannot be read fails the read, it does not become 0", async
   const hx = await withFetch({ "/v1/gettoken": { body: { code: 200, token: "0x10" } } }, async () => p.auth.usage(auth))
   assert.ok(hx.error, "a hex spelling is not a balance")
   assert.equal(hx.windows?.find((w) => w.name === "点数余额"), undefined, "and it is not drawn as 16")
+  // the bare-word asymmetry AGENTS.md documents: a healthy English figure that *names* `quota`
+  // refuses, while 「the cap is 100 requests」 lands. `quota` is the word this vendor uses for the
+  // thing (its own codes are `insufficient_quota`), `cap` had to be kept out of the state tier for
+  // exactly that informational shape — so the two are not the same question, and the split is
+  // pinned on both ends rather than smoothed (2026-12-31 review; no live body of the healthy
+  // English form has been seen, which is why it is pinned as measured, not as correct).
+  const bare = await withFetch(
+    { "/v1/gettoken": { body: { code: 200, message: "remaining quota: 50", token: 1000 } } },
+    async () => p.auth.usage(auth),
+  )
+  assert.match(bare.error ?? "", /quota/, "naming quota in prose is read as a refusal")
+  assert.equal(bare.windows?.find((w) => w.name === "点数余额"), undefined, "and the figure is not invented")
+  const capFigure = await withFetch(
+    { "/v1/gettoken": { body: { code: 200, message: "the cap is 100 requests", token: 1000 } } },
+    async () => p.auth.usage(auth),
+  )
+  assert.equal(capFigure.windows?.find((w) => w.name === "点数余额")?.balance, 1000, "while a cap sentence keeps the figure")
 })
 
 test("the claim row reads the vendor client's own spellings", async () => {
@@ -8725,6 +8742,26 @@ test("a wording the plugin has never seen is still the day already claimed", asy
     // quota-tail word, and the tail arm cannot see this sentence
     ["a machinery threshold exhausted", { code: 200, message: "签到成功，限流已解除，阈值被耗尽" }, "failed"],
     ["a machinery threshold overrun", { code: 200, message: "签到成功，限流已解除，阈值被超限" }, "failed"],
+    // The negation arms read a *phrase*, not a negator: 「没有失败」 and 「无失败」 still refuse,
+    // because a bare outcome noun is not in the clause's denial verb list (it knows 未发生错误 /
+    // 未影响数据 style denials). Widening the negator class with 无 was tried on 2026-12-31 and
+    // changed nothing, so the class was left alone and these answers are pinned as measured —
+    // the cheap side, and no live body of this shape has been seen. The denial AGENTS.md has
+    // claimed since 2026-12-28 gets its rows here, because until now none named it.
+    ["an outcome noun negated with 没有", { code: 200, message: "签到成功，没有失败" }, "failed"],
+    ["an outcome noun negated with 无", { code: 200, message: "签到成功，无失败" }, "failed"],
+    ["it is said no failure happened", { code: 200, message: "签到成功，未发生失败" }, "failed"],
+    ["no failure happened to this condition", { code: 200, message: "签到成功，限流未发生失败" }, "failed"],
+    // a token the sentence says is *about to* expire reads as a refusal: 失效 is in the
+    // unconditional tier, where no tense or disclaimer is consulted (the SMS endpoint uses the
+    // same word for a code that has already gone, which is why it is unconditional). Pinned as
+    // measured on 2026-12-31; a body that means "soon" has not been seen.
+    ["a token soon to expire", { code: 200, message: "签到成功，token 即将失效" }, "failed"],
+    // the bare-word asymmetry AGENTS.md documents for `cap` in the other direction: a healthy
+    // English figure naming `quota` refuses, because `quota` is the vendor's own word for the
+    // thing while `cap` had to be excluded to let 「the cap is 100 requests」 land. Both ends are
+    // pinned so the next reader sees the split instead of rediscovering it.
+    ["a healthy figure naming quota", { code: 200, message: "签到成功，remaining quota: 50" }, "failed"],
 
     // four members the last round wrote off as aliases are not aliases: the
     // anaphora route needs the *noun*, so each of these goes red when the word is

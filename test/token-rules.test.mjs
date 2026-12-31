@@ -5,7 +5,20 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+
+// The sweep's audit is a child process: state its budget and then a larger one for the test
+// that waits on it, as this repository's rule about children requires (Bun gives a test 5 s and
+// Node gives none, so a missing budget kills the child and blames the child).
+const AUDIT_MS = 120_000
+const AUDIT_TEST_MS = AUDIT_MS + 60_000
+// The published package ships no `scripts/`, so the tarball gate — which runs this file inside the
+// packed tree — has nothing to audit. The skip is decided when the file loads, and it says why, so
+// a skip is never mistaken for coverage (2026-12-31 review: the first cut asserted in the packed
+// tree too, and one missing script made the whole release gate inherit a failure).
+const SWEEP_SCRIPT = new URL("../scripts/member-sweep.mjs", import.meta.url)
+const SWEEP_PRESENT = existsSync(SWEEP_SCRIPT)
 
 import { CodarPlugin } from "../index.mjs"
 import { expiredWord, refusalOf } from "../lib/internal.mjs"
@@ -175,7 +188,15 @@ test("an account restriction is never marked as an expired sign-in", async () =>
   }
 })
 
-test("one list of expiry words, and the refusal reader reads it", () => {
+test(
+  "one list of expiry words, and the refusal reader reads it",
+  {
+    timeout: AUDIT_TEST_MS,
+    skip: SWEEP_PRESENT
+      ? false
+      : "the packed package carries no scripts/member-sweep.mjs; the audit guard runs in a checkout",
+  },
+  () => {
   // The words that name a dead sign-in lived in six places with five lists:
   // `token_invalid` was in three of them and in none of the others, so a
   // renewal refused with that word was a plain failure on one path and an
@@ -215,6 +236,25 @@ test("one list of expiry words, and the refusal reader reads it", () => {
   assert.equal([...inWindow].sort().join(), [...both, ...windowOnly].sort().join(), "the window's list gained a word nobody declared")
   assert.equal([...inHead].filter((w) => headOnly.includes(w)).sort().join(), headOnly.slice().sort().join(), "the look's time list lost a declared word")
   const plugin = readFileSync(new URL("../index.mjs", import.meta.url), "utf8")
+    // AGENTS.md claims a planted word makes `npm run sweep:members -- --audit` fail. A claim about
+    // a tool is worth nothing unless something runs the tool, so the suite runs it: the audit reads
+    // the two source files and the declared lists, it does not run the suite, and it finishes in a
+    // second or two. The child states its own budget, larger than any limit inside it, as this
+    // repository's rule about children requires.
+    if (!SWEEP_PRESENT) return
+    const child = spawnSync(process.execPath, ["scripts/member-sweep.mjs", "--audit"], {
+      cwd: new URL("..", import.meta.url),
+      encoding: "utf8",
+      timeout: AUDIT_MS,
+      env: { ...process.env, CODAR_OFFLINE: "1" },
+    })
+    assert.equal(
+      child.status,
+      0,
+      `--audit exited ${child.status}:\n${String(child.stdout).slice(-500)}\n${String(child.stderr).slice(-200)}`,
+    )
+    assert.match(child.stdout, /audit holes 0 over (\d+) parsed groups \((\d+) declared\)/, "it says how much it actually looked at")
+    assert.match(child.stdout, /(covered|SKIPPED)/, "and it distinguishes covered groups from structural ones")
   const pluginCode = plugin.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n")
   assert.equal(/token_expired|invalid_token/.test(pluginCode), false, "index.mjs keeps its own copy of the list")
 })
