@@ -37,7 +37,7 @@
 
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -265,6 +265,11 @@ export const inspectTarget = (dir, t, sourceMtime = 0, want = sourceHash()) => {
     return { name, state: "broken", reason: "cannot be lstat'ed" }
   }
   if (!self.isFile()) return { name, state: "broken", reason: "is a link, not a file of this directory" }
+  // The build is the process every card request hands its `Authorization` to, so
+  // "who else can rewrite this file" is a gate question, not a packaging detail:
+  // under a 000 umask the binary arrived 0777 and `--check` said `present`
+  // (2027-01-01 review). 0755 is what a release builds at.
+  if (self.mode & 0o022) return { name, state: "broken", reason: `is mode ${(self.mode & 0o777).toString(8)}, writable by group or other` }
   if (stat.size < minBinaryBytes) return { name, state: "broken", reason: `only ${stat.size} bytes` }
   const head = Buffer.alloc(Math.min(headerBytes, stat.size))
   let read = 0
@@ -410,6 +415,86 @@ export const BUILD_SEAL = "builds.lock.json"
 export const sealDir = (dir = out) => resolve(dir, "..")
 export const sealPath = (dir = out) => join(sealDir(dir), BUILD_SEAL)
 
+// isLink asks the question inspectTarget already asks of a binary: is this path
+// really a file of this directory? The seal and the manifest decide what the gate
+// believes, and both were read and written by name — a pointer at either one made
+// `--check --strict` say `present` about swapped bytes, and `--seal` wrote through
+// it (2027-01-01 review). The binary path had had this refusal since 2026-12-31.
+const isLink = (file) => {
+  try {
+    return lstatSync(file).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
+// atomicWrite states a mode instead of inheriting the writer's umask: under
+// umask 000 every one of these files landed 0666, which is another user on the
+// machine being able to rewrite the binary the plugin spawns and the module the
+// plugin imports (2027-01-01 review). The temp name carries the pid because two
+// builds can be running at once — see withLock for why that is not enough.
+const atomicWrite = (file, text, mode = 0o644) => {
+  if (isLink(file)) throw new Error(`${file} is a link, not a file of this directory`)
+  const tmp = `${file}.${process.pid}.tmp`
+  if (isLink(tmp)) unlinkSync(tmp)
+  const fd = openSync(tmp, "wx", 0o600)
+  try {
+    writeFileSync(fd, text)
+  } finally {
+    closeSync(fd)
+  }
+  chmodSync(tmp, mode)
+  renameSync(tmp, file)
+}
+
+// withLock serialises a read-modify-write. recordBuild merges one name into a
+// file it has just read, so three concurrent builds wrote one entry, not three
+// (measured 2027-01-01: `two.bin` alone survived). Atomicity alone would not
+// fix that — it only stops the file being torn. A lock older than the budget is
+// somebody's crash, not a live writer, so it is taken over rather than waited on.
+const withLock = (file, fn, budgetMs = 120_000) => {
+  const lock = `${file}.lock`
+  const began = Date.now()
+  for (;;) {
+    try {
+      const fd = openSync(lock, "wx", 0o600)
+      try {
+        writeFileSync(fd, String(process.pid))
+      } finally {
+        closeSync(fd)
+      }
+      break
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e
+      let stale = false
+      try {
+        stale = Date.now() - statSync(lock).mtimeMs > budgetMs
+      } catch {
+        continue
+      }
+      if (stale) {
+        try {
+          unlinkSync(lock)
+        } catch {
+          /* lost the takeover race; wait for the winner */
+        }
+        continue
+      }
+      if (Date.now() - began > budgetMs) throw new Error(`${lock} is held by another build`)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25)
+    }
+  }
+  try {
+    return fn()
+  } finally {
+    try {
+      unlinkSync(lock)
+    } catch {
+      /* already taken over by someone who thought it stale */
+    }
+  }
+}
+
 export const readSeal = (dir = out, file = sealPath(dir)) => {
   try {
     const said = JSON.parse(readFileSync(file, "utf8"))
@@ -422,6 +507,7 @@ export const readSeal = (dir = out, file = sealPath(dir)) => {
 // sealProblems compares a directory's bytes against the committed seal. A
 // missing seal is a problem, not a pass: "nothing was recorded" is not evidence.
 export const sealProblems = (dir = out, hash = sourceHash(), names = buildTargets.map(binaryName), file = sealPath(dir)) => {
+  if (isLink(file)) return [`${file} is a link, not a file of this directory: the seal has to be the bytes the release commits`]
   const held = readSeal(dir, file)
   if (!held) return [`no ${BUILD_SEAL} at ${file} to compare against; run node scripts/build-native.mjs --seal after building`]
   if (held.sourceHash !== hash) return [`its ${BUILD_SEAL} is for other sources (${String(held.sourceHash ?? "none").slice(0, 12)}…)`]
@@ -441,6 +527,7 @@ export const sealProblems = (dir = out, hash = sourceHash(), names = buildTarget
 // step where someone says "these bytes", and it must not be able to say it about
 // bytes the manifest already disowns.
 export const writeSeal = (dir = out) => {
+  if (isLink(sealPath(dir))) return [`${sealPath(dir)} is a link, not a file of this directory: nothing was sealed`]
   const held = readManifest(dir)
   if (!held) return [`no ${BUILD_MANIFEST} to seal from; run node scripts/build-native.mjs --all first`]
   const builds = {}
@@ -481,7 +568,7 @@ export const writeSeal = (dir = out) => {
       }
     }
   }
-  writeFileSync(
+  atomicWrite(
     sealPath(dir),
     `${JSON.stringify({ sealedAt: (kept && kept.sealedAt) || new Date().toISOString(), sourceHash: held.sourceHash ?? sourceHash(), builds }, null, 2)}
 `,
@@ -490,6 +577,10 @@ export const writeSeal = (dir = out) => {
 }
 
 export const readManifest = (dir = out) => {
+  // A pointer is not this directory's record; readSeal's caller is named above,
+  // and manifestProblems names this one so `--check` does not tell someone to
+  // rebuild over a link they did not make.
+  if (isLink(join(dir, BUILD_MANIFEST))) return null
   try {
     const said = JSON.parse(readFileSync(join(dir, BUILD_MANIFEST), "utf8"))
     return said && typeof said === "object" && typeof said.builds === "object" && said.builds !== null ? said : null
@@ -501,16 +592,21 @@ export const readManifest = (dir = out) => {
 // recordBuild appends one file to the manifest, starting a new one when the
 // sources changed (an entry for another tree's bytes is worse than none).
 export const recordBuild = (dir, name, entry, hash = sourceHash()) => {
-  const held = readManifest(dir)
-  const builds = held && held.sourceHash === hash ? { ...held.builds } : {}
-  builds[name] = entry
-  writeFileSync(join(dir, BUILD_MANIFEST), `${JSON.stringify({ sourceHash: hash, builds }, null, 2)}\n`)
+  const file = join(dir, BUILD_MANIFEST)
+  if (isLink(file)) throw new Error(`${file} is a link, not a file of this directory`)
+  withLock(file, () => {
+    const held = readManifest(dir)
+    const builds = held && held.sourceHash === hash ? { ...held.builds } : {}
+    builds[name] = entry
+    atomicWrite(file, `${JSON.stringify({ sourceHash: hash, builds }, null, 2)}\n`)
+  })
 }
 
 // manifestProblems names why a directory's manifest cannot vouch for one
 // target, or [] when it can: the manifest is this tree's, it knows this file,
 // and the bytes on disk are the ones it recorded.
 export const manifestProblems = (dir, t, hash = sourceHash()) => {
+  if (isLink(join(dir, BUILD_MANIFEST))) return [`its ${BUILD_MANIFEST} is a link, not a file of this directory`]
   const held = readManifest(dir)
   if (!held) return [`no ${BUILD_MANIFEST} in ${dir}; run node scripts/build-native.mjs --all`]
   if (held.sourceHash !== hash) return [`its ${BUILD_MANIFEST} is for other sources; run node scripts/build-native.mjs --all`]
@@ -797,7 +893,15 @@ function build(argv) {
     return 1
   }
 
-  mkdirSync(out, { recursive: true })
+  mkdirSync(out, { recursive: true, mode: 0o755 })
+  // go build and mkdirSync both honour the umask, so on a machine with a
+  // permissive one the directory the plugin spawns its binary from was 0777 and
+  // every build in it group- and world-writable (2027-01-01 review). State it.
+  try {
+    chmodSync(out, 0o755)
+  } catch {
+    /* someone else's directory, someone else's problem to read */
+  }
   // once, before any go.mod rewrite: the marker every target carries is this
   // tree's, not a copy with one target's directive in it
   const hash = sourceHash(join(root, ".."))
@@ -866,6 +970,11 @@ function build(argv) {
       // source is worse than none for a review.
       const result = spawnSync(go, buildArgs(join(out, name), hash), { cwd: root, env, stdio: "inherit" })
       if (result.status !== 0) throw new Error(`${go} build failed for ${t.os}/${t.arch} (exit ${result.status ?? result.signal})`)
+      try {
+        chmodSync(join(out, name), 0o755)
+      } catch {
+        /* read-only volume: the build itself already failed or did not */
+      }
       const info = execFileSync(go, ["version", "-m", join(out, name)], { env, encoding: "utf8" })
       const got = info.match(/DefaultGODEBUG=(\S+)/)?.[1] ?? ""
       const cpu = info.match(/(?:^|\s)GOAMD64=(v\d)(?:\s|$)/)?.[1] || (t.arch === "amd64" ? "v1" : "")

@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { binaryPath, chatFetch, closeProxy, hosts, officialURL, proxyFetch, sendVia } from "../lib/native.mjs"
 import { binaryFile } from "../native/binary-name.mjs"
 import { sha256Of } from "../scripts/build-native.mjs"
-import { binaryName as builtName, buildDir, buildTargets, inspectTarget, missingTargets, newestSourceMtime, recordBuild, sourceHash, SOURCE_MARKER, toolchainFor } from "../scripts/build-native.mjs"
+import { binaryName as builtName, BUILD_MANIFEST, BUILD_SEAL, buildDir, buildTargets, inspectTarget, manifestProblems, missingTargets, newestSourceMtime, recordBuild, sealPath, sealProblems, sourceHash, SOURCE_MARKER, toolchainFor, writeSeal } from "../scripts/build-native.mjs"
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -1037,6 +1037,104 @@ test("the toolchain override variables are named for the release line", { timeou
   } finally {
     if (saved === undefined) delete process.env.GO_1_24
     else process.env.GO_1_24 = saved
+  }
+})
+
+test("the gate's own records cannot be reached through a link, and its writes state a mode", { skip: process.platform === "win32", timeout: 120_000 }, async () => {
+  // The binary path has refused a pointer since 2026-12-31; the two files that
+  // decide what the gate *believes* were read and written by name, so a symlink at
+  // `native/builds.lock.json` made `--check --strict` answer `present` about swapped
+  // bytes and `--seal` wrote through the link to a victim file (2027-01-01 review).
+  // Neither file had a mode either: every write inherited the umask, so a build run
+  // under umask 000 left a 0777 tree of group-writable records beside a 0666 catalog
+  // module the plugin imports — while `--check` said `present` about all of it.
+  const root = mkdtempSync(join(tmpdir(), "codar-gate-paths-"))
+  const dir = join(root, "native", "bin")
+  mkdirSync(dir, { recursive: true })
+  const name = binaryFile("darwin", "arm64")
+  const bin = join(dir, name)
+  const t = { os: "darwin", arch: "arm64", goos: "darwin" }
+  const fill = (path) => {
+    writeFileSync(path, Buffer.concat([headerFor("darwin", "arm64"), Buffer.from(`${SOURCE_MARKER}${sourceHash()}`), Buffer.alloc(8192)]))
+    chmodSync(path, 0o755)
+  }
+  const before = process.umask(0o000)
+  try {
+    fill(bin)
+    // (1) a build somebody else on the machine can rewrite is not a release build:
+    // this binary is the process every card request hands its `Authorization` to.
+    chmodSync(bin, 0o777)
+    const world = inspectTarget(dir, t, sourceHash())
+    assert.equal(world.state, "broken", "a build writable by group or other counted as this target's build")
+    assert.match(world.reason, /writable by group or other/, "and says which bit offends")
+    chmodSync(bin, 0o755)
+    assert.equal(inspectTarget(dir, t, sourceHash()).state, "present", "the same bytes at 0755 are a build again")
+
+    // (2) the manifest: written at a stated mode, then refused behind a link.
+    recordBuild(dir, name, { sha256: sha256Of(bin), goos: "darwin", goarch: "arm64" })
+    const manifest = join(dir, BUILD_MANIFEST)
+    assert.equal(statSync(manifest).mode & 0o777, 0o644, "the manifest is not group-writable because of a umask")
+    assert.deepEqual(manifestProblems(dir, t), [], "and a recorded build is accepted")
+    const realManifest = `${manifest}.real`
+    renameSync(manifest, realManifest)
+    symlinkSync(realManifest, manifest)
+    assert.match(manifestProblems(dir, t)[0] ?? "", /is a link, not a file of this directory/, "a manifest that is a pointer was read as the directory's own record")
+    unlinkSync(manifest)
+    renameSync(realManifest, manifest)
+
+    // (3) the seal: written, compared, and refused when it is a pointer. `--seal`
+    // asks for every platform, so the fixture fills the other four first.
+    for (const other of buildTargets) {
+      if (builtName(other) === name) continue
+      const file = join(dir, builtName(other))
+      writeFileSync(file, Buffer.concat([headerFor(other.os, other.arch), Buffer.from(`${SOURCE_MARKER}${sourceHash()}`), Buffer.alloc(8192)]))
+      chmodSync(file, 0o755)
+      recordBuild(dir, builtName(other), { sha256: sha256Of(file), goos: other.goos, goarch: other.arch })
+    }
+    assert.deepEqual(writeSeal(dir), [], "sealing a directory whose manifest vouches for it")
+    assert.equal(statSync(sealPath(dir)).mode & 0o777, 0o644, "the seal states its mode too")
+    assert.deepEqual(sealProblems(dir), [], "and the committed seal reads clean")
+    const seal = sealPath(dir)
+    const forged = join(root, "forged.json")
+    writeFileSync(forged, JSON.stringify({ builds: { [name]: { sha256: "0".repeat(64) } } }))
+    renameSync(seal, `${seal}.real`)
+    symlinkSync(forged, seal)
+    assert.match(sealProblems(dir, sourceHash(), [name])[0] ?? "", /is a link/, "a seal behind a link was believed")
+    assert.match(writeSeal(dir)[0] ?? "", /is a link/, "and the seal step wrote through it")
+    assert.equal(readFileSync(forged, "utf8").includes("0000000000000000"), true, "the victim file still holds its own bytes, not this build's")
+  } finally {
+    process.umask(before)
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("three builds recorded at once leave three entries", { skip: process.platform === "win32", timeout: 120_000 }, async () => {
+  // `recordBuild` is a read-modify-write of one shared file. Three concurrent
+  // builds each read the same empty manifest and the last write won: measured
+  // 2027-01-01, one entry of three survived, which leaves a release whose
+  // manifest names two of five builds while `--check` refuses loudly enough to be
+  // safe. A lock makes the three serial; atomicity alone would only stop tearing.
+  const dir = mkdtempSync(join(tmpdir(), "codar-race-builds-"))
+  const script = join(here, "..", "scripts", "build-native.mjs")
+  try {
+    await Promise.all(
+      ["one.bin", "two.bin", "three.bin"].map(
+        (n) =>
+          new Promise((res, rej) =>
+            execFile(
+              process.execPath,
+              ["--input-type=module", "-e", `const m = await import(${JSON.stringify(pathToFileURL(script).href)}); m.recordBuild(${JSON.stringify(dir)}, ${JSON.stringify(n)}, { sha256: "${n}".repeat(4).slice(0, 64), goos: "darwin", goarch: "arm64" })`],
+              { timeout: 60_000 },
+              (e) => (e ? rej(e) : res()),
+            ),
+          ),
+      ),
+    )
+    const held = JSON.parse(readFileSync(join(dir, BUILD_MANIFEST), "utf8"))
+    assert.deepEqual(Object.keys(held.builds).sort(), ["one.bin", "three.bin", "two.bin"], "a concurrent build lost an entry")
+    assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith(".tmp") || f.endsWith(".lock")), [], "and left its lock or temp file behind")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })
 
@@ -4206,6 +4304,20 @@ test("a start that failed says the proxy's own reason", { skip: process.platform
     assert.match(got.message, /did not start/, `the refusal said: ${got.message}`)
     assert.match(got.message, /address already in use/, `the proxy's own words were dropped: ${got.message}`)
   })
+
+  // The line is the *child's*, and `CODAR_PROXY_BIN` may name the desktop's own
+  // binary, whose stderr nobody here has reviewed: the last line used to be kept
+  // verbatim and travelled into a thrown message and into `chatFetch.said`
+  // (2027-01-01 review — nothing prints it today, which is the only reason it stayed
+  // latent). The reason still has to survive the cut, or this row undoes the one above.
+  await withProxyEnv(
+    `#!/usr/bin/env node\nconsole.error("bind failed for token eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyIjoiZml4In0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")\nprocess.exit(1)\n`,
+    async () => {
+      const got = await proxyFetch("https://api.claw.speedai.com/v1/codar/models").catch((e) => e)
+      assert.match(got.message, /bind failed/, "the cut removed the reason with the credential")
+      assert.ok(!got.message.includes("eyJhbGciOiJIUzI1NiIs"), `the proxy's stderr carried a credential into the message: ${got.message}`)
+    },
+  )
 })
 
 test("which transport carried a request is answered per request, not per last writer", { skip: process.platform === "win32" || process.env.CODAR_PLUGIN_DISABLE_NATIVE === "1", timeout: 60_000 }, async () => {

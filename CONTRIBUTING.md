@@ -273,7 +273,7 @@ since nothing is ever going to appear in it.
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.83–6.66 MB build (2.43–2.81 MB of tarball — the win32 build
 sits at the top of the unpacked range, so re-measure these numbers whenever the
-proxy grows — plus the main package's 437 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
+proxy grows — plus the main package's 441 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
 (31,068,286 B) became 5.83–6.66 MB on disk and a 13.1 MB download (13,085,999 B) became 2.43–2.81 MB.
 The five platform ranges were re-measured byte for byte on 2026-12-31 from the staged packages under
 `native/packages` — uncompressed 5,834,288 / 5,984,957 / 6,223,402 / 6,364,661 / 6,660,978 B, npm's own
@@ -555,6 +555,61 @@ exec bit survives npm on all five platform packages; both transports return byte
 the installed artifact; and the generator reproduces the committed file byte for byte while refusing
 every refusal-rendered-as-200 shape without writing a thing.
 
+### What the credential's footprint was checked against (2027-01-01 review)
+
+A lane read every byte the plugin writes and every string it lets out, on the theory
+that a credential's life is longer than the request that carries it. Four things were
+fixed; the rest is recorded so the next reader does not re-derive it.
+
+- **The gate's own records.** `native/builds.lock.json` and `native/bin/builds.json`
+  are refused when either is a symlink, and written `wx`+rename rather than by name.
+  Before this, a link at the seal made `--check --strict` answer `present` about a
+  swapped binary, and `--seal` wrote through the link into whatever it pointed at. The
+  binary path had refused a pointer since 2026-12-31; the files that decide what the
+  gate believes are the ones a swap actually needs.
+- **Modes.** `writeFileSync` and `mkdirSync` take their mode from the umask, so under
+  `umask 000` a build left `native/bin` and the spawned binary 0777, `catalog.mjs`
+  wrote the module `index.mjs` imports at 0666, `native-packages --stage` staged
+  world-writable package directories, and the Windows per-user temp root (where the tcp
+  ready file holds the proxy's nonce) arrived 0777. Every writer states its mode now,
+  `lib/native.mjs`'s own root is 0700, and `--check` refuses a build carrying
+  `S_IWGRP|S_IWOTH`. `grep -rn umask` over this repository used to answer nothing.
+- **Who may rewrite what the plugin spawns or imports.** The runtime's scratch is
+  private on every road (measured at umask 077/022/000: dir 700, `proxy.sock` 600,
+  `ready.json` 600, and `main.go`'s own `MkdirAll(0o700)`+`Chmod(0o600)` cannot be
+  widened); `mkdtempSync` is 0700 whatever the umask; a planted `<ready>.part` symlink
+  is not written through; and nothing in `index.mjs` or `lib/` holds an `fs` write at
+  all, so the only credential file on the machine is the one the person or the desktop
+  wrote.
+- **One shape gate, both roads.** `catalogCredentialShaped` is asked of the vendor's
+  list (since 2026-12-20) *and* of the person's own `provider.codar.models` table: a
+  token pasted into a model field is no longer served as an id or a name. The
+  2026-11-29 rename was never the guard for that file, because it renames to
+  `String(m.id ?? k)`.
+- **The child's stderr.** Kept, never forwarded, and now scrubbed where it is kept:
+  `the proxy did not start (<line>)` and `chatFetch.said` carry the reason without any
+  credential shape, because `CODAR_PROXY_BIN` may name the desktop's own binary, whose
+  stderr is not this project's to trust. The Go binary's own seven log lines print
+  hosts and paths, never a token (measured).
+- **What is believed about the file the plugin signs in from.** Every hostile shape is
+  answered with a sentence rather than a half-read value: truncated, empty, corrupt
+  tail, missing, unreadable (`EACCES`), a directory at the path, `token` as an array or
+  a number, an unknown spelling — and an *extra* field still reads, which is what keeps
+  a desktop that adds `renewedAt` from costing the person their sign-in. A symlink at
+  that path is **followed** on purpose: the plugin never writes it, so there is no
+  write-through to fear, and refusing would break a machine where the profile is linked.
+  Its *mode* is not read (see Known unknowns).
+
+Measured and holding: the nonce does not travel in the child's environment for a native
+binary and a stale inherited one is not handed on; a home path with a credential-shaped
+segment is masked in the sentence; no runtime module prints to stdout/stderr (seven files,
+`grep -c` each zero); a vendor echo of the token, an `sk-` key, a `Location`, a JWT
+`Retry-After` or a phone number does not reach the card; the local sign-in page never sees
+the credential (HTML, `/status`, `/send`, `/verify`); a hostile catalog answer cannot plant
+an address, a key, an `sk-` id or a prototype key; `catalog.mjs` refuses to write an echoed
+token and three concurrent generators converge leaving no temp file; nothing shipped today
+holds a credential-shaped string.
+
 ### The day's wait, and how long an answer may hold (2026-12-31 review)
 
 Two ceilings, one number: a check-in's stated wait is trusted up to 26 hours and nothing more.
@@ -826,9 +881,9 @@ its generator, the tarball gate, the build script and the platform-package
 stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
-the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.4% of the unpacked
-package (1,570,264 B of its 2,884,224 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
-1,570,264 B against 2,884,235 B instead — so compare a run against itself, not against this sentence) and no user imports them.
+the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.3% of the unpacked
+package (1,579,077 B of its 2,906,677 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
+1,579,077 B against 2,906,688 B instead — so compare a run against itself, not against this sentence) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are

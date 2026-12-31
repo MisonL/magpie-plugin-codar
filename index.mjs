@@ -72,6 +72,7 @@ import {
   cutKey,
   decodedCarriesKey,
   echoesIn,
+  catalogCredentialShaped,
   echoesKey,
   errorCodeOf,
   expired,
@@ -3306,6 +3307,19 @@ export async function CodarPlugin(input) {
         // "the same rule as the models hook", and no row used a non-catalog id).
         const entry = models[id] ? mergeModel(models[id], dropOwnAddress(m)) : dropOwnAddress(m)
         merged[id] = typeof entry?.id === "string" && entry.id.trim() ? entry : { ...entry, id }
+      }
+      // A hand-written entry can *be* the credential: a token pasted into a model
+      // field, or the debug row somebody left in the file. The vendor road has
+      // refused such a record since 2026-12-20, and the arm below has avoided a
+      // *name* that repeats the key — but nothing ever asked the config file's own
+      // table, so the value went out as a model id, was served as a model name, and
+      // reached the card, `magpie models` and whatever the person pastes into an
+      // issue (2027-01-01 review). The rename was not the guard: it renames to
+      // `String(m.id ?? k)`, which is the same credential when the id holds it.
+      // One gate for both roads, and it costs the model, not the provider.
+      for (const [k, m] of Object.entries(merged)) {
+        const named = typeof m?.id === "string" && m.id.trim() ? m.id : k
+        if (catalogCredentialShaped(String(named)) || catalogCredentialShaped(String(m?.name ?? ""))) delete merged[k]
       }
       try {
         config.provider[ID] = {

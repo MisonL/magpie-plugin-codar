@@ -43,7 +43,7 @@
 // path would never serve (and, for an id, one the plugin's own shape test
 // rejects).
 
-import { readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
@@ -630,7 +630,12 @@ export const main = async ({ argv = process.argv, env = process.env, out = OUT_P
     // that file and the rename put the symlink at catalog.mjs's name.
     const tmp = `${out}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`
     try {
-      writeFileSync(tmp, outText, { flag: "wx" })
+      // The module the plugin imports at startup: written 0666 on a machine with a
+      // permissive umask, which is every other user on it able to edit the model
+      // list this process trusts (2027-01-01 review). `wx`'s mode argument is masked
+      // by the umask, so the mode is stated after the create rather than hoped for.
+      writeFileSync(tmp, outText, { flag: "wx", mode: 0o600 })
+      chmodSync(tmp, 0o644)
       renameSync(tmp, out)
     } catch (e) {
       try {

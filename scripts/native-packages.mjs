@@ -106,7 +106,13 @@ export function stagePackages({ bin, out, version, targets = buildTargets, licen
     // stale files beside this build: npm packs what is there, not what was
     // just copied. The whole package directory is this release's to write.
     rmSync(dir, { recursive: true, force: true })
-    mkdirSync(join(dir, "bin"), { recursive: true })
+    // mkdirSync honours the umask, so a release packed under umask 000 staged a
+    // package directory that anyone on the machine could write into, and only the
+    // binary inside it was pinned (2027-01-01 review). A platform package is what
+    // npm installs and what the plugin later spawns from.
+    mkdirSync(join(dir, "bin"), { recursive: true, mode: 0o755 })
+    chmodSync(dir, 0o755)
+    chmodSync(join(dir, "bin"), 0o755)
     copyFileSync(source, dest)
     chmodSync(dest, 0o755)
     // The package states MIT and its tarball used to carry no text of it: a
@@ -126,6 +132,7 @@ export function stagePackages({ bin, out, version, targets = buildTargets, licen
       files: ["bin", "LICENSE"],
     }
     writeFileSync(join(dir, "package.json"), JSON.stringify(manifest, null, 2) + "\n")
+    chmodSync(join(dir, "package.json"), 0o644)
     staged.push({ ...p, dir })
   }
   return staged

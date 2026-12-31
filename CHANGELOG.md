@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The release docs tell the truth about their own order. The tag's `release-digest` job runs **after** `npm publish`, so the comparison it prints is a confirmation and the pre-publish local run is the gate; a difference found on the tag is a deprecation, and the step says so with the command that redirects `SHA256SUMS` out of the tree (which is also ignored now, so a hand-run `> SHA256SUMS` cannot ride into the next commit). `sha256sum -c SHA256SUMS` is run from `native/bin`, where the five names in it resolve: from the repository root every line reads NO SUCH FILE (measured 2026-12-23), which looks exactly like a broken digest. The issue-closing step no longer closes #9 and #10 as plainly completed — #9 and #11 are the 403 form of the vendor's client gate and #10 the 429 form, and a plain 429 keeps the vendor's own `Retry-After` by design, so the comment a release leaves has to say what changed and what was left. A fresh clone skips nine build-dependent tests (measured 2026-12-24 on a tree with no `native/bin`). In the README, the list the package carries (`lib/catalog.mjs`, generated, refreshed weekly) and the list the host is handed back marked as a fallback (its own table, so an outage cannot replace it) are two sentences instead of one, and the renewal note says what the vendor's `400 Token is not close to expiration` means for a sign-in that has run down.
 
-- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.4% of *this* tree re-packed with them put back (1,570,264 B of 2,884,224 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 437 kB and unpacks to 1.31 MB (1,313,915 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 837 kB packed and 2.88 MB unpacked (2,884,224 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
+- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.3% of *this* tree re-packed with them put back (1,579,077 B of 2,906,677 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 441 kB and unpacks to 1.33 MB (1,327,555 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 845 kB packed and 2.91 MB unpacked (2,906,677 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
 - The fallback catalog was regenerated as the vendor moved: `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `glm-5.4`, `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra`, `kimi-k3.1-pro` and `qwen4-max` came in, `gemini-4-argon`, `gemini-4-argon-official`, `glm-5.2`, `gpt-5.6-sol`, `gpt-6-sol` and `deepseek-v4-flash` went, and 23 records ship. Five GPT records' credit multiples moved with the vendor's prices on 2026-12-18, and `kimi-k3.1-pro`'s went 2.67 → 2.43 on 2026-12-23. `lib/catalog.mjs` is the fallback; the live read is primary.
 - The models hook caches the catalog per account for five minutes (keyed by credential, true LRU), so settings and model pickers stop waiting on a round trip; failed reads never fill it, and one credential's list is not reused for another.
 - The plugin declares no concurrency limit (`maxConcurrency` and the catalog's `max_concurrency` read are gone): the vendor's 429 reaches magpie as itself. Set a queue in provider settings if you know your account.
@@ -190,6 +190,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shape without writing; and the framing rule agrees with `http.ReadResponse` on all 21 shapes probed, the
   two remaining differences (`too many transfer encodings`, a truncated chunk stream) being words a person
   cannot reach — recorded, with two new rows for the empty-field and twice-sent shapes.
+
+- A fifty-first read (2027-01-01): the credential's life outside the process. No lane had read every byte
+  the plugin writes and every string it lets out; this one came back with one P1, two P2 and four P3, and
+  the P1 is in the gate that was made a tracked file one round after it was invented.
+- **The release seal followed a symlink, so the gate could be made to bless swapped bytes.**
+  `inspectTarget` had learned on 2026-12-31 to ask "is this path really mine?" of a binary — a *directory*
+  named like a build was refused, a pointer was not — and the two files that decide what the gate believes,
+  `native/builds.lock.json` and `native/bin/builds.json`, were read and written by name with no such
+  question. Measured in a copy: point the seal at a forged manifest, flip one byte of the amd64 build (exec
+  bit and mtime preserved), and `--check --strict` prints five `present` lines and exits 0 while the
+  committed blob still hashes to what `git ls-files` reports; `--seal` writes **through** the link into the
+  victim file. Now both paths are refused when `lstat` says link, on the read side *and* on the write side,
+  and `sealProblems`/`manifestProblems`/`writeSeal` each name the path rather than advising a rebuild.
+  Pinned by a row that plants the link, reads the verdict, and checks the victim still holds its own bytes;
+  deleting `isLink` turns it red at "a manifest that is a pointer was read as the directory's own record".
+- **Nothing on the JS side stated a file mode, so the umask decided who else could write the plugin.**
+  `writeFileSync` and `mkdirSync` take `mode & ~umask`: under `umask 000` a build run left `native/bin` at
+  0777 and the binary the plugin spawns at 0777, `catalog.mjs` wrote the ES module `index.mjs` imports at
+  0666, `native-packages --stage` staged world-writable package directories (only the binary inside was
+  pinned), and the Windows per-user temp root — where the tcp ready file carries the proxy's nonce — arrived
+  0777. `--check --strict` said `present` through all of it. Every writer states its mode now (0755
+  directories, 0644 records, 0755 binaries, 0700 for the runtime's own root), and a build that carries
+  `S_IWGRP|S_IWOTH` is refused as *"writable by group or other"*. The row runs under `process.umask(0o000)`
+  and asks both directions: 0777 is refused, the same bytes at 0755 are a build again.
+- **One credential gate, two roads — and the config file was the road nobody asked.** The vendor's model list
+  has refused a credential-shaped id or name since 2026-12-20, and the `config` hook has renamed a *name*
+  that repeats the key since 2026-11-29; the person's own `provider.codar.models` table was merged with no
+  shape question at all, and the rename re-landed the same value because it renames to `String(m.id ?? k)` —
+  which *is* the credential when the id holds it. Measured: a JWT pasted as a model id stayed in the host's
+  table, was served as its name, and would have reached the card, `magpie models` and any screenshot. One
+  gate now asks both roads, and it costs the model, not the provider: 24 rows survive out of 27. Reverting
+  it turns the new row red at "a JWT is not a model id".
+- **Three builds at once left one entry.** `recordBuild` read the manifest, merged one name in memory and
+  rewrote the whole file, so three concurrent `--all` writers last-won (measured: `one.bin` and `three.bin`
+  each saw 0 entries; the file ended with one). A torn file was already refused, which is why this is
+  reported rather than feared, but "the manifest names two of five builds" is a gate answering about a tree
+  it has not seen. It takes a `wx` lock with a two-minute stale bound and writes `wx`+rename now; the row
+  runs three children and asks for three entries and no leftovers.
+- **The proxy child's last stderr line was kept verbatim, and it went into an error string.** Captured, not
+  forwarded: nothing prints `failWhy` today — `usage`, `checkin`, `models`, `refresh` and `login` all swallow
+  `NativeUnavailable` by name, and stdout/stderr were measured to carry 0 hits of a fixture token through
+  every hook. But `CODAR_PROXY_BIN` may name the *desktop's* binary, whose stderr nobody here has reviewed,
+  and this file's own rule says a sink that prints prose must reach for `scrubLine`. It is scrubbed where it
+  is kept and where it is used; the row feeds a start failure that carries a JWT and asserts the reason
+  survives while the credential does not. Reverting the scrub prints the token in the failure message.
+- **Two findings closed as recorded instead of fixed.** The plugin reads `~/.codar/config.json` and never
+  its mode: a copy left 0644 by the desktop, a restore or an rsync is signed in from without a word (this
+  machine is 0600 inside a 0755 directory, and the plugin writes nothing there — `grep -n "node:fs"
+  index.mjs` is empty). Chmodding a file that is not ours is wrong; a card sentence about it was judged a
+  fourth guess about who owns the mode, so it is a known unknown. And `CODAR_OFFLINE=1` has no runtime
+  reader: it is a harness convention enforced by `withFetch` and by the style gate that checks every CI step
+  and script sets it. Making the runtime obey it would let one stray shell variable delete the provider
+  silently — the lane that found this reached the vendor with a *fixture* token from a hand-written script,
+  which is exactly the mistake `withFetch` already refuses inside the suite.
+- **The lane's own cross-report did not reproduce.** It flagged a check-in answering 「今天已领」 over a body
+  saying 「token … 无效」 beside a `retry_after`. Re-measured both ways at this HEAD — that body on every
+  route, and that body on the POST with `isSigned: true` on the status route — the answer is
+  `{"outcome":"failed","message":"token … 无效（约 1 小时后可重试）","until":…}`: the refusal is read and the
+  wait is carried. What the lane can have seen is the day row following the status endpoint's own boolean,
+  which is the silence already on the books, and its sentence says so.
+  Numbers this round moves: three new `test()` rows, so the suite is **760** (`^test(`: guarded 26, native
+  115, plugin 551, signinpage-ui 28, style 25, token-rules 15), and `AGENTS.md` is 65,180 B — under the
+  budget for the first time in four rounds, which is not the same as whole.
 
 - A fiftieth read, the re-review of `dd5357a` (2026-12-31 review): five bullets, four of them about
   sentences this loop wrote about its own fixes, and one about a command that answers green on nothing.

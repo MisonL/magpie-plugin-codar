@@ -12528,6 +12528,41 @@ test("an expired second read is not the account's answer when the first read wor
   assert.match(named.balance, /300 点/, "and the figure that arrived is still drawn")
 })
 
+test("a credential pasted into the config table is not served as a model", async () => {
+  // The vendor road has refused a credential-shaped id or name since 2026-12-20, and
+  // the config hook has renamed a *name* that repeats the key since 2026-11-29. Neither
+  // road asked the person's own file (2027-01-01 review): a token pasted into a model
+  // field went into the host's table as an id and came back as a name, reaching the
+  // card, `magpie models` and whatever the person pastes into an issue. The rename was
+  // not the guard — it renames to `String(m.id ?? k)`, which is the same credential
+  // when the id holds it.
+  const p = await CodarPlugin()
+  const jwt =
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6ImZpeHR1cmUtdXNlciIsImV4cCI6OTk5OTk5OTk5OX0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  const cfg = {
+    provider: {
+      codar: {
+        models: {
+          [jwt]: { id: jwt, name: jwt },
+          "sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ12": { id: "sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ12", name: "my key" },
+          "quiet-one": { id: "quiet-one", name: `called ${jwt.slice(0, 24)} in prose` },
+          "keep-me": { id: "keep-me", name: "Kept" },
+        },
+      },
+    },
+  }
+  const out = await p.config(cfg)
+  const table = out.provider.codar.models
+  assert.ok(table["keep-me"]?.name === "Kept", "the row a person meant is still a model")
+  assert.equal(table[jwt], undefined, "a JWT is not a model id")
+  assert.equal(table["sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ12"], undefined, "nor is a pasted key")
+  for (const [k, m] of Object.entries(table)) {
+    assert.ok(!String(m?.name ?? "").includes("eyJhbGciOiJIUzI1NiIs"), `${k} carries a credential as its name`)
+    assert.ok(!k.startsWith("sk-") && !k.includes("eyJ"), `${k} is a credential wearing a model id`)
+  }
+  assert.ok(Object.keys(table).length >= 24, "and the catalog is still there: the file costs a model, not the provider")
+})
+
 test("the shell guard is on the run path, not only on its helper", async () => {
   // shellSafe alone being correct does not stop run() from calling cmd.exe
   // with a %-carrying path; the guard has to sit on the path every command
