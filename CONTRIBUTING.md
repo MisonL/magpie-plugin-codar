@@ -971,8 +971,8 @@ stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
 the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.1% of the unpacked
-package (1,615,659 B of its 2,986,119 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
-1,615,659 B against 2,986,130 B instead — so compare a run against itself, not against this sentence) and no user imports them.
+package (1,616,285 B of its 2,987,174 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
+1,616,285 B against 2,987,185 B instead — so compare a run against itself, not against this sentence) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are

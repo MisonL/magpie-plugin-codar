@@ -2986,7 +2986,16 @@ test("the temp root is per user on Windows, and the loopback spellings are this 
       const linked = tempRoot({ LOCALAPPDATA: la2, SystemRoot: "C:\\Windows" }, "win32", "C:\\Windows\\temp")
       assert.equal(linked, "C:\\Windows\\temp", "a planted link was accepted as the private directory")
       assert.equal(lstatSync(join(target)).isSymbolicLink(), false, "and the chmod landed on the link's target")
-      assert.equal(statSync(target).mode & 0o777, 0o777, "the target kept the mode it had")
+      // Asked of the platform that can answer it, which is the rule this repository learned
+      // from CI twice over and broke on its own first try: the version of this line asserted
+      // 0o777 everywhere, so `windows` and `bun (windows-latest)` went red on it (438 is
+      // libuv's 0o666 for any writable file), and the red named the wrong bug. What is
+      // asserted on Windows is that the refusal did not *move* the target's mode at all.
+      if (process.platform === "win32") {
+        assert.equal(statSync(target).mode & 0o777, 0o666, "Windows was asked what its files' mode is")
+      } else {
+        assert.equal(statSync(target).mode & 0o777, 0o777, "the target kept the mode it had")
+      }
       mkdirSync(join(la2, "fresh"))
       const made = tempRoot({ LOCALAPPDATA: join(la2, "fresh"), SystemRoot: "C:\\Windows" }, "win32", "C:\\Windows\\temp")
       assert.equal(made, join(la2, "fresh", "codar-plugin"), "an ordinary per-user path still wins")
