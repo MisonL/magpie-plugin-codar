@@ -273,7 +273,7 @@ since nothing is ever going to appear in it.
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.83–6.66 MB build (2.43–2.81 MB of tarball — the win32 build
 sits at the top of the unpacked range, so re-measure these numbers whenever the
-proxy grows — plus the main package's 468 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
+proxy grows — plus the main package's 473 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
 (31,068,286 B) became 5.83–6.66 MB on disk and a 13.1 MB download (13,085,999 B) became 2.43–2.81 MB.
 The five platform ranges were re-measured byte for byte on 2026-12-31 from the staged packages under
 `native/packages` — uncompressed 5,834,288 / 5,984,957 / 6,223,402 / 6,364,661 / 6,660,978 B, npm's own
@@ -701,12 +701,7 @@ fixed; the rest is recorded so the next reader does not re-derive it.
   body road widens the reach rather than copying the shape table, and a body past it — or past what the
   anchored arms can bound — is answered with a **sentence**, never with a slice. The earlier fix windowed
   the pass at 8,192 and then sliced the answer at 64 KiB, which is the same truncation moved outward, and it
-  lost one character at every boundary its own comment claimed was handled. Windowing also hides the real
-  limit rather than crossing it: every shape arm is anchored, so a key glued inside an unbroken run of
-  letters is not a token at any reach (measured with `sk-`, `AKIA` and a JWT between 8 KB of filler).
-  `hiddenShapeRun` therefore refuses to ship such a body — a run longer than a served field that carries a
-  credential marker anywhere inside it is replaced by the refusal sentence, while a marker-free 16 KB blob
-  still comes back byte for byte. And **the assertion each arm had** was true of one arm only: deleting the two
+  lost one character at every boundary its own comment claimed was handled. Windowing also hides the real limit rather than crossing it: the *marker* arms are anchored (`sk-`, the issuer prefixes, `api_key=`, `Bearer `), so a key glued inside an unbroken run of letters is not a token to them at any reach — measured with `sk-`, `AKIA`, a GitHub and a Google key each between 8 KB and 300 characters of filler, and again with a guard tail relaxed. Two functions answer that, from **one table**: `gluedShape` reads the pass's bodies with the boundaries taken off (`SK_MARK`/`SK_RUN`, `ISSUER_KEYS[].body`, `ASSIGN_BODY` and `BEARER_BODY` are shared constants, because a guard keeping its own copy of the list is what drifted once — its `sk` tail sat at `{12,}` while the pass read `{8,}`, so a short glued key walked under it with the parity row green), and it keeps the pass's own judges (`skModelish`, the digit-or-uppercase tail) so 「high-risk-activity」 and 「claude-sonnet-4-5-20250929」 are still served byte for byte. `jwtShape` is deliberately *not* in that list: its first alternative never had boundaries to lose, so a glued JWT is cut by the pass and the body ships rewritten — measured at this commit and pinned as its own expectation in the row, with the two answers asserted separately. `runBounded` covers the markerless case the pass itself gives a width for: a bare 32+ hex run that survived the pass (a digest its label introduces is exempt). It refuses both to *ship* such a body and to *quote* one in the sentence that replaces a body, which is how a 48-character key escaped inside the words 「应答过长，未读（…）」. What is left uncovered is said rather than guessed: a markerless non-hex run glued between words cannot be told from a vendor naming a model by shape alone, so it ships — see the container entry in AGENTS.md's known unknowns. And **the assertion each arm had** was true of one arm only: deleting the two
   `headers.delete` lines from the passthrough arm left 762 tests reporting zero failures, so the
   claim was written from the code rather than from a red row. Nothing here is a length authority:
   the deleted pair is the honest answer, and the runtime adds its own ambient `accept-encoding`, so
@@ -1034,9 +1029,9 @@ its generator, the tarball gate, the build script and the platform-package
 stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
-the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.0% of the unpacked
-package (1,645,127 B of its 3,045,494 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
-1,645,127 B against 3,045,505 B instead — so compare a run against itself, not against this sentence) and no user imports them.
+the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 53.9% of the unpacked
+package (1,653,921 B of its 3,067,455 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
+1,653,921 B against 3,067,466 B instead — so compare a run against itself, not against this sentence) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are

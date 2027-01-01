@@ -15995,17 +15995,35 @@ test("a long refusal is not cut to the scrubber's reach", async () => {
 test("a credential glued inside a run the pass cannot bound is not shipped", async () => {
   // The review said the window boundary re-assembled a split token. Measured, that is not
   // the mechanism: the window *truncated* it, which is damage that happened to look like a
-  // cut. The truth is worse and cheaper — every shape arm is anchored, so a key pasted
+  // cut. The truth is worse and cheaper — the credential arms are anchored, so a key pasted
   // inside an unbroken run of letters is not a token to the pass at any reach, and one wide
   // pass returns it whole (2027-01-01, measured three ways: sk-, AKIA and a JWT each glued
-  // between 8 KB of filler). The road therefore refuses to ship a run it cannot bound: the
-  // answer comes back as its sentence, not as the vendor's bytes. Take the `gluedShape`
-  // test out of the gate arm and this row is red with the key sitting in the body — and
-  // lower any tail in `GLUED` to a bare marker substring and the English half goes red too,
-  // which is the cost side of the same line.
+  // between 8 KB of filler). The road therefore refuses to ship a run it cannot bound.
+  // Two answers, and the difference is the point: a body whose key carries a literal marker
+  // (`sk-`, an issuer prefix, `api_key=`, `Bearer `) is dropped for a sentence, because the
+  // guard can name the shape without seeing its edges; a body whose key is a JWT is
+  // rewritten and shipped, because that arm never had boundaries to lose and the pass cuts it
+  // in place (measured at this commit). Deleting the `gluedShape` test from the gate reddens
+  // the first group with the key sitting in the body; deleting `runBounded` reddens the hex
+  // one; widening any tail reddens the English group.
   const AWS = "AKIAABCDEF" + "GHIJKLMNOP"
   const SK = "sk-7f9a2b3c4d5e6f70abcdef12"
+  const GH = "ghp_aB3dE5fG7hI9jK1lM3nO5"
+  const AIZA = "AIzaSyB2xQ4rT6yU8iO0pA3sD5fG7hJ9kL1mN3"
+  const ASSIGN = "api_key=Zk9mP2qL7xR4tY8wB1nV6cD0eF5g"
+  const BEAR = "Bearer 7f9a2b3c4d5e6f70abcdef12ghij"
+  const SHORT = "sk-live-Ab3xY9"
+  const HEX = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b07b2b4554433ef03"
   const JWT = ["eyJhbGciOiJIUzI1NiIsInR5", "cCI6IkpXVCJ9.eyJzdWIiOiIxMj"].join("")
+  // `dropped` = the road would have shipped a key, so it ships its sentence instead;
+  // `cut` = the pass already rewrites it in place, so the answer ships with an ellipsis and
+  // the filler around it. Both are asserted, because "the guard fires too often" is the same
+  // bug wearing the other hat.
+  const KEYS = [
+    ["aws", AWS, "dropped"], ["sk", SK, "dropped"], ["gh", GH, "dropped"], ["aixa", AIZA, "dropped"],
+    ["assign", ASSIGN, "dropped"], ["bearer", BEAR, "dropped"], ["eight-char tail", SHORT, "dropped"],
+    ["hex", HEX, "dropped"], ["jwt", JWT, "cut"],
+  ]
   const glued = (k, pad = 8186) => "q".repeat(pad) + k + "z".repeat(pad)
   // Bodies are served by name. Putting 16 KB of fixture in a query string trips the
   // transport's own request-line limit, and the row would then be measuring that
@@ -16015,6 +16033,23 @@ test("a credential glued inside a run the pass cannot bound is not shipped", asy
     risk: "high-risk-activity: see the markdown-render-things page",
     words: "the task list, the disk cache, the network stack-index",
     verbs: "ask-for-review, pick-a-name, pack-a-day",
+    // the pass's tail is eight characters, not twelve: the guard's own copy had drifted to
+    // `{12,}` and a short glued key walked under it (2027-01-01 re-review). A four-character
+    // tail is not a key to either road, and this line is what says so.
+    short: "the sk-9f86ab alias names a model, not a secret",
+    // a digest a label introduces stays a diagnostic on both roads; drop the label
+    // exemption in `runBounded` and this line is what reddens
+    digest: `校验失败 sha256 ${HEX} 与构建记录不匹配`,
+    md5: `md5:${HEX} 是本次上传的校验值`,
+    // an identifier the pass reads as words is not a hidden credential either way
+    models: "模型 claude-sonnet-4-5-20250929 与 DeepSeekR1DistillQwen32BInstruct 都已限流",
+    // the pass's *judge*, not its width, is what keeps a glued model name served: with
+    // `skModelish` deleted from the guard's entry this fixture is dropped and reddens. `tiny`
+    // pins the other side of the width: seven characters is not a key to either road.
+    modelglued: "q".repeat(140) + "sk-whisper-3b-large-v3-model" + " then the rest",
+    tiny: "the sk-livAb3 alias is a model, not a secret",
+    // glued on the left, delimited on the right: this is the case a `{12,}` tail walked under
+    tail8: "q".repeat(140) + SHORT + " then the rest",
     bounded: '{"message":"invalid api key ' + SK + '","detail":"quota window reopens at 09:32"}',
   }
   const { createServer: httpServer } = await import("node:http")
@@ -16029,11 +16064,14 @@ test("a credential glued inside a run the pass cannot bound is not shipped", asy
   const p = await CodarPlugin()
   const opts = await p.auth.loader(async () => ({ type: "api", key: TOKEN }))
   try {
-    for (const [label, k] of [["aws", AWS], ["sk", SK], ["jwt", JWT]]) {
+    for (const [label, k, how] of KEYS) {
       // 8 KB of filler was the first fixture; the re-review walked under it with a 300-char
       // run and the key came back whole, because the guard asked about *lengths*. A run floor
       // is the wrong question — 140 characters of padding on each side is enough.
-      for (const pad of [8186, 140]) {
+      // 120 000 is not decoration: with the scan cut to the first 100 000 characters this
+      // loop stays green while a key at 200 000 is shipped whole (2027-01-01 re-review),
+      // because the guard promised the same reach the rewrite uses.
+      for (const pad of [8186, 140, 120000]) {
         const got = await opts.fetch(
           `http://127.0.0.1:${srv.address().port}/v1/chat/?k=${encodeURIComponent(k)}&pad=${pad}`,
           { method: "POST", body: "{}" },
@@ -16041,16 +16079,35 @@ test("a credential glued inside a run the pass cannot bound is not shipped", asy
         const said = await got.text()
         assert.ok(!said.includes(k), `${label} at pad ${pad}: a key glued inside a run reached the host whole`)
         assert.equal(got.status, 403, `${label}: the refusal status is not what was dropped`)
-        assert.match(said, /无法判断/, `${label} at pad ${pad}: the card was not told why the body is gone: ${said.slice(0, 120)}`)
+        if (how === "cut") {
+          // the pass saw it: the vendor's bytes come back with the token replaced, and the
+          // road's own sentence does not. (Not "the filler survives": at 120 000 characters
+          // the span the JWT sits in is what gets cut, which is the pass reading wider than a
+          // line — measured, and it is still the answer the person asked for.)
+          assert.match(said, /…/, `${label} at pad ${pad}: no ellipsis, so nothing was cut and the key is somewhere in that text`)
+          assert.ok(!/未读|无法判断/.test(said), `${label} at pad ${pad}: a body the pass could rewrite was replaced by the road's sentence`)
+        } else {
+          assert.match(said, /未读/, `${label} at pad ${pad}: the card was not told the body is gone: ${said.slice(0, 120)}`)
+          // a quote of what *was* read is allowed (the head, cleaned to 120 characters); a
+          // handover of the body is not, and 16 KB of filler is what that looks like
+          assert.ok(said.length < 500, `${label} at pad ${pad}: ${said.length} characters came back for a body that was said to be unread`)
+        }
       }
     }
+    // the eight-character tail, held to the pass's own width: with `{12,}` in the guard this
+    // body ships whole (measured — the filler let a greedy twelve-character tail reach past the
+    // key, which is why this fixture delimits the run on the right)
+    const t8 = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/?name=tail8`, { method: "POST", body: "{}" })
+    const t8said = await t8.text()
+    assert.ok(!t8said.includes(SHORT), "a glued eight-character sk tail was shipped whole")
+    assert.match(t8said, /未读/, `the short key's body was rewritten rather than refused: ${t8said.slice(0, 120)}`)
     // and a long run that carries no credential body anywhere is still the vendor's bytes
     const plain = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/?name=filler`, { method: "POST", body: "{}" })
     assert.equal(await plain.text(), BODIES.filler, "a blob with nothing credential-shaped in it was thrown away")
     // The over-refusal half: the same letters inside ordinary English are not a key. The
     // shape's own tail rules are what keep these served, so a guard that only looked for a
     // marker substring would drop the answer for the word "risk".
-    for (const name of ["risk", "words", "verbs"]) {
+    for (const name of ["risk", "words", "verbs", "short", "digest", "md5", "models", "modelglued", "tiny"]) {
       const got = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/?name=${name}`, { method: "POST", body: "{}" })
       assert.equal(await got.text(), BODIES[name], `an ordinary English sentence was dropped for the letters in ${name}`)
     }
@@ -16059,7 +16116,15 @@ test("a credential glued inside a run the pass cannot bound is not shipped", asy
     const kept = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/?name=bounded`, { method: "POST", body: "{}" })
     const keptText = await kept.text()
     assert.ok(!keptText.includes(SK), "a bounded key was not cut")
-    assert.match(keptText, /quota window reopens/, `the sentence beside a cut key was thrown away with it: ${keptText.slice(0, 120)}`)
+    // asked of the *shape*, not of a phrase: a glued key's sentence also contains
+    // 「quota window reopens」 when it quotes the head, so an assertion on the words alone is
+    // true on both roads (2027-01-01 re-review — the row was green while the body was being
+    // thrown away). The vendor's JSON object surviving, with its `detail` intact and its
+    // `message` masked, is the thing only the rewrite road can produce.
+    const keptJson = JSON.parse(keptText)
+    assert.equal(keptJson.detail, "quota window reopens at 09:32", `the answer beside a cut key did not survive as the vendor wrote it: ${keptText.slice(0, 160)}`)
+    assert.match(String(keptJson.message), /…/, `no ellipsis, so this was not the pass rewriting one field: ${keptText.slice(0, 160)}`)
+    assert.ok(!("error" in keptJson), `the body was replaced by the road's own envelope: ${keptText.slice(0, 160)}`)
   } finally {
     srv.close()
   }
@@ -16073,14 +16138,20 @@ test("the sentence that replaces a body does not quote the key inside it", async
   // the key, and 20 more). The guard is asked of the quote too; when it fails, the card gets
   // the fact and not the text.
   const AWS = "AKIAABCDEF" + "GHIJKLMNOP"
+  const HEX = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b07b2b4554433ef03"
   const head = "n".repeat(20) + AWS + "o".repeat(20)
+  const hexHead = "n".repeat(20) + HEX + "o".repeat(20)
   const body = head + "k".repeat(MAX_REFUSAL_BODY + 4096)
   const { createServer: httpServer } = await import("node:http")
   const srv = httpServer((req, res) => {
     const url = req.url ?? ""
-    const which = url.includes("bounded-head")
-      ? `key ${AWS} here, then the rest of a long answer ` + "m".repeat(MAX_REFUSAL_BODY + 4096)
-      : url.includes("bounded") ? `${head} and ${AWS} again, both glued: ${head}` : body
+    const which = url.includes("hex-head")
+      ? `checksum ${hexHead} rejected, then the rest of a long answer ` + "m".repeat(MAX_REFUSAL_BODY + 4096)
+      : url.includes("bounded-head")
+        ? `key ${AWS} here, then the rest of a long answer ` + "m".repeat(MAX_REFUSAL_BODY + 4096)
+        : url.includes("digest-head")
+        ? `sha256 ${HEX} 与构建记录不匹配，其余部分是长回答 ` + "m".repeat(MAX_REFUSAL_BODY + 4096)
+        : url.includes("bounded") ? `${head} and ${AWS} again, both glued: ${head}` : body
     res.writeHead(url.includes("bounded") ? 403 : 429, { "content-type": "text/plain" }).end(which)
   })
   await new Promise((r) => srv.listen(0, "127.0.0.1", r))
@@ -16101,6 +16172,17 @@ test("the sentence that replaces a body does not quote the key inside it", async
     const short = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/bounded`, { method: "POST", body: "{}" })
     const other = await short.text()
     assert.ok(!other.includes(AWS), "a glued key in a body under the reach reached the host whole")
+    // the markerless case the shape guard cannot name: a bare hex run glued between letters.
+    // `runBounded` is asked of the quote, and of the answer before it is shipped rewritten —
+    // remove that call and this line is red with the checksum printed in the sentence
+    const hx = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/hex-head`, { method: "POST", body: "{}" })
+    const hexSaid = await hx.text()
+    assert.ok(!hexSaid.includes(HEX), `an un-boundable hex run reached the card inside the sentence that said the body was unread: ${hexSaid.slice(0, 200)}`)
+    assert.match(hexSaid, /未读/, `the card was not told the body was gone: ${hexSaid.slice(0, 160)}`)
+    // and the same hex introduced by its label stays a diagnostic on the card
+    const dg = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/digest-head`, { method: "POST", body: "{}" })
+    const dgSaid = await dg.text()
+    assert.match(dgSaid, new RegExp(HEX.slice(0, 12)), `a labelled digest was hidden from the sentence it belongs to: ${dgSaid.slice(0, 200)}`)
   } finally {
     srv.close()
   }
@@ -16129,7 +16211,10 @@ test("a refusal past the reach is answered with a sentence, not with a slice", a
     const parsed = JSON.parse(said)
     assert.match(String(parsed?.error?.message ?? ""), /应答过长/, `the card was not told: ${said.slice(0, 160)}`)
     assert.ok(said.length < body.length / 2, "and a body nobody read whole was not handed on anyway")
-    assert.ok(!parsed ? true : !("blob" in parsed), "the vendor's remainder is not the answer")
+    // asserted as a shape, not excused: `!parsed ? true : …` was true whenever the parse
+    // answered null, which is exactly the case the line above cannot rule out (2027-01-01
+    // re-review — a row that cannot fail is a green for a check that ran nothing).
+    assert.ok(parsed !== null && typeof parsed === "object" && !("blob" in parsed), "the vendor's remainder is not the answer")
   } finally {
     srv.close()
   }

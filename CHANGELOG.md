@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The release docs tell the truth about their own order. The tag's `release-digest` job runs **after** `npm publish`, so the comparison it prints is a confirmation and the pre-publish local run is the gate; a difference found on the tag is a deprecation, and the step says so with the command that redirects `SHA256SUMS` out of the tree (which is also ignored now, so a hand-run `> SHA256SUMS` cannot ride into the next commit). `sha256sum -c SHA256SUMS` is run from `native/bin`, where the five names in it resolve: from the repository root every line reads NO SUCH FILE (measured 2026-12-23), which looks exactly like a broken digest. The issue-closing step no longer closes #9 and #10 as plainly completed — #9 and #11 are the 403 form of the vendor's client gate and #10 the 429 form, and a plain 429 keeps the vendor's own `Retry-After` by design, so the comment a release leaves has to say what changed and what was left. A fresh clone skips nine build-dependent tests (measured 2026-12-24 on a tree with no `native/bin`). In the README, the list the package carries (`lib/catalog.mjs`, generated, refreshed weekly) and the list the host is handed back marked as a fallback (its own table, so an outage cannot replace it) are two sentences instead of one, and the renewal note says what the vendor's `400 Token is not close to expiration` means for a sign-in that has run down.
 
-- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.0% of *this* tree re-packed with them put back (1,645,127 B of 3,045,494 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 468 kB and unpacks to 1.40 MB (1,400,322 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 891 kB packed and 3.05 MB unpacked (3,045,494 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
+- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 53.9% of *this* tree re-packed with them put back (1,653,921 B of 3,067,455 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 473 kB and unpacks to 1.41 MB (1,413,489 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 899 kB packed and 3.07 MB unpacked (3,067,455 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
 - The fallback catalog was regenerated as the vendor moved: `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `glm-5.4`, `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra`, `kimi-k3.1-pro` and `qwen4-max` came in, `gemini-4-argon`, `gemini-4-argon-official`, `glm-5.2`, `gpt-5.6-sol`, `gpt-6-sol` and `deepseek-v4-flash` went, and 23 records ship. Five GPT records' credit multiples moved with the vendor's prices on 2026-12-18, and `kimi-k3.1-pro`'s went 2.67 → 2.43 on 2026-12-23. `lib/catalog.mjs` is the fallback; the live read is primary.
 - The models hook caches the catalog per account for five minutes (keyed by credential, true LRU), so settings and model pickers stop waiting on a round trip; failed reads never fill it, and one credential's list is not reused for another.
 - The plugin declares no concurrency limit (`maxConcurrency` and the catalog's `max_concurrency` read are gone): the vendor's 429 reaches magpie as itself. Set a queue in provider settings if you know your account.
@@ -235,6 +235,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `carryTransport` moves the label, and `gatedChat` calls it. The helper is a red row on its own; the
   through-the-wrapper case needs a live transport in a file that stubs fetch, so it is stated in the comment
   rather than claimed as covered.
+
+- A sixtieth read (2027-01-01): one lane mutation-tested the commit that landed an hour earlier, arm by arm, and
+  re-derived every number the file claims. Twelve findings; the shape guard's are the ones that mattered, because
+  the previous round's fix was written as a *copy* of the table it was guarding, and a copy drifts silently.
+  Seven bullets.
+- **The guard covered five of the pass's credential bodies and had drifted a sixth.** `GLUED` was a hand-typed
+  list. Measured arm by arm: the `sk` tail had moved to `{12,}` while the pass reads `{8,}`, so a short glued key
+  (`sk-live-Ab3xY9`) was shipped whole and no row noticed; the GitHub/Slack and AIza entries could be deleted
+  outright with the suite green; the `ASIA` member, the `[-_]` separator and the model-name lookahead had no row
+  either; and the pass's own assignment (`api_key=…`) and `Bearer ` arms were not in the list at all, so
+  「…Bearer 7f9a2b3c…」 glued inside a run reached the host. The list is gone: `SK_MARK`/`SK_RUN`,
+  `ASSIGN_BODY`, `BEARER_BODY` and `ISSUER_KEYS[].body` are now single-sourced constants that `scrubShapes`,
+  `modelCredential` and `gluedShape` all read, and the guard keeps the pass's judges (`skModelish`, the
+  digit-or-uppercase tail), which is what lets 「high-risk-activity」 and 「claude-sonnet-4-5-20250929」 stay
+  byte-for-byte — the first cut of the shared body did *not*, and reddened the English half of the row on the
+  spot. Six glued keys and a bare 48-hex run are now refused, three English fixtures and five negative ones
+  (`short`, `digest`, `md5`, `models`, `filler`) are served, and every pad runs to 120 000 characters so a
+  guard that scanned only the first 100 KB reddens (the re-review measured one: the key at 200 000 shipped).
+- **`jwtShape` was never an anchored arm, and the commit said it was.** Its first alternative has no boundaries —
+  deliberately, since 2026-12-22 — so a glued JWT is cut by the pass itself. Measured: it is, and the body ships
+  *rewritten*, not dropped. That is the correct answer and it is now pinned as its own expectation
+  (`"cut"` vs `"dropped"` in the fixture table), with the row asserting both halves: no key, an ellipsis, and no
+  refusal sentence for a body the pass could rewrite. The claim "every shape arm is anchored" is corrected here
+  and in CONTRIBUTING.md rather than left in the previous entry.
+- **The parity row was a green for a check that ran nothing.** It asked whether each body's *text* appears in
+  `lib/internal.mjs`; two of its five entries were satisfied by a duplicate copy elsewhere in the file, deleting
+  any `GLUED` arm left it green, and it could not see a width drift. It now asserts the *spelling is unique*
+  (`(?:gh[pousr]|xox[baprs])…` exactly once, the `{12,}` sk tail absent, the guard composes from `ISSUER_KEYS`)
+  and points at the behavioural row for the rest — a text comparison cannot answer "do both roads read one table".
+- **The sentence that replaces a body could still quote a key**, for the shapes `gluedShape` cannot name:
+  a 48-character hex run glued between letters reached the card inside 「未读（nnnn…9f86d081…）」 (measured by the
+  re-review with this round's own fixture shape). `runBounded` now asks the one markerless case the pass itself
+  gives a width for — a bare 32+ hex run that survived the pass, a label-introduced digest exempt — and it
+  refuses both to *quote* one and to *ship* a body carrying one. Two measured edges: it must ask the pass at the
+  **run's own length** (`scrubShapes`'s default 8,192 truncates, and a truncated answer reads as "the pass rewrote
+  it" — the off-by-reach mistake of 2026-12-31 in a new costume), and a labelled digest stays. What it does not
+  cover is said rather than guessed: a markerless non-hex run glued between words is indistinguishable from a
+  vendor naming a model, so it ships (known unknown).
+- **The recipe row pinned the wrong push.** It compared `git push origin main` with `npm publish`, so inserting
+  `git push origin v<version>` above the publish left it green while the message it prints says "the tag goes up
+  after the package does". It now asserts *every* line that pushes a version tag sits below `npm publish`; the
+  mutation reddens. The other eight recipe mutations still name their own defect (seal line dropped or
+  commented out, `set -euo pipefail` removed or neutered, seal after the tag, tag before the digest, publish
+  after the branch push, a second bash block, the fence renamed to ```sh).
+- **Three of this loop's own claims were wrong, and they are corrected here.** "CONTRIBUTING has said *Seal
+  before you tag* since 2026-11-29" — `git log -S` and `git blame` date that sentence to `de95544`, **2027-01-01**,
+  the same morning; the two-owners defect stands, the timeline did not. The sweep's numbers (228/69 over three
+  runs) had gone stale the moment rows were added — a re-review's full run at `c9c0cb0` measured **297 members +
+  3 tighten/widen, 223 red-with-a-named-row, 70 green, 4 red-but-unnamed, 486 s**, and AGENTS.md now says the
+  buckets are re-derived rather than carried. And a row asserted `!parsed ? true : …`, which is true when the
+  parse answers null — rewritten to assert the shape.
+- **Two assertions were weaker than their comments.** The glued row's "the rest of the answer survives" half only
+  grepped for a phrase that the *drop* sentence also contains, so it stayed green while the body was thrown away;
+  it now parses the answer and requires the vendor's own JSON object (`detail` verbatim, `message` masked, no
+  `error` wrapper). And the veil row's readiness gate: this round changed it to wait for the refused-address
+  sentence, the re-review could not reproduce the original load-dependent failure (4/4 green under a concurrent
+  full suite), but deleting the `veil(...)` call still reddens it naming the box — the gate is not a shell.
 
 - A fifty-ninth read (2027-01-01): one lane walked the release machinery, one mutation-checked the commit that
   landed an hour earlier. Six findings; the release recipe's is the kind this repository keeps meeting — a

@@ -50,6 +50,7 @@ import {
   MAX_ACTIVITY_WINDOWS,
   MAX_SCRUB_CHARS,
   gluedShape,
+  runBounded,
   OPENAI,
   runMatcher,
   SIGN_PATH,
@@ -282,7 +283,13 @@ const gatedChat = async (res, carry = (fresh) => fresh) => {
     // cut and re-joined puts a token straddling the boundary back together whole
     // (2027-01-01 review, measured on a minified answer with no whitespace in reach).
     const hidden = gluedShape(said)
-    if (text.length > MAX_REFUSAL_BODY || hidden) {
+    // A body whose only credential-shaped run has no marker is the case `gluedShape` cannot
+    // name (see `runBounded`): a bare hex run glued between letters is left whole by the
+    // anchored arms, and the road that ships it "rewritten" ships the key. The quote rule is
+    // asked of the whole answer here, so the same sentence that refuses to quote an
+    // un-boundable run also refuses to ship it (2027-01-01 re-review, measured).
+    const unbound = hidden || (runBounded(said) ? 0 : 1)
+    if (text.length > MAX_REFUSAL_BODY || unbound) {
       // Past the reach there is no honest rewrite: the body is dropped for a sentence built
       // from what *was* read. Scrubbed first, then `cleanText` — the order is the rule
       // AGENTS.md states, since `cleanText` knows no token (2027-01-01 review).
@@ -292,12 +299,13 @@ const gatedChat = async (res, carry = (fresh) => fresh) => {
       // answer whose head carried one). The same question is asked of it; if it fails, quote
       // nothing and say so.
       const head = cleanText(scrubShapes(text.slice(0, MAX_SCRUB_CHARS)))
-      const why = gluedShape(head) ? "应答含无法判断的凭据形状" : (head || "应答无法整段读取，未读")
+      const why = gluedShape(head) || !runBounded(head) ? "应答含无法判断的凭据形状" : (head || "应答无法整段读取，未读")
       const headers = new Headers(res.headers)
       headers.set("content-type", "application/json")
       headers.delete("content-encoding")
       headers.delete("content-length")
-      const note = hidden ? `应答里有一段 ${hidden} 个字符无法判断，未读` : `应答过长，未读`
+      const note = hidden ? `应答里有一段 ${hidden} 个字符无法判断，未读`
+        : unbound ? "应答里有一段无法定界的字符，未读" : "应答过长，未读"
       return carry(new Response(JSON.stringify({ error: { message: `厂商以 ${res.status} 拒绝，${note}（${why}）` }, message: `厂商以 ${res.status} 拒绝，${note}（${why}）` }), {
         status: res.status,
         statusText: res.statusText,

@@ -1416,7 +1416,9 @@ test("the regex-literal scan names the shapes it exists for and stays quiet on t
 
 test("the release recipe halts, seals, and tags only after its digest", READING, (t) => {
   // A recipe a person pastes is a program with two owners: the prose and the block. The
-  // prose has said "Seal before you tag" since 2026-11-29, while the block below it never
+  // prose has said "Seal before you tag" since the same day's earlier commit (`de95544`,
+  // 2027-01-01 — the re-review read the blame and corrected a "since 2026-11-29" this loop had
+  // written from memory), while the block below it never
   // ran `native:seal` and had no `set -e` — so a build-touching release passed every gate
   // that reads the gitignored manifest, tagged a commit whose committed seal was the previous
   // release's, exited 2 at the digest, and then went on to publish five platform packages and
@@ -1441,30 +1443,46 @@ test("the release recipe halts, seals, and tags only after its digest", READING,
   for (let i = 1; i < seen.length; i += 1) {
     assert.ok(seen[i - 1][1] < seen[i][1], `${seen[i][0]} runs before ${seen[i - 1][0]} in the recipe; the seal must precede the digest, the digest must precede the tag, and the tag must precede anything published`)
   }
-  assert.ok(at("git push origin main") > at("npm publish"), "the tag goes up after the package does, not before")
+  assert.ok(at("git push origin main") > at("npm publish"), "the branch goes up after the package does, not before")
+  // …and *every* tag push, not the first push that happens to name a branch: the re-review
+  // inserted `git push origin v<version>` above `npm publish` and the row stayed green,
+  // because it compared the one line that pushes `main` (2027-01-01). A tag that is already
+  // public is the thing this repository cannot take back.
+  const pushed = lines.map((l, i) => (/git push origin v/.test(l) && !/^\s*#/.test(l) ? i : -1)).filter((i) => i >= 0)
+  assert.ok(pushed.length > 0, "the recipe never pushes the tag it cut")
+  for (const i of pushed) {
+    assert.ok(i > at("npm publish"), `a tag push is above npm publish in the recipe (line ${i + 1}): ${lines[i].trim()}`)
+  }
 })
 
-test("the glued-shape guard names bodies the shape pass also cuts", READING, () => {
-  // `gluedShape` is the road's answer to a credential the anchored arms cannot see, and it
-  // is a second list by construction — the exact shape this repository keeps being shown.
-  // It holds the *bodies* only, so this asks that each one still exists, anchored, inside
-  // `lib/internal.mjs`: delete or reshape an arm of `scrubShapes` without saying so here and
-  // the two stop being the same table (2027-01-01 review; the FORWARDED row in
-  // `test/native.test.mjs` asks the same question across the two transports).
-  // Backslashes are dropped on both sides of this comparison: an arm written as a source
-  // string carries the doubled ones a RegExp needs (`"\\w"`), and the row is about whether
-  // the body exists, not about how many characters spell `w`.
-  const flat = (x) => x.replace(/\\\\?/g, "")
-  const src = flat(read("lib/internal.mjs"))
-  const anchored = [
-    "(?<![\\w-])(?:sk|pk|rk)[-_][A-Za-z0-9_-]{8,}",
-    "(?<![\\w-])(?:gh[pousr]|xox[baprs])[-_][A-Za-z0-9_-]{8,}",
-    "(?<![0-9A-Za-z])(?:AKIA|ASIA)[0-9A-Z]{12,}",
-    "(?<![0-9A-Za-z])AIza[0-9A-Za-z_-]{30,}",
-    "eyJ[\\w-]*",
-  ]
-  for (const arm of anchored) {
-    assert.ok(src.includes(flat(arm)), `the shape pass no longer holds ${arm}; the glued guard's copy of it must go too`)
+test("the glued-shape guard reads the pass's own table, it does not keep one", READING, () => {
+  // `gluedShape` is the road's answer to a credential the anchored arms cannot see. Its first
+  // cut was a second list of bodies, and the re-review of that commit found what a second
+  // list does: the guard's `sk` tail had moved to `{12,}` while the pass kept `{8,}`, so a
+  // nine-character key glued into a word was shipped whole with the parity row green, and two
+  // of its five entries (the GitHub/Slack and the AIza arms) had no row at all — deleting
+  // either left the suite passing. The guard now composes the bodies it shares with
+  // `scrubShapes` out of the same constants, and `test/plugin.test.mjs` asks each arm to fire
+  // on a glued key and to stay silent on the English that merely contains the letters.
+  // What this row can still see, therefore, is the *spelling*: a body typed a second time
+  // here is a copy, and a copy is what drifted. That is the failure this pins, and it is
+  // asserted against the file's text because the behaviour cannot tell a shared constant from
+  // a verbatim duplicate.
+  const src = read("lib/internal.mjs")
+  const one = (needle, what) => {
+    const n = src.split(needle).length - 1
+    assert.equal(n, 1, `${what} is spelled ${n} times in lib/internal.mjs; one table has one spelling`)
   }
+  one("(?:gh[pousr]|xox[baprs])[-_][A-Za-z0-9_-]{8,}", "the GitHub/Slack body")
+  one("(?:AKIA|ASIA)[0-9A-Z]{12,}", "the AWS body")
+  one("AIza[0-9A-Za-z_-]{30,}", "the Google body")
+  one('"(?:sk|pk|rk)[-_]"', "the sk marker")
+  one('const SK_BODY = SK_MARK + SK_RUN', "the sk body's assembly")
+  // the width the guard drifted to, spelled as it was when the re-review caught it
+  assert.ok(!src.includes("[A-Za-z0-9_-]{12,}"), "the guard's twelve-character `sk` tail is back; the pass reads eight")
+  // the guard must read the table, not repeat it
+  assert.ok(/ISSUER_KEYS\.map\(\(k\) => \(\{ re: new RegExp\(k\.body/.test(src), "the glued guard no longer composes the issuer bodies from ISSUER_KEYS")
+  assert.ok(/HEX_RUN = /.test(src) && /const BARE_HEX = /.test(src), "the quote rule lost the markerless case it was written for")
   assert.equal((src.match(/export const gluedShape/g) ?? []).length, 1, "one glued guard, one definition")
+  assert.equal((src.match(/export const runBounded/g) ?? []).length, 1, "one quote rule, one definition")
 })
