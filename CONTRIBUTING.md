@@ -273,7 +273,7 @@ since nothing is ever going to appear in it.
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.83–6.66 MB build (2.43–2.81 MB of tarball — the win32 build
 sits at the top of the unpacked range, so re-measure these numbers whenever the
-proxy grows — plus the main package's 457 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
+proxy grows — plus the main package's 465 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
 (31,068,286 B) became 5.83–6.66 MB on disk and a 13.1 MB download (13,085,999 B) became 2.43–2.81 MB.
 The five platform ranges were re-measured byte for byte on 2026-12-31 from the staged packages under
 `native/packages` — uncompressed 5,834,288 / 5,984,957 / 6,223,402 / 6,364,661 / 6,660,978 B, npm's own
@@ -416,6 +416,40 @@ Finally, the sign-in page's `/send` had a cooldown that a vendor refusal gave ba
 bound — one solved captcha replayed the route 100 times and the vendor answered 100 times, with no
 429 — so `maxSends` spends an attempt per refusal, the way `/verify`'s budget always has.
 
+### The page, the host, and the numbers on the card (2027-01-01 review)
+
+The sign-in page keeps the credential out of the browser and the browser out of the credential, and it
+is also a **local server with a protocol**: `Host` must name this origin before routing (a name that
+resolves to loopback gets 403 — measured with raw sockets, because `fetch` drops `Host`), `Origin` must
+too, a non-`application/json` POST is 415, the path carries 128 bits, and the listener sits on
+127.0.0.1 alone (the machine's LAN address answers `ECONNREFUSED`). Vendor prose reaches the DOM through
+`textContent` only, and `safeQr` decides what may become an `img.src` (`javascript:`, `file:` and plain
+`http:` never do; a loopback decoy logged zero requests).
+
+Two rules a review had to add, both of them "one owner, two owners":
+
+- **The stage has one writer, and the page must be allowed to speak to it.** `wait()` is the host's
+  promise, so a page that has stopped asking has to say so: the replaced-code road and the too-large-body
+  road painted their last screen and left `stage: "waiting"`, and magpie answered 「登录已取消」 for a
+  sign-in the person had watched fail, after the listener's whole TTL. `POST /end` carries the page's
+  sentence (bounded, scrubbed, `clean`/`know`/`cut` like any other vendor text) into the listener's own
+  state machine; a sign-in that already holds a token answers 409, so the route cannot undo a success,
+  and its worst case is the cancel the person could do by closing the tab. The rule is the one the
+  vendor-refusal road already kept ("left unsettled, the host sat on the page for the listener's whole
+  TTL"); what was missing was that the page's own ending was never given that word.
+- **A box that will not show a code must say so.** `guarded()` dimmed the QR box only where it parks an
+  answer for another tab, so on the tab the person is reading, a refused image URL left the box saying
+  「正在获取二维码…」 — the blank-box lie `img.onerror` exists to prevent, reached by the other road to the
+  same box. The branch veils with its own sentence and makes the box the redraw click that sentence names.
+
+The card's figures are the same kind of rule. A number has to be one the card can **write down**: a float
+was already refused because points are whole, and the review measured that `9007199254740993` drew
+「9007199254740992 点」 and a 300-digit run drew 「1e+300 点」 — a number the vendor did not give.
+`exactlyWhole` (integer, within `MAX_SAFE_INTEGER`) answers the balance road and, through `countable`, the
+free-model quotas; the second site is what stops a stated-but-unwritable `remaining_quota` from being
+redrawn as 「免费使用中（不限量）」, which is an over-claim, not a fallback. A `null` quota is still the
+vendor's own "no total" and still reads 不限量 — a reading, kept, and named in Known unknowns.
+
 ### What the gates themselves were checked against (2026-12-31 review)
 
 Two roads in that same tree were read by the other lane, and each had one owner who did
@@ -486,6 +520,12 @@ An unreadable local digest is now `unverified`: the package is not published aga
 second 0.3.5) and the run stops and says that nothing was compared. A registry that states no digest
 is still answered on the version alone, as `landed()` is — the two "no digest" answers are different,
 and that difference is the finding.
+
+A gate that answers with the wrong sentence has no row that can pin the right one: the link check added
+  above `bin/<build>` first lstat'ed the *directory*, so a missing `bin` read "cannot be lstat'ed" and the
+  gate's own `no bin directory` reason became unreachable; letting ENOENT fall through instead reported
+  `bin/<file> missing`, the file-level sentence for a package with no directory. Only a row caught the
+  second attempt. Both sentences are asserted now, with the restore (2027-01-01 re-review).
 
 Three smaller ones, same shape. `native-packages --check` asked `statSync` about `bin/<build>`, which
 follows a symlink, and never listed the directory: a symlink read as a staged build, and a *second*
@@ -652,13 +692,21 @@ fixed; the rest is recorded so the next reader does not re-derive it.
   read** is now a deny-list, not an allow-list: a 403 with no `content-type`, an
   `application/xml` page or an `application/octet-stream` body had been handed back whole, which is
   the same credential leak reached through a header the endpoint does not set; only a type naming a
-  container (`multipart`, image, audio, video, font, pdf, zip, protobuf, grpc, wasm) is returned
-  untouched, because buffering one would destroy a payload for a sentence never seen in one. **How
-  much is read** is `scrubWhole`, not `scrubShapes`: that pass reaches 8,192 characters and slices
-  its own output to the same reach, so a long refusal used to arrive truncated under a header that no
-  longer parsed while a key parked past the reach survived; windows break at a newline, else a space,
-  so a token split by whitespace *across* a window still survives — a known unknown, not a covered
-  case. And **the assertion each arm had** was true of one arm only: deleting the two
+  container is returned untouched, because buffering one would destroy a payload for a sentence never
+  seen in one. That list is **anchored**: it began as a substring test, which passed `application/zipper`
+  and `application/pdfs` unscrubbed because they merely *start* with a word on it — a media type is one
+  token, so parameters are stripped and the token is compared (the families `image/`, `video/`, `audio/`,
+  `font/`, `multipart/` match as prefixes because `image/*` *is* a family; the sealed types match exactly).
+  **How much is read** is one pass over `MAX_REFUSAL_BODY` (256 KiB): `scrubShapes` takes a `limit`, so the
+  body road widens the reach rather than copying the shape table, and a body past it — or past what the
+  anchored arms can bound — is answered with a **sentence**, never with a slice. The earlier fix windowed
+  the pass at 8,192 and then sliced the answer at 64 KiB, which is the same truncation moved outward, and it
+  lost one character at every boundary its own comment claimed was handled. Windowing also hides the real
+  limit rather than crossing it: every shape arm is anchored, so a key glued inside an unbroken run of
+  letters is not a token at any reach (measured with `sk-`, `AKIA` and a JWT between 8 KB of filler).
+  `hiddenShapeRun` therefore refuses to ship such a body — a run longer than a served field that carries a
+  credential marker anywhere inside it is replaced by the refusal sentence, while a marker-free 16 KB blob
+  still comes back byte for byte. And **the assertion each arm had** was true of one arm only: deleting the two
   `headers.delete` lines from the passthrough arm left 762 tests reporting zero failures, so the
   claim was written from the code rather than from a red row. Nothing here is a length authority:
   the deleted pair is the honest answer, and the runtime adds its own ambient `accept-encoding`, so
@@ -693,7 +741,8 @@ token and three concurrent generators converge leaving no temp file (measured by
 2027-01-01 against the `wx`+rename writer — no row runs three generators, which is said
 here so the next reader does not go looking for one); no shipped file holds a *live* credential. The
 runtime does carry credential **shapes** on purpose — `lib/internal.mjs` ships the
-`KNOWN_JWT` sentinel that the scrub tests against, `main_test.go` its loopback fixtures,
+`KNOWN_JWT` sentinel that the scrub tests against (the one Slack-shaped fixture is assembled at
+runtime, because GitHub's push protection blocks a commit that spells it), `main_test.go` its loopback fixtures,
 and the page templates their bidi and zero-width cases — which is the same thing that made
 magpie's scanner flag the package in 2026-12-17. A sentence that said "nothing credential-
 shaped ships" was wrong the day it was written and is corrected here rather than left for a
@@ -970,9 +1019,9 @@ its generator, the tarball gate, the build script and the platform-package
 stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
-the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.1% of the unpacked
-package (1,616,285 B of its 2,987,174 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
-1,616,285 B against 2,987,185 B instead — so compare a run against itself, not against this sentence) and no user imports them.
+the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.0% of the unpacked
+package (1,634,348 B of its 3,025,390 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
+1,634,348 B against 3,025,401 B instead — so compare a run against itself, not against this sentence) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are

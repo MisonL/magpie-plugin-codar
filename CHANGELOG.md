@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The release docs tell the truth about their own order. The tag's `release-digest` job runs **after** `npm publish`, so the comparison it prints is a confirmation and the pre-publish local run is the gate; a difference found on the tag is a deprecation, and the step says so with the command that redirects `SHA256SUMS` out of the tree (which is also ignored now, so a hand-run `> SHA256SUMS` cannot ride into the next commit). `sha256sum -c SHA256SUMS` is run from `native/bin`, where the five names in it resolve: from the repository root every line reads NO SUCH FILE (measured 2026-12-23), which looks exactly like a broken digest. The issue-closing step no longer closes #9 and #10 as plainly completed — #9 and #11 are the 403 form of the vendor's client gate and #10 the 429 form, and a plain 429 keeps the vendor's own `Retry-After` by design, so the comment a release leaves has to say what changed and what was left. A fresh clone skips nine build-dependent tests (measured 2026-12-24 on a tree with no `native/bin`). In the README, the list the package carries (`lib/catalog.mjs`, generated, refreshed weekly) and the list the host is handed back marked as a fallback (its own table, so an outage cannot replace it) are two sentences instead of one, and the renewal note says what the vendor's `400 Token is not close to expiration` means for a sign-in that has run down.
 
-- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.1% of *this* tree re-packed with them put back (1,616,285 B of 2,987,174 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 457 kB and unpacks to 1.37 MB (1,370,844 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 871 kB packed and 2.99 MB unpacked (2,987,174 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
+- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.0% of *this* tree re-packed with them put back (1,634,348 B of 3,025,390 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 465 kB and unpacks to 1.39 MB (1,390,997 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 884 kB packed and 3.03 MB unpacked (3,025,390 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
 - The fallback catalog was regenerated as the vendor moved: `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `glm-5.4`, `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra`, `kimi-k3.1-pro` and `qwen4-max` came in, `gemini-4-argon`, `gemini-4-argon-official`, `glm-5.2`, `gpt-5.6-sol`, `gpt-6-sol` and `deepseek-v4-flash` went, and 23 records ship. Five GPT records' credit multiples moved with the vendor's prices on 2026-12-18, and `kimi-k3.1-pro`'s went 2.67 → 2.43 on 2026-12-23. `lib/catalog.mjs` is the fallback; the live read is primary.
 - The models hook caches the catalog per account for five minutes (keyed by credential, true LRU), so settings and model pickers stop waiting on a round trip; failed reads never fill it, and one credential's list is not reused for another.
 - The plugin declares no concurrency limit (`maxConcurrency` and the catalog's `max_concurrency` read are gone): the vendor's 429 reaches magpie as itself. Set a queue in provider settings if you know your account.
@@ -236,6 +236,131 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through-the-wrapper case needs a live transport in a file that stubs fetch, so it is stated in the comment
   rather than claimed as covered.
 
+- A fifty-eighth read (2027-01-01): the lane that mutation-checked this loop's own two commits, and the lane
+  that walked the sign-in page as a protocol. Nine findings between them; one P0 was the run of `713afb5`
+  itself, already fixed forward by `4b5863e` and confirmed here from the job log (`windows`: `438 !== 511`).
+    Eight bullets.
+- **The road rewrote a body it had truncated.** Last round replaced one 8192-character cut with another: the
+  chat refusal road sliced the answer at 64 KiB, scrubbed, and deleted `content-length` — so a benign 100 KiB
+  refusal arrived cut at 65,536 under a type that no longer parsed, "byte for byte at any length" being false
+  past a number no row had ever fed (the fixtures topped out at 20 KB; the re-review measured
+  `102455 → 65536`). The road now reads `MAX_REFUSAL_BODY` (256 KiB) in **one** pass — `scrubShapes` takes a
+  `limit`, so there is one shape table with two reaches rather than a second copy of it — and anything past
+  that reach is answered with a sentence in a JSON envelope: the status is kept, the type is the one the body
+  is, and the bytes are not sent, because a caller must not rewrite what it has not read. Rows: *"a refusal
+  past the reach is answered with a sentence, not with a slice"* and the existing *"a long refusal is not cut
+  to the scrubber's reach"*, which is now true of one pass instead of of a windowing.
+- **A boundary that re-joined was not the leak.** The review reported that a credential split by a forced
+  window cut was put back together by the join, and wrote the fix around that. Measured on this tree, the
+  mechanism is different and worse: the window had *truncated* the tail, which is damage that happened to look
+  like a cut; every shape arm is anchored (`(?<![0-9A-Za-z])` … `(?![0-9A-Za-z])`), so a key glued inside an
+  unbroken run of letters is not a token to the pass **at any reach** — one wide pass hands `q…q` + `AKIA…` +
+  `z…z` back whole, and so it did for the `sk-` spelling and for a JWT (three shapes, measured). So the road
+  refuses to ship what it cannot bound: `hiddenShapeRun` looks for a run longer than a served field
+  (`MAX_SERVED_FIELD_CHARS`, 512) that carries a credential marker anywhere inside it, and such an answer is
+  replaced by its sentence. Row: *"a credential glued inside a run the pass cannot bound is not shipped"* —
+  three keys, the refusal status kept, and the negative half: a 16 KB run with no marker in it is still the
+  vendor's own bytes. Deleting the `hidden` term reddens it with the key sitting in the body.
+- **The windowing lost a character per boundary, and its comment said that was prevented.** A newline or a
+  space landing exactly on the window edge made the window `MAX+1` long, and the pass sliced its own output
+  back to `MAX` (measured: 8243 in, 8242 out; control: at `edge-1`, nothing lost). It dies with the windowing
+  above, which is the reason to write the sentence rather than keep the guard: the code had a comment
+  asserting the case it did not handle.
+- **An allow-list is a deny-list wearing a hat, and this one wore it twice.** The container carve-out was a
+  substring test, so `application/zipper`, `application/pdfs` and `application/pdf2` walked out unscrubbed for
+  beginning with a word on the list. A media type is one token, so the token is compared now (parameters
+  stripped, the families matched as prefixes because `image/*` is a family, the sealed types matched exactly).
+  Row: *"a media type that only starts with a container name is still read"* — eight readable spellings (none,
+  xml, octet-stream, ndjson, problem+json, html, zipper, pdfs) and five containers left byte-identical.
+- **A gate that answers with the wrong sentence has no row that can pin the right one.** The staged-package
+  check added last round lstat'ed `bin` *before* the arms that name its trouble, so a missing directory read
+  "cannot be lstat'ed" and the gate's own `no bin directory` reason became unreachable. The first fix let
+  ENOENT fall through — which reported `bin/<file> missing`, the file-level sentence for a package with no
+  directory at all — and only the row caught that. `native-packages.mjs` now says *no bin directory* for the
+  directory, keeps `bin/<file> missing` for the file, and the row asserts both, plus the restore.
+- **A true statement about the wrong door, and two cosmetics.** Entry fifty-six explained that an AWS id rode
+  free because `credentialMarks` wants 24 characters including a lowercase. The arm's bound is real; it was
+  never the door — the live road called `echoesIn`, which reaches neither marker. The sentence is rewritten to
+  say which thing was measured. Also: the loop added to `native-packages.mjs` was indented at 2 inside a
+  4-space block (the style gate asks only for multiples of two, so it passed), and the long-refusal row's first
+  assertion dumped 20 KB of actual/expected into a CI log; it compares lengths now and names the promise.
+- **The page's own ending never reached the listener** — the other lane's P2, and a rule the file had already
+  written for a sibling road. `fail()` paints the screen a person ends on, but the replaced-code road and the
+  too-large-body road left `state.stage` at `"waiting"`, so magpie sat on the page for the listener's whole TTL
+  and answered 「登录已取消」 to a sign-in the person had watched fail (measured in headless Chrome with a second
+  driver on the same URL). `POST /end` carries the page's sentence into the listener's state — one writer of
+  `stage`, a 409 once a token is held, so a success cannot be undone — and the row that proves it is a
+  **browser** row asserting the host's answer, not the DOM. See the fifty-seventh entry for its three P3s.
+- **What the evidence lane found standing.** 16 mutations, 16 named reds, zero thrown errors, zero greens;
+    33 rows run three times unmutated with no flake; and every figure in the last two entries re-derived
+  independently — node 771/771 with builds, bun 757/14, packed suite 771 inside an install, clone 771/762/9 and
+  771/748/23, packed 456,831 B over 17 files, suite-restored 870,721 B / 24 files, tests 54.1 %, `^test(`
+  26/118/558/28/25/16, "Eight/Five/Seven bullets", 0 sweep holes over 19 groups, `AKIA` + 16 dropping 0 of 23
+  catalog rows, CI green at `658ca5b`/`a70ad4a` and red at `07d72c1`. One number did not reproduce: `go test
+  -count=1` at 2.812 s arrived as 4.011 s on a box at load 34 — box state, as both entries say. `ISSUER_KEYS_RE`
+  is safe as a module-level global (only `.replace` uses; no control characters in the file; `abcghp_…` kept,
+  `ghp_abcdefghij` cut), `unservableRow`'s variadic form is clean at all three call sites, and the rename
+  cannot write the credential it removes: `normalizeModels` forces the entry to carry the id its key names
+  before either gate runs.
+
+- A fifty-seventh read (2027-01-01): the sign-in page and the card, walked from the protocol side instead of
+  the reader side. One P2 and three P3, and the P2 is a promise the file had already made for a sibling road.
+  Five bullets.
+- **A page that has stopped asking owes the listener its last word.** `fail()` paints the screen the person
+  ends on, but two of its three roads — the code replaced four times, and the body the listener called too
+  large — never reached `wait()`: measured in headless Chrome with a second driver on the same URL (what
+  opening the link in two windows does), `#bad-why` read 「二维码已被多次替换」 while `state.stage` was still
+  `"waiting"`, so magpie sat on the page for the listener's whole TTL and answered 「登录已取消」 for a sign-in the
+  person had watched fail. The file already states this rule for the vendor-refusal road — *"left unsettled,
+  the host sat on the page for the listener's whole TTL"* — and the page's own ending had not been given it.
+  `POST /end` is the word now: one writer of `stage` (the listener), the page only says it stopped; a
+  finished sign-in cannot be undone because `route()` refuses everything with 409 once it holds a token, and
+  the worst a script on a leaked URL gains is cancelling a sign-in the person could already cancel by closing
+  the tab. Rows: *"a page that ended on its own failure screen tells the listener so"* (listener level,
+  including the 409-after-`done` half) and *"a code replaced out from under the page ends the sign-in for the
+  host too"* (Chrome, asserting the screen first and the host's answer second). Removing the route reddens the
+  first at "the page's own ending was refused"; removing the `post` reddens the **second** at "the host is
+  told the sign-in ended, not left for the TTL" — which is the point of writing it as a browser row.
+- **A figure the card cannot write down exactly is not a figure.** `balanceOf` refuses a float because points
+  are whole; past 2^53 the same argument reaches an integer. Measured through `usage`: the answer's
+  `9007199254740993` drew 「9007199254740992 点」, `1e21` drew 「1e+21 点 可用」, and a 300-digit run drew
+  「1e+300 点」 — a number the vendor did not give, in a spelling nobody reads. `exactlyWhole` is one predicate
+  now, read by the balance road and, through `countable`, by the two activity quotas — and the third site is
+  not decoration: bounding only the printing would turn a stated-but-unwritable `remaining_quota` into
+  「免费使用中（不限量）」, which is the over-claim the endpoint already refuses for `0`. Rows: *"a balance the card
+  cannot write down exactly is not a balance"* (four hostile spellings refused, `9007199254740991` kept, so
+  the bound costs no real figure) and *"an activity quota the card cannot write down is dropped, not drawn as
+  unlimited"* (`remaining_quota: null` still answers 不限量 — that reading is untouched, and stays documented).
+- **A comment that refused what the code reads.** `numOf`'s header listed full-width digits among the things
+  the decimal guard rejects; the fold on the next line — and `balanceOf`'s own `foldDigits` — reads them, on
+  all three roads, deliberately, with three rows holding it. Measured: `numOf('１２３') === 123`,
+  `secsOf('３６００') === 3600`. The sentence is fixed (the guard refuses hex/binary/exponent *strings*; a
+  folded decimal is the figure it says), because the next reader who "tightens `DECIMAL_TEXT` to match the
+  comment" would break the wait, the balance and the model size at once. No row was needed; the behaviour was
+  already pinned, the prose was the defect.
+- **The box that promised a code it had refused.** `guarded()` writes the QR box's veil only on the branch
+  that parks an answer for the *other* tab, so on the tab the person is looking at, a refused image URL left
+  `#qr` with class `qr fresh` and 「正在获取二维码…」 under a status line that correctly said 二维码地址不可用 — the
+  blank-box lie `img.onerror` was written against, arriving by another road. Measured in Chrome against
+  `http://127.0.0.1:9/x.png` (the page's own `safeQr` refuses it; a loopback decoy logged zero requests). The
+  branch veils with its own sentence now, and makes the box the redraw click that sentence names; row *"a code
+  the page will not draw is veiled with its own sentence"*, red at "the box says nothing about the code it
+  will not show".
+- **The row that could not fail, and the reach that was checked.** `test/plugin.test.mjs`'s superseded-code
+  row asserts two regular expressions against the page's **source** — that the bound of four is written, and
+  the branch that reads it. Nothing drove the four replaces, so nothing could notice that nobody was told.
+  Fixed by the browser row above rather than by deleting the text checks. The rest of the road was walked and
+  found standing: a `Host:` that is not this origin is refused before routing (raw sockets — `fetch` drops
+  `Host`; a name resolving to loopback therefore gets 403), a cross-site `Origin` and a no-`Origin` POST are
+  refused, no non-JSON body reaches a route (415), one `LISTEN` on 127.0.0.1 with the LAN address
+  `ECONNREFUSED`, a `javascript:`/`file:`/plain-`http` QR URL never reaches `img.src`, vendor prose lands in
+  `textContent` only (an `<img onerror>` message rendered escaped), a done-without-token answers `error` on
+  both tabs and never paints the success screen, an overlapping poll answers 429 while the first still
+  answers, the send and submit budgets bite (8 sends at `maxSends: 3` → 3 vendor calls), and 144 combinations
+  of (general balance, agent balance, quota, check-in) violated neither half of the card's error promise.
+  One thing stayed unmeasured: a race between a settle and a later `state.error` overwrite that the reviewer
+  could not produce deterministically — reported as unmeasured, not as a finding.
+
 - A fifty-sixth read (2027-01-01): the lane that re-read this loop's own two commits found that the chat road
   it had just hardened had three doors still open, and that one of the round's claims was a green for a check
   that ran nothing. One P1, four P2, four P3. Eight bullets.
@@ -309,7 +434,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `unservableRow` of the person's `provider.codar.models` since the last round; `provider.models` — the answer
   magpie actually renders — asked only `echoesIn`, which never reads `modelCredential` and has no length
   bound. Measured 2027-01-01: an AWS-shaped id (`AKIA` + 16) was served whole as a model name *at any length*
-  (`credentialMarks` wants 24 characters including a lowercase, so the shape pass was never asked), and a
+  (the *road* never asked it — `echoesIn` reaches neither `credentialMarks` nor `catalogCredentialShaped`, so
+  the arm's bound (24 characters with a digit, an upper and a lower) was true of the arm and was not the
+  door), and a
   credential parked behind 9,000 filler characters was served whole too — while `config` dropped both rows.
   One shared function now answers both roads (`lib/internal.mjs`, `MAX_SERVED_FIELD_CHARS = 512`), and the live
   road keeps the catalog's own two answers rather than copying the config road: an id that no request can ask

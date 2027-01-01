@@ -2672,6 +2672,23 @@ test("a staged package that is not the build it claims is refused", async () => 
       assert.equal(checkPackages({ dir: out, version, bin, targets })[1].state, "present", "the same package with a directory of its own is staged again")
     }
 
+    // And a package with no `bin` directory at all is refused *as* a missing directory. The
+    // round that added the link check above lstat'ed it first, so ENOENT answered "cannot be
+    // lstat'ed"; the first fix let it fall through, which reported `bin/<file> missing` — the
+    // file-level sentence for a package with no directory, and a gate that answers with the
+    // wrong sentence has no row that can pin the right one (2027-01-01 re-review, measured by
+    // removing the directory and reading which reason came back both times).
+    {
+      const pkgBin = join(out, wrote[1].name, "bin")
+      const kept = pkgBin + "-kept"
+      renameSync(pkgBin, kept)
+      const gone = checkPackages({ dir: out, version, bin, targets })
+      assert.equal(gone[1].state, "broken", "a package with no bin directory passed")
+      assert.match(gone[1].reason, /no bin directory/, `and the gate did not say why: ${gone[1].reason}`)
+      renameSync(kept, pkgBin)
+      assert.equal(checkPackages({ dir: out, version, bin, targets })[1].state, "present", "putting the directory back stages it again")
+    }
+
     writeFileSync(join(out, wrote[1].name, "bin", "codar-proxy-freebsd-amd64"), Buffer.alloc(8192, 2))
     const stray = checkPackages({ dir: out, version, bin, targets })
     assert.equal(stray[1].state, "broken", "a second build in the package's bin passed")

@@ -69,6 +69,7 @@ const {
   ALREADY_CLAIMED,
   MAX_MODELS,
   MAX_ANSWER_BYTES,
+  MAX_REFUSAL_BODY,
   MAX_SCRUB_CHARS,
   login,
   refreshToken,
@@ -15975,7 +15976,10 @@ test("a long refusal is not cut to the scrubber's reach", async () => {
   try {
     const whole = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/benign`, { method: "POST", body: "{}" })
     const text = await whole.text()
-    assert.equal(text, benign, "a benign refusal arrived truncated to the scrubber's reach")
+        // Length first: the equality dumps 20 KB of actual/expected into a CI log, which hides
+    // the one thing the row is about (2027-01-01 re-review).
+    assert.equal(text.length, benign.length, "a benign refusal arrived truncated to the scrubber's reach")
+    assert.equal(text, benign, "same length, different bytes")
     assert.doesNotThrow(() => JSON.parse(text), "and no longer parsed")
     assert.equal(whole.headers.get("content-length"), null, "the length of the vendor's bytes cannot survive a rewrite")
     const far = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/parked`, { method: "POST", body: "{}" })
@@ -15983,6 +15987,109 @@ test("a long refusal is not cut to the scrubber's reach", async () => {
     assert.ok(!said.includes(LEAK), "a credential past the reach was served whole")
     assert.ok(said.includes("t".repeat(100)), "and the tail was thrown away with it")
     assert.equal(JSON.parse(said).message.length, 12 * 1024, "the untouched part of the body moved")
+  } finally {
+    srv.close()
+  }
+})
+
+test("a credential glued inside a run the pass cannot bound is not shipped", async () => {
+  // The review said the window boundary re-assembled a split token. Measured, that is not
+  // the mechanism: the window *truncated* it, which is damage that happened to look like a
+  // cut. The truth is worse and cheaper — every shape arm is anchored, so a key pasted
+  // inside an unbroken run of letters is not a token to the pass at any reach, and one wide
+  // pass returns it whole (2027-01-01, measured three ways: sk-, AKIA and a JWT each glued
+  // between 8 KB of filler). The road therefore refuses to ship a run it cannot bound: the
+  // answer comes back as its sentence, not as the vendor's bytes. Take the `hiddenShapeRun`
+  // test out of the gate arm and this row is red with the key sitting in the body.
+  const AWS = "AKIAABCDEF" + "GHIJKLMNOP"
+  const SK = "sk-7f9a2b3c4d5e6f70abcdef12"
+  const JWT = ["eyJhbGciOiJIUzI1NiIsInR5", "cCI6IkpXVCJ9.eyJzdWIiOiIxMj"].join("")
+  const glued = (k) => "q".repeat(8186) + k + "z".repeat(8192)
+  const { createServer: httpServer } = await import("node:http")
+  const srv = httpServer((req, res) => {
+    const k = new URL(req.url, "http://x").searchParams.get("k")
+    res.writeHead(403, { "content-type": "text/plain" }).end(glued(decodeURIComponent(k ?? SK)))
+  })
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r))
+  const p = await CodarPlugin()
+  const opts = await p.auth.loader(async () => ({ type: "api", key: TOKEN }))
+  try {
+    for (const [label, k] of [["aws", AWS], ["sk", SK], ["jwt", JWT]]) {
+      const got = await opts.fetch(
+        `http://127.0.0.1:${srv.address().port}/v1/chat/?k=${encodeURIComponent(k)}`,
+        { method: "POST", body: "{}" },
+      )
+      const said = await got.text()
+      assert.ok(!said.includes(k), `${label}: a key glued inside a run reached the host whole`)
+      assert.equal(got.status, 403, `${label}: the refusal status is not what was dropped`)
+      assert.match(said, /无法判断/, `${label}: the card was not told why the body is gone: ${said.slice(0, 120)}`)
+    }
+    // and a long run that carries no marker anywhere is still the vendor's own bytes
+    const plain = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/?k=${encodeURIComponent("n".repeat(60))}`, { method: "POST", body: "{}" })
+    assert.equal(await plain.text(), glued("n".repeat(60)), "a blob with nothing credential-shaped in it was thrown away")
+  } finally {
+    srv.close()
+  }
+})
+
+test("a refusal past the reach is answered with a sentence, not with a slice", async () => {
+  // Slicing a long answer and handing the remainder on as if it were the body is the bug
+  // this road has now twice moved rather than fixed: at 8192, then at 64 KiB. Past what the
+  // pass reads in one piece there is no honest rewrite, so the road says so — a JSON error
+  // envelope that parses, the vendor's status kept, and the bytes not sent (2027-01-01).
+  const body = JSON.stringify({ message: "rate limit", blob: "k".repeat(MAX_REFUSAL_BODY + 4096) })
+  const { createServer: httpServer } = await import("node:http")
+  const srv = httpServer((req, res) => {
+    res.writeHead(429, { "content-type": "application/json" }).end(body)
+  })
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r))
+  const p = await CodarPlugin()
+  const opts = await p.auth.loader(async () => ({ type: "api", key: TOKEN }))
+  try {
+    const got = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/`, { method: "POST", body: "{}" })
+    const said = await got.text()
+    assert.equal(got.status, 429, "the refusal status is not the thing being dropped")
+    assert.equal(got.headers.get("content-type"), "application/json", "the type is the one the body is")
+    assert.equal(got.headers.get("content-length"), null)
+    assert.doesNotThrow(() => JSON.parse(said), "the road handed on a slice, not a sentence: the body does not parse")
+    const parsed = JSON.parse(said)
+    assert.match(String(parsed?.error?.message ?? ""), /应答过长/, `the card was not told: ${said.slice(0, 160)}`)
+    assert.ok(said.length < body.length / 2, "and a body nobody read whole was not handed on anyway")
+    assert.ok(!parsed ? true : !("blob" in parsed), "the vendor's remainder is not the answer")
+  } finally {
+    srv.close()
+  }
+})
+
+test("a media type that only starts with a container name is still read", async () => {
+  // The deny-list names containers, and a substring test turns every name into a prefix:
+  // `application/zipper`, `application/pdfs` and `application/pdf2` walked out unscrubbed
+  // because they begin with a word on the list (2027-01-01 review). A media type is one
+  // token, so the token is compared. The types a refusal really arrives in — none, xml,
+  // octet-stream, ndjson, problem+json — stay on the readable side; the sealed ones stay
+  // untouched, which the row above this file's refusal table already proves.
+  const LEAK = "sk-7f9a2b3c4d5e6f70"
+  const body = JSON.stringify({ message: `invalid api key ${LEAK}`, why: "quota" })
+  const { createServer: httpServer } = await import("node:http")
+  const srv = httpServer((req, res) => {
+    res.writeHead(403, { "content-type": decodeURIComponent(new URL(req.url, "http://x").searchParams.get("t") ?? "") }).end(body)
+  })
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r))
+  const p = await CodarPlugin()
+  const opts = await p.auth.loader(async () => ({ type: "api", key: TOKEN }))
+  const read = async (type) => {
+    const got = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/?t=${encodeURIComponent(type)}`, { method: "POST", body: "{}" })
+    return { said: await got.text(), type: got.headers.get("content-type") }
+  }
+  try {
+    for (const type of ["application/zipper", "application/pdfs", "application/pdf2", "application/octet-stream", "application/x-ndjson", "application/problem+json", "application/xml", "", "text/html"]) {
+      const { said } = await read(type)
+      assert.ok(!said.includes(LEAK), `${JSON.stringify(type)}: a type that merely starts with a container name went unread`)
+    }
+    for (const type of ["application/zip", "application/pdf", "image/png", "multipart/form-data; boundary=x", "font/woff2"]) {
+      const { said } = await read(type)
+      assert.ok(said.includes(LEAK), `${type}: a container was rewritten looking for a sentence`)
+    }
   } finally {
     srv.close()
   }
@@ -17053,4 +17160,128 @@ test("the live model road answers this table with the catalog's two rules", asyn
     assert.equal(served, "hand-row", `${label}: the name did not fall back to the id`)
     assert.ok(live.keep, `${label}: the name cost the row, not just the word`)
   }
+})
+
+test("a page that ended on its own failure screen tells the listener so", async () => {
+  // The page's last screen is painted by fail(), and two of its three roads
+  // (the replaced code, the body the listener called too large) never reached
+  // the listener at all: the person read 「无法完成登录」 while wait() stayed
+  // open for the whole TTL, so magpie answered 「登录已取消」 for a sign-in the
+  // page had already called failed (2027-01-01 review, measured in headless
+  // Chrome with a second driver on the same URL: #bad on screen, state.stage
+  // still "waiting"). One word, one writer: the stage belongs to the listener.
+  const { startSignIn } = await import("../lib/signinpage.mjs")
+  const page = await startSignIn({
+    qrcode: async () => ({ scene: "scene-1", qrUrl: "https://api.kuaipaper.com/qr/1" }),
+    status: async () => ({ state: "waiting" }),
+    sendCode: async () => ({}),
+    verifyCode: async () => ({ token: TOKEN }),
+  })
+  const post = (rest, body) =>
+    fetch(new URL(rest, page.url), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: new URL(page.url).origin },
+      body: JSON.stringify(body ?? {}),
+    })
+  try {
+    const said = await post("end", { why: "二维码已被多次替换，请重新发起登录" })
+    assert.equal(said.status, 200, `the page's own ending was refused: ${said.status}`)
+    const got = await Promise.race([page.wait(), new Promise((r) => setTimeout(() => r("pending"), 1000))])
+    assert.notEqual(got, "pending", "the host is told the sign-in ended, not left waiting for the TTL")
+    assert.match(String(got?.error ?? ""), /已被多次替换/, `and told why: ${JSON.stringify(got)}`)
+  } finally {
+    page.close()
+  }
+
+  // A sign-in that finished is not undone by the word: the listener refuses
+  // every route once it holds a token, so the last word stays the credential.
+  const done = await startSignIn({
+    qrcode: async () => ({ scene: "scene-1", qrUrl: "https://api.kuaipaper.com/qr/1" }),
+    status: async () => ({ state: "done", token: TOKEN, username: "user_1" }),
+  })
+  const postDone = (rest, body) =>
+    fetch(new URL(rest, done.url), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: new URL(done.url).origin },
+      body: JSON.stringify(body ?? {}),
+    })
+  try {
+    await postDone("qr", {})
+    const polled = await (await postDone("status", { scene: "scene-1", tab: "scan" })).json()
+    assert.equal(polled.state, "done", JSON.stringify(polled))
+    const finished = await done.wait()
+    assert.equal(finished?.token, TOKEN, "the sign-in that finished keeps its token")
+    const late = await postDone("end", { why: "登录失败" })
+    assert.equal(late.status, 409, `an ending after a finished sign-in was not refused: ${late.status}`)
+  } finally {
+    done.close()
+  }
+})
+
+test("a balance the card cannot write down exactly is not a balance", async () => {
+  // balanceOf already refuses a float — 「2348.5 点」 is a figure the account
+  // does not have. Past 2**53 the same argument applies to an integer: the
+  // number that reaches the card is not the one the answer carried
+  // (9007199254740993 arrives as …992), and a 300-digit run prints as
+  // "1e+300 点" — a number the vendor did not give, in a spelling no person
+  // reads (2027-01-01 review, measured through usage on this tree).
+  const p = await CodarPlugin()
+  for (const [label, v] of [
+    ["a 300-digit run", "9".repeat(300)],
+    ["one past the exact range", "9007199254740993"],
+    ["the same number spelled as a number", 9007199254740993],
+    ["a figure past the calendar of points", 1e21],
+  ]) {
+    const got = await withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: v } },
+        "/v1/agent/balance": { status: 500, body: {} },
+      },
+      async () => p.auth.usage(auth),
+    )
+    assert.equal(got.balance, undefined, `${label}: the card drew a figure: ${JSON.stringify(got)}`)
+    assert.match(String(got.error ?? ""), /没有返回余额|点数查询失败/, `${label}: the refusal says why: ${JSON.stringify(got)}`)
+  }
+  // the largest figure a double holds exactly is still the account's balance
+  const ok = await withFetch(
+    { "/v1/gettoken": { body: { code: 200, token: 9007199254740991 } }, "/v1/agent/balance": { status: 500, body: {} } },
+    async () => p.auth.usage(auth),
+  )
+  assert.equal(ok.balance, "9007199254740991 点 可用", `a stated whole figure is kept: ${JSON.stringify(ok)}`)
+})
+
+test("an activity quota the card cannot write down is dropped, not drawn as unlimited", async () => {
+  // The other reader of the same two fields. `remaining_quota: null` is the
+  // vendor's own "no total" and the card says 不限量; a quota that states a
+  // number past the exact range is neither, and drawn through numOf it put
+  // 「免费使用中，已用 0 / 1e+21」 on the card (2027-01-01 review). The answer
+  // the rest of the file gives for "it states a value we cannot read" is to
+  // drop the row, which is what runningActivities already does for 0.
+  const p = await CodarPlugin()
+  const until = Math.floor(Date.now() / 1000) + 3600
+  for (const v of [1e21, "9".repeat(300), 9007199254740993]) {
+    const got = await withFetch(
+      {
+        "/v1/gettoken": { body: { code: 200, token: 100 } },
+        "/v1/agent/balance": { body: { code: 200, data: { agent_balance: 7 } } },
+        "/v1/daily-sign/status": { body: { code: 200, data: { isSigned: true, retry_after: 3600 } } },
+        "/api/codar/activities/mine": { body: { code: 200, data: [{ free_until: until, remaining_quota: v, user_quota_limit: v, model_ids: ["m1"] }] } },
+      },
+      async () => p.auth.usage(auth),
+    )
+    const rows = (got.windows ?? []).filter((w) => String(w.name).startsWith("免费模型"))
+    assert.deepEqual(rows, [], `the row was drawn from a figure the card cannot write: ${JSON.stringify(rows)}`)
+    assert.ok(!JSON.stringify(got).includes("1e+"), `an exponential figure reached the card: ${JSON.stringify(got)}`)
+  }
+  // and the ordinary shapes keep their rows
+  const kept = await withFetch(
+    {
+      "/v1/gettoken": { body: { code: 200, token: 100 } },
+      "/v1/agent/balance": { body: { code: 200, data: { agent_balance: 7 } } },
+      "/v1/daily-sign/status": { body: { code: 200, data: { isSigned: true, retry_after: 3600 } } },
+      "/api/codar/activities/mine": { body: { code: 200, data: [{ free_until: until, remaining_quota: null, user_quota_limit: null, model_ids: ["m1"] }] } },
+    },
+    async () => p.auth.usage(auth),
+  )
+  assert.match(JSON.stringify(kept.windows), /免费使用中（不限量）/, "an unstated quota is still the vendor's 不限量")
 })

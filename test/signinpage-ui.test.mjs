@@ -1534,3 +1534,71 @@ test("a scene too long to be a scene is refused at the route", async () => {
     listener.close()
   }
 })
+
+test("a code replaced out from under the page ends the sign-in for the host too", { skip, timeout: 60_000 }, async () => {
+  // Two drivers on one URL each draw a code, so each one's poll is about a
+  // scene the listener has retired — which is what opening the link in a second
+  // window does. The page bounds that at four replaces and shows its last
+  // screen; the listener heard nothing, so wait() stayed open for the page's
+  // whole TTL and magpie reported 「登录已取消」 for a sign-in the person had
+  // watched fail (2027-01-01 review, measured here: #bad on screen with
+  // state.stage still "waiting" and wait() pending).
+  const browser = await launch()
+  let page
+  try {
+    let drawn = 0
+    const opened = await ready(browser, {
+      qrcode: async () => ({ scene: `scene-${++drawn}`, qrUrl: `data:image/gif;base64,${GIF}` }),
+      status: async () => ({ state: "waiting" }),
+      sendCode: async () => ({}),
+      verifyCode: async () => ({ token: TOKEN, username: "user_1" }),
+    })
+    page = opened.page
+    const ui = opened.ui
+    const origin = new URL(page.url).origin
+    const churn = setInterval(() => {
+      fetch(new URL("qr", page.url), { method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: "{}" }).catch(() => {})
+    }, 30)
+    try {
+      await ui.until(`${ended}`, "the page's last screen", 20000)
+      const why = await ui.eval(`document.getElementById("bad-why").textContent`)
+      assert.match(why, /已被多次替换/, `the page ended on some other road: ${why}`)
+      const got = await answerOf(page, 1500)
+      assert.notEqual(got, "pending", "the host is told the sign-in ended, not left for the TTL")
+      assert.match(String(got?.error ?? ""), /已被多次替换/, `and told what the person read: ${JSON.stringify(got)}`)
+    } finally {
+      clearInterval(churn)
+    }
+    assert.deepEqual(ui.errors, [], "the page's script threw")
+  } finally {
+    page?.close()
+    browser.close()
+  }
+})
+
+test("a code the page will not draw is veiled with its own sentence", { skip, timeout: 60_000 }, async () => {
+  // guarded() writes the box's veil only where it parks the answer for the
+  // other tab, so on the tab the person is looking at a refused image URL left
+  // the box saying 「正在获取二维码…」 with class "qr fresh" — a code still on
+  // its way, over a box that will never hold one. That is the blank-box lie
+  // img.onerror was written against, on the other road to the same box.
+  const browser = await launch()
+  let page
+  try {
+    const opened = await ready(browser, {
+      qrcode: async () => ({ scene: "scene-1", qrUrl: "http://127.0.0.1:9/x.png" }),
+      status: async () => ({ state: "waiting" }),
+    })
+    page = opened.page
+    const ui = opened.ui
+    await ui.until(`${status}`, "the status line", 10000)
+    const box = await ui.eval(`(() => { const b = document.getElementById("qr"); return { cls: b.className, veil: b.querySelector(".veil-text").textContent, again: b.classList.contains("again") } })()`)
+    assert.match(box.veil, /二维码地址不可用/, `the box says nothing about the code it will not show: ${JSON.stringify(box)}`)
+    assert.ok(box.cls.includes("veil"), `the code's own box is not dimmed: ${box.cls}`)
+    assert.ok(box.again, "and the sentence the box gives is the click that redraws it")
+    assert.equal(await ui.eval(`!!document.querySelector("#qr img")`), false, "nothing was drawn into it")
+  } finally {
+    page?.close()
+    browser.close()
+  }
+})

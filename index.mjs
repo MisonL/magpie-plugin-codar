@@ -35,7 +35,7 @@ import { guardedFetch } from "./lib/guarded.mjs"
 // The chat road's header rule is the proxy's own list, read from the file that
 // writes it, so a name added on one side cannot silently stop travelling (2027-01-01).
 import { keepChatHeaders } from "./lib/native.mjs"
-import { scrubWhole } from "./lib/internal.mjs"
+import { MAX_REFUSAL_BODY } from "./lib/internal.mjs"
 import {
   ACCOUNT,
   ACCOUNT_RESTRICTED,
@@ -49,6 +49,7 @@ import {
   MAGIC_KEYS,
   MAX_ACTIVITY_WINDOWS,
   MAX_SCRUB_CHARS,
+  hiddenShapeRun,
   OPENAI,
   runMatcher,
   SIGN_PATH,
@@ -68,6 +69,7 @@ import {
   chatFetchOf,
   clientGated,
   codeOf,
+  countable,
   wechatQrOf,
   wechatStatusOf,
   WECHAT_QR_PATH,
@@ -112,7 +114,6 @@ import {
   modelOf,
   modelsOf,
   noMagicKeys,
-  numOf,
   pointsOf,
   policyRefusal,
   refusalWithin,
@@ -237,7 +238,14 @@ const gatedChat = async (res, carry = (fresh) => fresh) => {
   // only a type that names a *container* is left alone — buffering a multipart body or
   // an image to look for a sentence would destroy it for the price of a guess, and none
   // of those has ever been seen on this path.
-  if (/multipart\/|image\/|audio\/|video\/|font\/|application\/(pdf|zip|gzip|x-gzip|protobuf|grpc|wasm)/i.test(type)) return res
+  // Anchored on purpose. A substring test passed `application/zipper`, `application/pdfs`
+  // and `application/pdf2` through unscrubbed, because they merely *start* with a container
+  // name (2027-01-01 review) — an allow-list is a deny-list wearing a hat, and this one was
+  // wearing it twice. A media type is one token, so the token is compared, not searched.
+  const stated = type.split(";")[0].trim().toLowerCase()
+  const prefix = /^(?:multipart|image|audio|video|font)\//
+  const sealed = /^(?:application|font)\/(?:pdf|zip|gzip|x-gzip|protobuf|grpc|wasm|zip-compressed|x-compress(?:ed)?|bzip2|x-bzip2|7z-x-7z-compressed|vnd\.rar|x-tar)$/
+  if (prefix.test(stated) || sealed.test(stated)) return res
   let text
   try {
     text = await res.text()
@@ -252,7 +260,11 @@ const gatedChat = async (res, carry = (fresh) => fresh) => {
       headers: { "content-type": "application/json" },
     })
   }
-  const said = text.length > 64 * 1024 ? text.slice(0, 64 * 1024) : text
+  // The gates below read the front of the answer, as every refusal road does; the body
+  // itself is only ever rewritten whole, so a body past the read reach is never sliced into
+  // what is then handed on as if it were the vendor's (2027-01-01 review: the old 64 KiB
+  // slice did exactly that, moving the damage this round removed at 8 KiB out to 64 KiB).
+  const said = text.slice(0, MAX_REFUSAL_BODY)
   // The account restriction speaks first when an answer names both: its fix is
   // the vendor's support, and it is the order both balance readers keep. A real
   // chat request answered `403 {"detail":{"code":"account_restricted"}}` on
@@ -265,11 +277,28 @@ const gatedChat = async (res, carry = (fresh) => fresh) => {
     // own 403/429 sentence quotes the key it refused ("invalid api key sk-…", a phone in
     // a rate-limit line), and magpie draws an error line from this body, so the same
     // shape cut every other refusal site applies is applied here (2027-01-01 review).
-    // Benign bytes still come back byte for byte, at any length: `scrubShapes` alone
-    // reaches 8192 characters and slices the rest away, which turned a 20 KB plain-text
-    // refusal into a truncated body under a `application/json` header that no longer
-    // parsed — the pass damaging what it was asked to protect (2027-01-01 review).
-    const shown = scrubWhole(said)
+    // Benign bytes come back byte for byte, up to the reach the pass is given: the road
+    // widens `scrubShapes` to MAX_REFUSAL_BODY rather than windowing it, because a window
+    // cut and re-joined puts a token straddling the boundary back together whole
+    // (2027-01-01 review, measured on a minified answer with no whitespace in reach).
+    const hidden = hiddenShapeRun(said)
+    if (text.length > MAX_REFUSAL_BODY || hidden) {
+      // Past the reach there is no honest rewrite: the body is dropped for a sentence built
+      // from what *was* read. Scrubbed first, then `cleanText` — the order is the rule
+      // AGENTS.md states, since `cleanText` knows no token (2027-01-01 review).
+      const why = cleanText(scrubShapes(text.slice(0, MAX_SCRUB_CHARS))) || "应答无法整段读取，未读"
+      const headers = new Headers(res.headers)
+      headers.set("content-type", "application/json")
+      headers.delete("content-encoding")
+      headers.delete("content-length")
+      const note = hidden ? `应答里有一段 ${hidden} 个字符无法判断，未读` : `应答过长，未读`
+      return carry(new Response(JSON.stringify({ error: { message: `厂商以 ${res.status} 拒绝，${note}（${why}）` }, message: `厂商以 ${res.status} 拒绝，${note}（${why}）` }), {
+        status: res.status,
+        statusText: res.statusText,
+        headers,
+      }))
+    }
+    const shown = scrubShapes(said, "", MAX_REFUSAL_BODY)
     const headers = new Headers(res.headers)
     // Two headers describe the bytes this function has now changed. `res.text()`
     // hands back *decoded* text, so a `content-encoding: gzip` answer rewritten as a
@@ -2854,12 +2883,12 @@ export async function CodarPlugin(input) {
             // Both numbers must be finite: 1e999 is valid JSON but reads as
             // Infinity, and using it for a share yields NaN, making the card
 
-            const capSaid = numOf(a.user_quota_limit)
+            const capSaid = countable(a.user_quota_limit)
             const cap = Number.isFinite(capSaid) && capSaid > 0 ? capSaid : null
             // named for what it is: `left` would shadow the usage hook's own
             // left() budget function two scopes up, and the next caller of
             // opts() in here would get a TypeError instead of a timeout
-            const leftSaid = numOf(a.remaining_quota)
+            const leftSaid = countable(a.remaining_quota)
             // a negative remaining is the vendor's "no number" sentinel, not a
             // debt: drawn literally it read 「还剩 -1」 and 「已用 501 / 500」
             const quotaLeft = Number.isFinite(leftSaid) && leftSaid >= 0 ? leftSaid : null

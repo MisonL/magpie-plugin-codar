@@ -173,20 +173,32 @@ export function checkPackages({ dir, version, targets = buildTargets, bin = null
       return { name: p.name, state: "broken", reason: `os/cpu ${JSON.stringify(manifest.os)}/${JSON.stringify(manifest.cpu)}, want ${JSON.stringify([p.os])}/${JSON.stringify([p.cpu])}` }
     }
     // The same question one level up, which the round that wrote the rule below did not
-  // ask of itself: `bin` may be the link, and then the "staged file" inside it is a file
-  // in somebody else's directory — a private tree holding one clean build read `present`
-  // (2027-01-01 review, the lane that turned this repository's own "a gate file behind a
-  // link is not a gate" rule onto the staged package). npm packs the link's target.
-  for (const [label, up] of [["package directory", where], ["bin directory", join(where, "bin")]]) {
-    let walk
-    try {
-      walk = lstatSync(up)
-    } catch {
-      return { name: p.name, state: "broken", reason: `the ${label} cannot be lstat'ed` }
+    // ask of itself: `bin` may be the link, and then the "staged file" inside it is a file
+    // in somebody else's directory — a private tree holding one clean build read `present`
+    // (2027-01-01 review, the lane that turned this repository's own "a gate file behind a
+    // link is not a gate" rule onto the staged package). npm packs the link's target.
+    // A *missing* directory is not this arm's business: the reason below already names it,
+    // and an earlier arm that swallows ENOENT turns that sentence into "cannot be lstat'ed"
+    // and leaves its own branch unreachable (2027-01-01 re-review, measured by removing
+    // each directory and reading which reason the gate gives).
+    for (const [label, up] of [["package directory", where], ["bin directory", join(where, "bin")]]) {
+      let walk
+      try {
+        walk = lstatSync(up)
+      } catch (err) {
+        // A missing `bin` is the directory's own trouble and says so: falling through here
+        // reports `bin/<file> missing`, which is the file-level sentence for a package that
+        // has no directory at all, and leaves this gate's `no bin directory` reason (and any
+        // row about it) unreachable (2027-01-01 re-review, measured by removing each one).
+        if (err?.code === "ENOENT") {
+          if (label === "bin directory") return { name: p.name, state: "broken", reason: "no bin directory" }
+          continue
+        }
+        return { name: p.name, state: "broken", reason: `the ${label} cannot be lstat'ed` }
+      }
+      if (walk.isSymbolicLink()) return { name: p.name, state: "broken", reason: `the ${label} is a link, not a staged directory` }
     }
-    if (walk.isSymbolicLink()) return { name: p.name, state: "broken", reason: `the ${label} is a link, not a staged directory` }
-  }
-  let stat
+    let stat
     try {
       stat = statSync(join(where, "bin", p.file))
     } catch {
