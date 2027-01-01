@@ -15999,34 +15999,108 @@ test("a credential glued inside a run the pass cannot bound is not shipped", asy
   // inside an unbroken run of letters is not a token to the pass at any reach, and one wide
   // pass returns it whole (2027-01-01, measured three ways: sk-, AKIA and a JWT each glued
   // between 8 KB of filler). The road therefore refuses to ship a run it cannot bound: the
-  // answer comes back as its sentence, not as the vendor's bytes. Take the `hiddenShapeRun`
-  // test out of the gate arm and this row is red with the key sitting in the body.
+  // answer comes back as its sentence, not as the vendor's bytes. Take the `gluedShape`
+  // test out of the gate arm and this row is red with the key sitting in the body — and
+  // lower any tail in `GLUED` to a bare marker substring and the English half goes red too,
+  // which is the cost side of the same line.
   const AWS = "AKIAABCDEF" + "GHIJKLMNOP"
   const SK = "sk-7f9a2b3c4d5e6f70abcdef12"
   const JWT = ["eyJhbGciOiJIUzI1NiIsInR5", "cCI6IkpXVCJ9.eyJzdWIiOiIxMj"].join("")
-  const glued = (k) => "q".repeat(8186) + k + "z".repeat(8192)
+  const glued = (k, pad = 8186) => "q".repeat(pad) + k + "z".repeat(pad)
+  // Bodies are served by name. Putting 16 KB of fixture in a query string trips the
+  // transport's own request-line limit, and the row would then be measuring that
+  // (2027-01-01, found while writing it — the same trap as a `{ body: "text" }` route).
+  const BODIES = {
+    filler: glued("n".repeat(60)),
+    risk: "high-risk-activity: see the markdown-render-things page",
+    words: "the task list, the disk cache, the network stack-index",
+    verbs: "ask-for-review, pick-a-name, pack-a-day",
+    bounded: '{"message":"invalid api key ' + SK + '","detail":"quota window reopens at 09:32"}',
+  }
   const { createServer: httpServer } = await import("node:http")
   const srv = httpServer((req, res) => {
-    const k = new URL(req.url, "http://x").searchParams.get("k")
-    res.writeHead(403, { "content-type": "text/plain" }).end(glued(decodeURIComponent(k ?? SK)))
+    const q = new URL(req.url, "http://x").searchParams
+    const k = decodeURIComponent(q.get("k") ?? SK)
+    const named = q.get("name")
+    const body = named ? BODIES[named] : glued(k, Number(q.get("pad") ?? 8186))
+    res.writeHead(403, { "content-type": "text/plain" }).end(body)
   })
   await new Promise((r) => srv.listen(0, "127.0.0.1", r))
   const p = await CodarPlugin()
   const opts = await p.auth.loader(async () => ({ type: "api", key: TOKEN }))
   try {
     for (const [label, k] of [["aws", AWS], ["sk", SK], ["jwt", JWT]]) {
-      const got = await opts.fetch(
-        `http://127.0.0.1:${srv.address().port}/v1/chat/?k=${encodeURIComponent(k)}`,
-        { method: "POST", body: "{}" },
-      )
-      const said = await got.text()
-      assert.ok(!said.includes(k), `${label}: a key glued inside a run reached the host whole`)
-      assert.equal(got.status, 403, `${label}: the refusal status is not what was dropped`)
-      assert.match(said, /无法判断/, `${label}: the card was not told why the body is gone: ${said.slice(0, 120)}`)
+      // 8 KB of filler was the first fixture; the re-review walked under it with a 300-char
+      // run and the key came back whole, because the guard asked about *lengths*. A run floor
+      // is the wrong question — 140 characters of padding on each side is enough.
+      for (const pad of [8186, 140]) {
+        const got = await opts.fetch(
+          `http://127.0.0.1:${srv.address().port}/v1/chat/?k=${encodeURIComponent(k)}&pad=${pad}`,
+          { method: "POST", body: "{}" },
+        )
+        const said = await got.text()
+        assert.ok(!said.includes(k), `${label} at pad ${pad}: a key glued inside a run reached the host whole`)
+        assert.equal(got.status, 403, `${label}: the refusal status is not what was dropped`)
+        assert.match(said, /无法判断/, `${label} at pad ${pad}: the card was not told why the body is gone: ${said.slice(0, 120)}`)
+      }
     }
-    // and a long run that carries no marker anywhere is still the vendor's own bytes
-    const plain = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/?k=${encodeURIComponent("n".repeat(60))}`, { method: "POST", body: "{}" })
-    assert.equal(await plain.text(), glued("n".repeat(60)), "a blob with nothing credential-shaped in it was thrown away")
+    // and a long run that carries no credential body anywhere is still the vendor's bytes
+    const plain = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/?name=filler`, { method: "POST", body: "{}" })
+    assert.equal(await plain.text(), BODIES.filler, "a blob with nothing credential-shaped in it was thrown away")
+    // The over-refusal half: the same letters inside ordinary English are not a key. The
+    // shape's own tail rules are what keep these served, so a guard that only looked for a
+    // marker substring would drop the answer for the word "risk".
+    for (const name of ["risk", "words", "verbs"]) {
+      const got = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/?name=${name}`, { method: "POST", body: "{}" })
+      assert.equal(await got.text(), BODIES[name], `an ordinary English sentence was dropped for the letters in ${name}`)
+    }
+    // A key at a real boundary is cut by the pass and the rest of the answer survives — the
+    // road does not get to throw the body away because it found something it can already cut.
+    const kept = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/?name=bounded`, { method: "POST", body: "{}" })
+    const keptText = await kept.text()
+    assert.ok(!keptText.includes(SK), "a bounded key was not cut")
+    assert.match(keptText, /quota window reopens/, `the sentence beside a cut key was thrown away with it: ${keptText.slice(0, 120)}`)
+  } finally {
+    srv.close()
+  }
+})
+
+test("the sentence that replaces a body does not quote the key inside it", async () => {
+  // The road drops an unreadable answer to a sentence — and built that sentence out of the
+  // front of the same answer. A glued key parked in the first 120 characters therefore
+  // reached the card in the message that exists to say the body was not shipped
+  // (2027-01-01 re-review, measured on a 300 KB answer whose head was 20 filler characters,
+  // the key, and 20 more). The guard is asked of the quote too; when it fails, the card gets
+  // the fact and not the text.
+  const AWS = "AKIAABCDEF" + "GHIJKLMNOP"
+  const head = "n".repeat(20) + AWS + "o".repeat(20)
+  const body = head + "k".repeat(MAX_REFUSAL_BODY + 4096)
+  const { createServer: httpServer } = await import("node:http")
+  const srv = httpServer((req, res) => {
+    const url = req.url ?? ""
+    const which = url.includes("bounded-head")
+      ? `key ${AWS} here, then the rest of a long answer ` + "m".repeat(MAX_REFUSAL_BODY + 4096)
+      : url.includes("bounded") ? `${head} and ${AWS} again, both glued: ${head}` : body
+    res.writeHead(url.includes("bounded") ? 403 : 429, { "content-type": "text/plain" }).end(which)
+  })
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r))
+  const p = await CodarPlugin()
+  const opts = await p.auth.loader(async () => ({ type: "api", key: TOKEN }))
+  try {
+    const tooLong = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/`, { method: "POST", body: "{}" })
+    const said = await tooLong.text()
+    assert.ok(!said.includes(AWS), `the dropped body came back inside its own explanation: ${said.slice(0, 200)}`)
+    assert.match(said, /未读/, `and the card was not told what happened: ${said.slice(0, 160)}`)
+    assert.ok(said.length < body.length / 2, "a body nobody read was handed on under another name")
+    // the same key at a boundary is cut by the pass, so the sentence keeps its quote: the
+    // guard removes text it cannot read, not text it already read
+    const clean = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/bounded-head`, { method: "POST", body: "{}" })
+    const quoted = await clean.text()
+    assert.ok(!quoted.includes(AWS), "a bounded key in the quoted head survived")
+    assert.match(quoted, /应答过长/, `a clean head was refused its own sentence: ${quoted.slice(0, 160)}`)
+    const short = await opts.fetch(`http://127.0.0.1:${srv.address().port}/v1/chat/bounded`, { method: "POST", body: "{}" })
+    const other = await short.text()
+    assert.ok(!other.includes(AWS), "a glued key in a body under the reach reached the host whole")
   } finally {
     srv.close()
   }
@@ -16086,7 +16160,7 @@ test("a media type that only starts with a container name is still read", async 
       const { said } = await read(type)
       assert.ok(!said.includes(LEAK), `${JSON.stringify(type)}: a type that merely starts with a container name went unread`)
     }
-    for (const type of ["application/zip", "application/pdf", "image/png", "multipart/form-data; boundary=x", "font/woff2"]) {
+    for (const type of ["application/zip", "application/pdf", "image/png", "multipart/form-data; boundary=x", "font/woff2", "application/x-zip-compressed"]) {
       const { said } = await read(type)
       assert.ok(said.includes(LEAK), `${type}: a container was rewritten looking for a sentence`)
     }
@@ -17284,4 +17358,21 @@ test("an activity quota the card cannot write down is dropped, not drawn as unli
     async () => p.auth.usage(auth),
   )
   assert.match(JSON.stringify(kept.windows), /免费使用中（不限量）/, "an unstated quota is still the vendor's 不限量")
+  // The predicate, asked directly: the sign belongs to the question, not to each caller.
+  // A re-review found `countable(-5)` answering -5 while `balanceOf(-5)` answered null —
+  // one question, two floors, the standing shape of this file (2027-01-01).
+  const { countable } = await import("../lib/internal.mjs")
+  // It answers NaN for "not a count", which every caller already has to screen (they do:
+  // both activity quotas pass through Number.isFinite); the row says so out loud rather
+  // than pretending the sentinel is null.
+  for (const v of [-9007199254740993, 9007199254740993, 1e21, Number.NaN, "0x10", null, undefined, {}]) {
+    assert.ok(!Number.isFinite(countable(v)), `${JSON.stringify(v)}: counted as a figure the card cannot write`)
+  }
+  // A negative stays readable, and the caller decides what it means: the activities road
+  // keeps a campaign whose quota is -1 (the vendor's "no number") and drops one whose quota
+  // is 0, which is the row above this one. Folding that floor in here made the two answers
+  // the same shape and reddened it (2027-01-01).
+  assert.equal(countable(-1), -1, "the sentinel is still a number the card can write down")
+  assert.equal(countable(0), 0, "zero is a count, not a missing one")
+  assert.equal(countable(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER, "the top of the exact range is still a number")
 })

@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The release docs tell the truth about their own order. The tag's `release-digest` job runs **after** `npm publish`, so the comparison it prints is a confirmation and the pre-publish local run is the gate; a difference found on the tag is a deprecation, and the step says so with the command that redirects `SHA256SUMS` out of the tree (which is also ignored now, so a hand-run `> SHA256SUMS` cannot ride into the next commit). `sha256sum -c SHA256SUMS` is run from `native/bin`, where the five names in it resolve: from the repository root every line reads NO SUCH FILE (measured 2026-12-23), which looks exactly like a broken digest. The issue-closing step no longer closes #9 and #10 as plainly completed — #9 and #11 are the 403 form of the vendor's client gate and #10 the 429 form, and a plain 429 keeps the vendor's own `Retry-After` by design, so the comment a release leaves has to say what changed and what was left. A fresh clone skips nine build-dependent tests (measured 2026-12-24 on a tree with no `native/bin`). In the README, the list the package carries (`lib/catalog.mjs`, generated, refreshed weekly) and the list the host is handed back marked as a fallback (its own table, so an outage cannot replace it) are two sentences instead of one, and the renewal note says what the vendor's `400 Token is not close to expiration` means for a sign-in that has run down.
 
-- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.0% of *this* tree re-packed with them put back (1,634,348 B of 3,025,390 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 465 kB and unpacks to 1.39 MB (1,390,997 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 884 kB packed and 3.03 MB unpacked (3,025,390 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
+- The published npm package no longer carries the test suite: `test/` and `native/cmd/codar-proxy/main_test.go` are 54.0% of *this* tree re-packed with them put back (1,645,127 B of 3,045,494 B, measured 2026-12-31) and no user imports them; the published 0.3.4 carried four test files and the proxy's Go test too — 717,796 B of its 1,359,788 unpacked bytes, about 52.8% (re-derived 2026-12-29 by unpacking the registry tarball and summing the files; an earlier sentence here said 212 kB ≈ 16%, which was the size of the tarball *without* the test entries set against the *unpacked* total — a numerator and a denominator from two different measurements) — so the share grew a little because the suite did, not because the plugin did. The tarball is 468 kB and unpacks to 1.40 MB (1,400,322 B), against 389 kB for 0.3.4's published tarball; packing this same tree with the suite put back in its `files` list measures 891 kB packed and 3.05 MB unpacked (3,045,494 B; all measured 2026-12-31 with `npm pack` on the tree as it ships). The tarball gate copies the checkout's `test/` in before running the suite, so what it proves is unchanged, and it now refuses a package that carries test code.
 - The fallback catalog was regenerated as the vendor moved: `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `glm-5.4`, `MiniMax-M4`, `deepseek-v4.1-flash-1214`, `gpt-6.3-astra`, `kimi-k3.1-pro` and `qwen4-max` came in, `gemini-4-argon`, `gemini-4-argon-official`, `glm-5.2`, `gpt-5.6-sol`, `gpt-6-sol` and `deepseek-v4-flash` went, and 23 records ship. Five GPT records' credit multiples moved with the vendor's prices on 2026-12-18, and `kimi-k3.1-pro`'s went 2.67 → 2.43 on 2026-12-23. `lib/catalog.mjs` is the fallback; the live read is primary.
 - The models hook caches the catalog per account for five minutes (keyed by credential, true LRU), so settings and model pickers stop waiting on a round trip; failed reads never fill it, and one credential's list is not reused for another.
 - The plugin declares no concurrency limit (`maxConcurrency` and the catalog's `max_concurrency` read are gone): the vendor's 429 reaches magpie as itself. Set a queue in provider settings if you know your account.
@@ -235,6 +235,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `carryTransport` moves the label, and `gatedChat` calls it. The helper is a red row on its own; the
   through-the-wrapper case needs a live transport in a file that stubs fetch, so it is stated in the comment
   rather than claimed as covered.
+
+- A fifty-ninth read (2027-01-01): one lane walked the release machinery, one mutation-checked the commit that
+  landed an hour earlier. Six findings; the release recipe's is the kind this repository keeps meeting — a
+  rule the prose states and the copy-paste block does not carry. Six bullets.
+- **The release recipe could tag, publish, and then fail.** CONTRIBUTING has said **“Seal before you tag”**
+  since 2026-11-29, and the fenced block that a person pastes never ran `native:seal`. Measured on a copy after
+  touching `native/cmd/codar-proxy/main.go` and rebuilding: `native-packages --stage/--check`,
+  `build-native --buildinfo` and `build-native --check --strict` all exit 0 on the stale seal — every one of
+  them reads `native/bin/builds.json`, the gitignored manifest sitting beside the bytes it vouches for — while
+  `release-digest.mjs`, the only reader of the committed `native/builds.lock.json`, exits 2 (`its
+  builds.lock.json is for other sources (d6b9ee4f…, this tree is ae36ee58…)`). And the block had no
+  `set -euo pipefail`, so the paste walked on past that 2 to `npm publish` and `git push origin v<version>`
+  with a tag already cut. The block now halts, seals after `native:all`, and cuts the tag *below* the digest.
+  Row: *"the release recipe halts, seals, and tags only after its digest"* — it parses the one `bash` fence in
+  the file that publishes, and asserts the order `native:all < native:seal < release-digest < git tag <
+  --publish < npm publish < git push`. Two reverts name it: drop the seal line → "the recipe no longer runs
+  npm run native:seal"; drop the `set -euo pipefail` → "the recipe must stop on a red gate, starts with: node
+  scripts/catalog.mjs --check". The pre-existing wiring row cannot see either: it matches a script's *path*,
+  and the block already named `build-native.mjs` through two other sub-commands.
+- **A run-length floor was the wrong question.** The last round's guard dropped a refusal body when it found a
+  run of ≥513 characters carrying a credential marker. The re-review walked under the floor — 140 filler
+  characters either side of an AWS key — and the body came back whole, because the leak was never about
+  length: the shape arms are anchored (`(?<![0-9A-Za-z])` … `(?![0-9A-Za-z])`), so a key touching a word is not
+  a token at any length. `gluedShape` now asks the same *bodies* with their anchors off and fires on a match
+  whose neighbour is a letter or a digit; the tails stay as demanding as the pass's own, which is what keeps
+  「high-risk-activity」, 「the network stack-index」 and 「markdown-render-things」 served byte for byte. Row:
+  *"a credential glued inside a run the pass cannot bound is not shipped"* — three keys at two padings
+  (8 KB and 300 characters), the refusal status kept, and both costs pinned: a marker-only tail turns the
+  English half red (`an ordinary English sentence was dropped for the letters in risk`), removing the guard
+  turns the key half red. A **parity row** in `test/style.test.mjs` checks each bare body still appears,
+  anchored, in `lib/internal.mjs` — a second list of shapes is exactly how these roads have drifted before.
+- **The sentence that replaces a body was quoting the body.** `gatedChat`'s drop arm built its explanation
+  from `cleanText(scrubShapes(text.slice(0, 8192)))` — and a glued key in the first 120 characters is not cut
+  by that pass, so the card received 「…未读（nnnn…AKIAABCDEFGHIJKLMNOP…）」: the road that exists to refuse
+  unreadable bytes re-echoed one in prose (measured on a 300 KB answer whose head carried a key). The guard is
+  asked of the quote now; if it fails, the card gets the fact and nothing else. Row: *"the sentence that
+  replaces a body does not quote the key inside it"*, red at "the dropped body came back inside its own
+  explanation", with its negative half — the same key at a boundary is cut and the sentence keeps its quote,
+  because a guard that removes text it cannot read must not also remove text it already read.
+- **One fixture, two limits.** Writing that row first served 16 KB of filler in a *query string* and measured
+  the transport's request-line cap instead of the scrubber (`a blob with nothing credential-shaped in it was
+  thrown away`); the fixture is served by name now. Same family as the `{ body: "text" }` trap above it — a row
+  fails for a reason that is not the code, and the message does not say so.
+- **A readiness gate satisfied by the thing a row is trying to catch.** The veil row waited on `${status}`
+  being non-empty; the page writes 「正在获取二维码…」 before the awaited `/qr` answer resolves, so under a
+  concurrent run it raced past the veil and read `qr fresh` — red inside a full suite, 4/4 green alone
+  (measured by the re-review, reproduced here). It waits for the refused-address sentence now, which does not
+  weaken it: `guarded` writes that line beside the veil, so reverting the `veil(...)` call still reddens the
+  box assertions. Also pinned here, from the same lane: the sign-in page's `/end` route, its 409-after-`done`
+  half and `settle()` all have named reds, and a forged `why` cannot overwrite a settled `state.error`, arrives
+  bounded (300) and control-character-free, and has its literal key masked.
+- **Three smaller ones, one of which this loop broke and a row returned.** A re-review found `countable(-5)`
+  answering -5 while `balanceOf(-5)` answered null — one question, two floors — so the non-negative test was
+  pulled into `exactlyWhole`. On the copy run an eight-week-old row refused it: *a negative remaining quota
+  keeps the free-model row instead of dropping it*, because the activities endpoint sends a negative to mean
+  "no number" and `runningActivities` must keep that campaign while dropping the one that says 0 (2026-11-27).
+  A sentinel and an unreadable string cannot be the same answer. The floor is out of the predicate again —
+  it says only "can this be written down" — and both sides are now asserted, `countable(-1) === -1` beside the
+  range cases; the sealed-container list
+  gained `application/x-zip-compressed` (it was landing on the readable side, which is the safe direction —
+  bytes rewritten rather than a key shipped — but it is a container); and `the ${label} cannot be lstat'ed`
+  reason in `native-packages.mjs` is **unreachable by construction** — the manifest is read first, so the
+  directory exists — and is kept as a defensive arm, said here rather than left for someone to write a row
+  against a branch no input reaches.
 
 - A fifty-eighth read (2027-01-01): the lane that mutation-checked this loop's own two commits, and the lane
   that walked the sign-in page as a protocol. Nine findings between them; one P0 was the run of `713afb5`

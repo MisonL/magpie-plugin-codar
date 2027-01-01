@@ -273,7 +273,7 @@ since nothing is ever going to appear in it.
 A package manager installs the one whose `os`/`cpu` match the machine and skips
 the other four, so an install is one 5.83–6.66 MB build (2.43–2.81 MB of tarball — the win32 build
 sits at the top of the unpacked range, so re-measure these numbers whenever the
-proxy grows — plus the main package's 465 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
+proxy grows — plus the main package's 468 kB, measured 2026-12-31) instead of all five: 31.1 MB unpacked
 (31,068,286 B) became 5.83–6.66 MB on disk and a 13.1 MB download (13,085,999 B) became 2.43–2.81 MB.
 The five platform ranges were re-measured byte for byte on 2026-12-31 from the staged packages under
 `native/packages` — uncompressed 5,834,288 / 5,984,957 / 6,223,402 / 6,364,661 / 6,660,978 B, npm's own
@@ -907,8 +907,20 @@ registry package whose version has no CHANGELOG section is a mistake nobody
 catches later. Then:
 
 ```bash
+set -euo pipefail                # a red gate must stop the paste: below this line are a tag,
+                                 # five publishes and an `npm publish`, and none of them undoes
+                                 # itself (2027-01-01 review — without it, the recipe ran on
+                                 # through a digest that exited 2)
 node scripts/catalog.mjs --check # public endpoint, no token; exit 2 means ask again
 npm run native:all                # the five platform builds, freshly
+npm run native:seal               # write the committed seal `release-digest` compares against.
+                                  # `native:all` does NOT seal (only `--seal` writes it), so a
+                                  # build-touching release without this line tags a commit whose
+                                  # `native/builds.lock.json` is the *previous* release's and then
+                                  # exits 2 at the digest — after the tag, before the publish
+                                  # (2027-01-01 review, measured on a copy after touching
+                                  # `main.go` and rebuilding: `--check --strict`, `--buildinfo`
+                                  # and `native-packages --check` all passed on the stale seal)
 # package.json is already 0.3.5 (the version this section is cutting): do NOT
 # run npm version then — it would bump a version that is already the release's.
 # Only when the working version is not the one being cut:
@@ -929,8 +941,11 @@ node scripts/native-packages.mjs --check         # staged set agrees with packag
 node scripts/build-native.mjs --buildinfo        # each Go record says this repo, this toolchain
 node scripts/check-packed-install.mjs            # packed install starts the proxy
 node scripts/tarball.mjs --require-bun --require-builds  # packed suite, both runtimes
-git tag -a v<version> -m "v<version>"            # annotated
-node scripts/release-digest.mjs > /tmp/SHA256SUMS.v<version>  # the gate before publishing; out of the tree so it is never committed
+node scripts/release-digest.mjs > /tmp/SHA256SUMS.v<version>  # the gate before anything is tagged; out of the tree so it is never committed
+git tag -a v<version> -m "v<version>"            # annotated, and only once the digest passed:
+                                 # a tag names the commit, and the commit is the thing a
+                                 # published version cannot be moved off. The tag was cut from
+                                 # above the digest for exactly this (2027-01-01 review)
 node scripts/native-packages.mjs --publish       # the five platform packages first
 npm publish                                      # prepublishOnly re-runs the gates
 git push origin main && git push origin v<version>  # tag after the packages are up
@@ -1020,8 +1035,8 @@ stager, the Go proxy's source, the README, the changelog and the licence — and
 no `native/bin`: the builds travel in the platform packages, and a main
 package carrying them again is five builds shipped twice. Nor does it ship
 the test suite (`test/` and the proxy's `native/cmd/codar-proxy/main_test.go` — the path, not a bare `main_test.go`, which matches no file): those are 54.0% of the unpacked
-package (1,634,348 B of its 3,025,390 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
-1,634,348 B against 3,025,401 B instead — so compare a run against itself, not against this sentence) and no user imports them.
+package (1,645,127 B of its 3,045,494 B, measured 2026-12-31 — re-deriving that total means editing the copy's own `files` list, which moves the figure by a few bytes — a run that writes the two entries with different spacing sees
+1,645,127 B against 3,045,505 B instead — so compare a run against itself, not against this sentence) and no user imports them.
 The tarball gate copies the checkout's `test/` directory into the unpacked
 package before it runs the
 suite, so what the suite proves is unchanged — the packed runtime files are

@@ -1591,7 +1591,13 @@ test("a code the page will not draw is veiled with its own sentence", { skip, ti
     })
     page = opened.page
     const ui = opened.ui
-    await ui.until(`${status}`, "the status line", 10000)
+    // Readiness has to be the thing the row is about. `${status}` is non-empty from the
+    // opening 「正在获取二维码…」, which the page writes before the awaited /qr answer
+    // resolves — so under load this row raced past the veil and read "qr fresh"
+    // (2027-01-01 review: failed inside a concurrent full run, 4/4 green alone). Waiting
+    // for the refused-address sentence does not weaken it: `guarded` writes that line beside
+    // the veil, so reverting the veil call still reddens the box assertions below.
+    await ui.until(`${status}.includes("二维码地址不可用")`, "the page noticed the address it will not draw", 10000)
     const box = await ui.eval(`(() => { const b = document.getElementById("qr"); return { cls: b.className, veil: b.querySelector(".veil-text").textContent, again: b.classList.contains("again") } })()`)
     assert.match(box.veil, /二维码地址不可用/, `the box says nothing about the code it will not show: ${JSON.stringify(box)}`)
     assert.ok(box.cls.includes("veil"), `the code's own box is not dimmed: ${box.cls}`)

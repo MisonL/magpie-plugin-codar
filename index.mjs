@@ -49,7 +49,7 @@ import {
   MAGIC_KEYS,
   MAX_ACTIVITY_WINDOWS,
   MAX_SCRUB_CHARS,
-  hiddenShapeRun,
+  gluedShape,
   OPENAI,
   runMatcher,
   SIGN_PATH,
@@ -244,7 +244,7 @@ const gatedChat = async (res, carry = (fresh) => fresh) => {
   // wearing it twice. A media type is one token, so the token is compared, not searched.
   const stated = type.split(";")[0].trim().toLowerCase()
   const prefix = /^(?:multipart|image|audio|video|font)\//
-  const sealed = /^(?:application|font)\/(?:pdf|zip|gzip|x-gzip|protobuf|grpc|wasm|zip-compressed|x-compress(?:ed)?|bzip2|x-bzip2|7z-x-7z-compressed|vnd\.rar|x-tar)$/
+  const sealed = /^(?:application|font)\/(?:pdf|zip|gzip|x-gzip|protobuf|grpc|wasm|zip-compressed|x-compress(?:ed)?|bzip2|x-bzip2|x-zip-compressed|7z-x-7z-compressed|vnd\.rar|x-tar)$/
   if (prefix.test(stated) || sealed.test(stated)) return res
   let text
   try {
@@ -281,12 +281,18 @@ const gatedChat = async (res, carry = (fresh) => fresh) => {
     // widens `scrubShapes` to MAX_REFUSAL_BODY rather than windowing it, because a window
     // cut and re-joined puts a token straddling the boundary back together whole
     // (2027-01-01 review, measured on a minified answer with no whitespace in reach).
-    const hidden = hiddenShapeRun(said)
+    const hidden = gluedShape(said)
     if (text.length > MAX_REFUSAL_BODY || hidden) {
       // Past the reach there is no honest rewrite: the body is dropped for a sentence built
       // from what *was* read. Scrubbed first, then `cleanText` — the order is the rule
       // AGENTS.md states, since `cleanText` knows no token (2027-01-01 review).
-      const why = cleanText(scrubShapes(text.slice(0, MAX_SCRUB_CHARS))) || "应答无法整段读取，未读"
+      // The sentence is this road's last chance to leak: `why` is text the pass could not
+      // bound, so a key glued inside its first 120 characters would reach the card inside
+      // the very message that replaces the body (2027-01-01 re-review, measured on a 300 KB
+      // answer whose head carried one). The same question is asked of it; if it fails, quote
+      // nothing and say so.
+      const head = cleanText(scrubShapes(text.slice(0, MAX_SCRUB_CHARS)))
+      const why = gluedShape(head) ? "应答含无法判断的凭据形状" : (head || "应答无法整段读取，未读")
       const headers = new Headers(res.headers)
       headers.set("content-type", "application/json")
       headers.delete("content-encoding")

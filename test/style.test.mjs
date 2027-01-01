@@ -1413,3 +1413,58 @@ test("the regex-literal scan names the shapes it exists for and stays quiet on t
   assert.deepEqual(missed, [], `shapes the scan lets through:\n${missed.join("\n")}`)
   assert.deepEqual(falsely, [], `shapes the scan reports as defects:\n${falsely.join("\n")}`)
 })
+
+test("the release recipe halts, seals, and tags only after its digest", READING, (t) => {
+  // A recipe a person pastes is a program with two owners: the prose and the block. The
+  // prose has said "Seal before you tag" since 2026-11-29, while the block below it never
+  // ran `native:seal` and had no `set -e` — so a build-touching release passed every gate
+  // that reads the gitignored manifest, tagged a commit whose committed seal was the previous
+  // release's, exited 2 at the digest, and then went on to publish five platform packages and
+  // the plugin anyway (2027-01-01 review, measured on a copy after touching `main.go`).
+  // The wiring row above cannot see this: it matches the *file path* `scripts/build-native.mjs`,
+  // which the block already names through `--check` and `--buildinfo`, and says nothing about
+  // which sub-command is present or in what order.
+  if (!existsSync(join(here, "..", "CONTRIBUTING.md"))) {
+    t.skip("this is the packed package, not a checkout: the recipe lives in the repository")
+    return
+  }
+  const text = read("CONTRIBUTING.md")
+  const blocks = [...text.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1])
+  const recipe = blocks.filter((b) => b.includes("npm publish"))
+  assert.equal(recipe.length, 1, `exactly one release recipe is expected, found ${recipe.length}`)
+  const lines = recipe[0].split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))
+  const at = (needle) => lines.findIndex((l) => l.includes(needle))
+  assert.ok(lines[0].startsWith("set -euo pipefail"), `the recipe must stop on a red gate, starts with: ${lines[0]}`)
+  const order = ["npm run native:all", "npm run native:seal", "release-digest.mjs", "git tag -a", "--publish", "npm publish"]
+  const seen = order.map((needle) => [needle, at(needle)])
+  for (const [needle, i] of seen) assert.ok(i >= 0, `the recipe no longer runs ${needle}`)
+  for (let i = 1; i < seen.length; i += 1) {
+    assert.ok(seen[i - 1][1] < seen[i][1], `${seen[i][0]} runs before ${seen[i - 1][0]} in the recipe; the seal must precede the digest, the digest must precede the tag, and the tag must precede anything published`)
+  }
+  assert.ok(at("git push origin main") > at("npm publish"), "the tag goes up after the package does, not before")
+})
+
+test("the glued-shape guard names bodies the shape pass also cuts", READING, () => {
+  // `gluedShape` is the road's answer to a credential the anchored arms cannot see, and it
+  // is a second list by construction — the exact shape this repository keeps being shown.
+  // It holds the *bodies* only, so this asks that each one still exists, anchored, inside
+  // `lib/internal.mjs`: delete or reshape an arm of `scrubShapes` without saying so here and
+  // the two stop being the same table (2027-01-01 review; the FORWARDED row in
+  // `test/native.test.mjs` asks the same question across the two transports).
+  // Backslashes are dropped on both sides of this comparison: an arm written as a source
+  // string carries the doubled ones a RegExp needs (`"\\w"`), and the row is about whether
+  // the body exists, not about how many characters spell `w`.
+  const flat = (x) => x.replace(/\\\\?/g, "")
+  const src = flat(read("lib/internal.mjs"))
+  const anchored = [
+    "(?<![\\w-])(?:sk|pk|rk)[-_][A-Za-z0-9_-]{8,}",
+    "(?<![\\w-])(?:gh[pousr]|xox[baprs])[-_][A-Za-z0-9_-]{8,}",
+    "(?<![0-9A-Za-z])(?:AKIA|ASIA)[0-9A-Z]{12,}",
+    "(?<![0-9A-Za-z])AIza[0-9A-Za-z_-]{30,}",
+    "eyJ[\\w-]*",
+  ]
+  for (const arm of anchored) {
+    assert.ok(src.includes(flat(arm)), `the shape pass no longer holds ${arm}; the glued guard's copy of it must go too`)
+  }
+  assert.equal((src.match(/export const gluedShape/g) ?? []).length, 1, "one glued guard, one definition")
+})
